@@ -144,3 +144,47 @@ export interface ManualImportResult {
   files: number;
   upgraded: boolean;
 }
+
+/** `GET /manage/albums/:mbid/files` (delete permission): what is on disk of an album. */
+export interface AlbumFile {
+  id: number;
+  /** Below its music folder. */
+  path: string;
+  size: number;
+  quality: ReleaseQuality;
+  /** The track it is, like "1-3" on albums with several discs, or null for one that is on none. */
+  track: string | null;
+  title: string | null;
+}
+
+/** `GET /manage/recycle` (admins). Files there were removed or replaced. Nothing is deleted from it by itself. */
+export interface RecycleView {
+  folders: { path: string; files: number; bytes: number }[];
+  files: number;
+  bytes: number;
+}
+
+/** `POST /manage/recycle/empty` (admins): deletes what the view showed, for good. Refused when there is more or less by now. */
+export interface EmptyRecycleRequest {
+  files: number;
+  bytes: number;
+}
+
+/** `GET /manage/albums/:mbid/editions` (admins). `PUT /manage/albums/:mbid/edition` with an id chooses one. */
+export interface AlbumEditionView {
+  releaseMbid: string;
+  date: string | null;
+  /** Like "Official" or "Promotion", as MusicBrainz says. */
+  status: string | null;
+  /** Like "2 x CD". */
+  format: string;
+  tracks: number;
+  current: boolean;
+}
+
+/** `GET /manage/artists/:mbid/folder` (admins). `PUT` with a root folder id chooses where new albums go. */
+export interface ArtistFolderView {
+  folders: { id: number; path: string; files: number }[];
+  /** The music folder new albums go to, or null when Offbeat chooses. */
+  current: number | null;
+}

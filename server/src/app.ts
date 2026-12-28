@@ -52,6 +52,7 @@ declare module 'fastify' {
     musicFiles: MusicFiles;
     /** Scanning, importing, and recycling (`music/files.ts`). */
     fileStore: FileStore;
+    musicbrainz: MusicBrainzClient;
     transcoder: Transcoder;
     plays: Plays;
     previews: Previews;
@@ -183,6 +184,7 @@ export async function buildApp({
 
   // Audio comes from the root folders, by the ids the library gives its files.
   app.decorate('musicFiles', new MusicFiles(db));
+  app.decorate('musicbrainz', musicbrainzClient);
   app.decorate('fileStore', new FileStore(db, settings, music.library ?? app.metadata, app.log, {
       ...(music.library ? {} : { editions: (mbid: string) => app.metadata.editions(mbid) }),
       ...files,

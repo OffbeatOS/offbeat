@@ -1,12 +1,13 @@
-import type { CreatedUser, ImportAlbum, ImportFolders, ImportLook, RemovalPreview, RenamePlan } from '@offbeat/shared';
+import type { AlbumEditionView, AlbumFile, ArtistFolderView, CreatedUser, ImportAlbum, ImportFolders, ImportLook, RecycleView, RemovalPreview, RenamePlan } from '@offbeat/shared';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
 import { downloads, musicArtists, musicFiles } from '../src/db/schema.js';
 import { saveClients } from '../src/downloads/clients.js';
+import { MusicBrainzError } from '../src/integrations/musicbrainz/client.js';
 import { flac, put } from './audio-files.js';
 import { DRUBLIC, FakeMetadata, NOFX, WALL } from './fake-metadata.js';
 import { tmpImageDir } from './helpers.js';
@@ -173,5 +174,88 @@ describe('sorting files by hand', () => {
     const choice = { path: file.path, size: file.size, modifiedAt: file.modifiedAt, albumMbid: DRUBLIC.mbid, releaseMbid, track: { medium: 1, position: 2 } };
     expect((await call('POST', '/manage/import', { source, files: [choice] })).statusCode).toBe(200);
     expect(tree(finished)).toEqual(['other.nfo']);
+  });
+});
+
+describe('files and the recycle folder', () => {
+  it('lists the files of an album by track', async () => {
+    const { call } = await setup();
+    const files = (await call('GET', `/manage/albums/${DRUBLIC.mbid}/files`)).json<AlbumFile[]>();
+    expect(files.map((f) => [f.track, f.title, f.path, f.quality])).toEqual(TITLES.map((title, i) => [String(i + 1), title, `NOFX/Drublic/${i + 1}.flac`, 'lossless']));
+  });
+
+  it('empties exactly what was shown, and nothing else', async () => {
+    const { call, db, base, music, member } = await setup();
+    // Someone else's files, right next to the recycle folder.
+    const bin = path.join(base, 'bin');
+    put(path.join(bin, 'keep.txt'), 'mine');
+    expect((await call('PUT', '/settings/library', { options: { recycleFolder: bin } })).statusCode).toBe(200);
+    const [one, two] = db.select().from(musicFiles).orderBy(musicFiles.path).all();
+    await call('POST', '/manage/files/remove', { ids: [one!.id] });
+    const seen = (await call('GET', '/manage/recycle')).json<RecycleView>();
+    expect(seen).toMatchObject({ files: 1, bytes: one!.size });
+    await call('POST', '/manage/files/remove', { ids: [two!.id] });
+    expect((await call('POST', '/manage/recycle/empty', seen)).statusCode).toBe(409);
+    expect(tree(bin)).toHaveLength(3);
+    const again = (await call('GET', '/manage/recycle')).json<RecycleView>();
+    expect((await call('POST', '/manage/recycle/empty', again, await member(['stream', 'delete']))).statusCode).toBe(403);
+    expect((await call('POST', '/manage/recycle/empty', again)).json()).toMatchObject({ files: 0, bytes: 0 });
+    expect(tree(bin)).toEqual(['keep.txt']);
+    expect(tree(music)).toEqual(['NOFX/Drublic/3.flac']);
+  });
+
+  it('does not follow a link where the recycle folder should be', async () => {
+    const { call, base, music } = await setup();
+    put(path.join(base, 'other', 'a.txt'), 'mine');
+    symlinkSync(path.join(base, 'other'), path.join(music, '.offbeat-recycle'), 'junction');
+    expect((await call('GET', '/manage/recycle')).json()).toMatchObject({ files: 0 });
+    expect((await call('POST', '/manage/recycle/empty', { files: 0, bytes: 0 })).statusCode).toBe(200);
+    expect(tree(path.join(base, 'other'))).toEqual(['a.txt']);
+  });
+});
+
+describe('editing', () => {
+  it('chooses another edition and keeps every file on its track', async () => {
+    const { call, app, music } = await setup();
+    const before = tree(music);
+    const deluxe = DRUBLIC.releases[1]!.mbid;
+    expect((await call('PUT', `/manage/albums/${DRUBLIC.mbid}/edition`, { releaseMbid: deluxe })).statusCode).toBe(204);
+    expect(app.library.album(DRUBLIC.mbid)).toMatchObject({ files: 3, total: 5 });
+    expect((await call('GET', `/manage/albums/${DRUBLIC.mbid}/files`)).json<AlbumFile[]>().map((f) => f.track)).toEqual(['1', '2', '3']);
+    expect((await call('PUT', `/manage/albums/${DRUBLIC.mbid}/edition`, { releaseMbid: WALL.mbid })).statusCode).toBe(404);
+    expect(tree(music)).toEqual(before);
+  });
+
+  it('lists editions, the one in use first', async () => {
+    const { call, app } = await setup();
+    const [usual, deluxe] = DRUBLIC.releases.map((r) => r.mbid) as [string, string];
+    app.musicbrainz.editions = async () => [
+      { id: deluxe, status: 'Official', date: '1994', media: [{ format: 'CD', trackCount: 3 }, { format: 'CD', trackCount: 2 }] },
+      { id: usual, status: 'Promotion', date: null, media: [{ format: null, trackCount: 3 }] },
+    ];
+    expect((await call('GET', `/manage/albums/${DRUBLIC.mbid}/editions`)).json<AlbumEditionView[]>()).toEqual([
+      { releaseMbid: usual, status: 'Promotion', date: null, format: 'Unknown', tracks: 3, current: true },
+      { releaseMbid: deluxe, status: 'Official', date: '1994', format: '2 x CD', tracks: 5, current: false },
+    ]);
+    app.musicbrainz.editions = async () => {
+      throw new MusicBrainzError('MusicBrainz is busy. Try again shortly.');
+    };
+    expect((await call('GET', `/manage/albums/${DRUBLIC.mbid}/editions`)).statusCode).toBe(503);
+  });
+
+  it('chooses the music folder new albums go to, moving nothing', async () => {
+    const { call, app, base, music, finished } = await setup();
+    const more = path.join(base, 'more');
+    mkdirSync(more);
+    const { id } = await app.fileStore.folders.add(more);
+    const url = `/manage/artists/${NOFX.mbid}/folder`;
+    const view = (await call('GET', url)).json<ArtistFolderView>();
+    expect(view).toMatchObject({ folders: [{ path: music, files: 3 }, { path: more, files: 0 }], current: null });
+    expect((await call('PUT', url, { rootFolderId: id })).json()).toMatchObject({ current: id });
+    expect(tree(music)).toHaveLength(3);
+    put(path.join(finished, 'x', '1.flac'), flac({ title: 'Linoleum', artist: 'NOFX', album: 'Punk in Drublic', track: 1 }, { fill: 80 }));
+    expect(await app.fileStore.importDownload({ path: path.join(finished, 'x'), albumMbid: DRUBLIC.mbid, quality: 'lossless', force: true })).toMatchObject({ status: 'imported' });
+    expect(tree(more)).toEqual(['NOFX/Punk in Drublic (1994)/01 - Linoleum.flac']);
+    expect((await call('PUT', url, { rootFolderId: 999 })).statusCode).toBe(422);
   });
 });

@@ -133,6 +133,11 @@ describe('permissions', () => {
       ['PUT', '/settings/library', {}],
       ['POST', '/settings/library/folders', { path: '/music' }],
       ['POST', '/library/scan'],
+      ['GET', '/manage/recycle'],
+      ['POST', '/manage/recycle/empty', { files: 0, bytes: 0 }],
+      ['GET', '/manage/import/folders'],
+      ['POST', '/manage/import', { source: { path: '/' }, files: [] }],
+      ['POST', '/manage/files/remove', { ids: [1] }],
       ['GET', '/settings/lastfm'],
       ['DELETE', '/settings/lastfm'],
     ];

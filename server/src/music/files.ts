@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { SettingsStore } from '../settings/store.js';
 import type { Editions } from './albums.js';
+import { LibraryEditor } from './editing.js';
 import { Blocked, FileChanges } from './changes.js';
 import type { ImportResult, Metadata, MusicFileStore } from './contracts.js';
 import { type ImportInput, Importer } from './importer.js';
@@ -42,6 +43,7 @@ export class FileStore implements MusicFileStore {
   readonly recycleFolder: RecycleFolder;
   readonly remover: Remover;
   readonly renamer: Renamer;
+  readonly editor: LibraryEditor;
   private readonly scanner: Scanner;
   readonly importer: Importer;
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -61,6 +63,7 @@ export class FileStore implements MusicFileStore {
     const removed = new Removed(db, settings);
     this.remover = new Remover(db, this.folders, this.changes, this.recycleFolder, removed);
     this.renamer = new Renamer(db, settings, this.folders, this.changes);
+    this.editor = new LibraryEditor(db, settings, metadata, this.folders, this.changes);
     this.scanner = new Scanner(db, settings, metadata, this.folders, this.changes, removed, log, options.editions);
     this.importer = new Importer(db, settings, metadata, this.folders, this.changes, this.recycleFolder, log, options.editions);
   }

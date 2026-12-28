@@ -1,16 +1,22 @@
-import type { ImportAlbum, ImportFolders, ImportLook, ManualImportResult, RemovalPreview, RenamePlan, RenameResult } from '@offbeat/shared';
+import type { AlbumEditionView, AlbumFile, ArtistFolderView, ImportAlbum, ImportFolders, ImportLook, ManualImportResult, RecycleView, RemovalPreview, RenamePlan, RenameResult } from '@offbeat/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
+import path from 'node:path';
 import { z } from 'zod';
 import { MBID } from '../catalog/releases.js';
-import { downloads, musicAlbums } from '../db/schema.js';
+import { downloads, musicAlbums, musicFiles } from '../db/schema.js';
+import { editionTrackCount } from '../integrations/musicbrainz/editions.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
 import { DownloadClientError } from '../downloads/client.js';
 import { downloadFolders } from '../downloads/clients.js';
 import { Blocked, StepFailed } from '../music/changes.js';
 import { plainReason } from '../music/importer.js';
-import { isInside } from '../music/paths.js';
+import { errorCode, isInside } from '../music/paths.js';
 import { ManualImport } from '../music/manual-import.js';
+import { asQuality } from '../music/quality.js';
+import type { Recycled } from '../music/recycle-folder.js';
+import { factsOf, parseStoredTags } from '../music/tags.js';
+import { tracksOf } from '../music/albums.js';
 import { Places } from '../music/places.js';
 import { type Target, filesOf } from '../music/removing.js';
 import { HttpError, parse } from './errors.js';
@@ -40,6 +46,11 @@ const importBody = z.object({
     .max(300)
     .refine((files) => new Set(files.map((file) => file.path)).size === files.length, 'the same file is there twice'),
 });
+const emptyBody = z.object({ files: z.number().int(), bytes: z.number().int() });
+const editionBody = z.object({ releaseMbid: mbid });
+const folderBody = z.object({ rootFolderId: z.number().int().positive() });
+/** Some albums have hundreds of editions. */
+const MAX_EDITIONS = 100;
 const filesBody = z.object({ ids: z.array(z.number().int().positive()).min(1).max(1000) });
 
 /** Changing what is in the library already: removing, renaming, and sorting files by hand. */
@@ -132,6 +143,93 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
     });
   }
 
+  // Files -----------------------------------------------------------------------
+
+  app.get('/manage/albums/:mbid/files', mayDelete, async (request): Promise<AlbumFile[]> => {
+    const { album } = albumTarget(request.params);
+    const tracks = tracksOf(app.db, album!.id);
+    const discs = new Set(tracks.map((track) => track.medium)).size > 1;
+    const roots = store.folders.list();
+    const rows = app.db.select().from(musicFiles).where(eq(musicFiles.albumId, album!.id)).orderBy(musicFiles.path).all();
+    const files = rows.map((file) => {
+      const at = tracks.findIndex((track) => track.fileId === file.id);
+      const track = tracks[at];
+      const root = roots.find((folder) => isInside(file.path, folder.path));
+      return {
+        at: at === -1 ? tracks.length : at,
+        id: file.id,
+        path: root ? path.relative(root.path, file.path).split(path.sep).join('/') : path.basename(file.path),
+        size: file.size,
+        quality: asQuality(file.quality),
+        track: track ? (discs ? `${track.medium}-${track.position}` : String(track.position)) : null,
+        title: track?.title ?? factsOf(parseStoredTags(file.tags), file.path).title,
+      };
+    });
+    return files.sort((a, b) => a.at - b.at).map(({ at: _, ...file }) => file);
+  });
+
+  const recycleView = (recycled: Recycled[]): RecycleView => {
+    const folders = recycled.map(({ path: folder, files }) => ({ path: folder, files: files.length, bytes: files.reduce((sum, file) => sum + file.size, 0) }));
+    return { folders, files: folders.reduce((sum, f) => sum + f.files, 0), bytes: folders.reduce((sum, f) => sum + f.bytes, 0) };
+  };
+  app.get('/manage/recycle', admin, async (): Promise<RecycleView> => changing(async () => recycleView(await store.recycleFolder.look())));
+  app.post('/manage/recycle/empty', admin, async (request): Promise<RecycleView> => {
+    const seen = parse(emptyBody, request.body);
+    return changing(() =>
+      // Nothing that is on its way in or out may be caught by this.
+      store.changes.exclusive(async () => {
+        const recycled = await store.recycleFolder.look();
+        const now = recycleView(recycled);
+        if (now.files !== seen.files || now.bytes !== seen.bytes) throw new HttpError(409, 'The recycle folder has changed since you looked. Check it again before emptying it.');
+        const failed = await store.recycleFolder.empty(recycled);
+        request.log.info({ files: now.files - failed, bytes: now.bytes, failed }, 'Emptied the recycle folder');
+        if (failed) throw new HttpError(422, `${failed} ${failed === 1 ? 'file' : 'files'} could not be deleted. Check the folder permissions for PUID and PGID.`);
+        return recycleView(await store.recycleFolder.look());
+      }),
+    );
+  });
+
+  // Editing ---------------------------------------------------------------------
+
+  app.get('/manage/albums/:mbid/editions', admin, async (request): Promise<AlbumEditionView[]> => {
+    const { album } = albumTarget(request.params);
+    const editions = await changing(() => app.musicbrainz.editions(album!.mbid));
+    return editions
+      .map((edition) => {
+        const formats = new Map<string, number>();
+        for (const { format } of edition.media) formats.set(format ?? 'Unknown', (formats.get(format ?? 'Unknown') ?? 0) + 1);
+        return {
+          releaseMbid: edition.id,
+          date: edition.date,
+          status: edition.status,
+          format: [...formats].map(([format, n]) => (n > 1 ? `${n} x ${format}` : format)).join(', '),
+          tracks: editionTrackCount(edition),
+          current: edition.id === album!.releaseMbid,
+        };
+      })
+      .filter((edition) => edition.tracks > 0 || edition.current)
+      .sort((a, b) => Number(b.current) - Number(a.current) || Number(b.status === 'Official') - Number(a.status === 'Official') || (a.date ?? '9999').localeCompare(b.date ?? '9999'))
+      .slice(0, MAX_EDITIONS);
+  });
+  app.put('/manage/albums/:mbid/edition', admin, async (request, reply) => {
+    const { album } = albumTarget(request.params);
+    const { releaseMbid } = parse(editionBody, request.body);
+    await changing(() => store.editor.useEdition(album!, releaseMbid));
+    return reply.code(204).send();
+  });
+
+  const folderView = (target: Target): ArtistFolderView => {
+    const { artist } = target;
+    const folders = store.editor.filesIn(artist);
+    return { folders, current: folders.find((folder) => artist.path && isInside(artist.path, folder.path))?.id ?? null };
+  };
+  app.get('/manage/artists/:mbid/folder', admin, async (request): Promise<ArtistFolderView> => folderView(artistTarget(request.params)));
+  app.put('/manage/artists/:mbid/folder', admin, async (request): Promise<ArtistFolderView> => {
+    const { rootFolderId } = parse(folderBody, request.body);
+    await changing(() => store.editor.useRootFolder(artistTarget(request.params).artist, rootFolderId));
+    return folderView(artistTarget(request.params));
+  });
+
   // Sorting files by hand -----------------------------------------------------
 
   const places = new Places(store.folders, () => downloadFolders(app.settings));
@@ -162,6 +260,10 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
       if (error instanceof MusicBrainzError) throw new HttpError(503, error.message);
       if (error instanceof StepFailed) {
         app.log.warn({ err: error.cause, step: error.step }, 'A change to the music files failed and was undone');
+        throw new HttpError(422, plainReason(error));
+      }
+      if (errorCode(error)?.startsWith('E')) {
+        app.log.warn({ err: error }, 'Could not use the music files');
         throw new HttpError(422, plainReason(error));
       }
       throw error;
