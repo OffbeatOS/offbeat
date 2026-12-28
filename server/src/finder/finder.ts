@@ -44,7 +44,8 @@ export class Finder {
 
   constructor(
     private readonly indexers: Indexers,
-    private readonly canDownload: () => boolean,
+    /** What there is a download client for. */
+    readonly downloadable: () => FoundRelease['protocol'][],
     private readonly musicbrainz: MusicBrainzClient,
   ) {}
 
@@ -65,7 +66,8 @@ export class Finder {
     );
     const release = offer?.releases.get(releaseId);
     if (!offer || !release) throw new HttpError(409, OUT_OF_DATE);
-    if (release.found.protocol !== 'usenet') throw new HttpError(422, 'Only Usenet releases can be downloaded, and this is a torrent');
+    // Before the indexer is asked for the file, which counts against its limit.
+    if (!this.downloadable().includes(release.found.protocol)) throw new HttpError(422, NO_CLIENT[release.found.protocol]);
     let refused: IndexerError | null = null;
     for (const copy of release.copies) {
       try {
@@ -130,9 +132,11 @@ export class Finder {
       if (this.offers.size <= MAX_OFFERS) break;
       this.offers.delete(oldest);
     }
+    const downloadable = this.downloadable();
     return {
       queries,
-      canDownload: this.canDownload(),
+      canDownload: downloadable.length > 0,
+      downloadable,
       releases: listed(releases).slice(0, MAX_SHOWN),
       ...(errors.length ? { problems: errors.map((e) => sentence(e.message)) } : {}),
     };
@@ -161,6 +165,10 @@ export class Finder {
 }
 
 const NO_INDEXER = 'Connect Prowlarr or add an indexer in Settings, Integrations first';
+const NO_CLIENT = {
+  usenet: 'This is a Usenet release. Connect SABnzbd or NZBGet in Settings, Integrations to download it.',
+  torrent: 'This is a torrent. Connect a torrent client in Settings, Integrations to download it.',
+};
 const OUT_OF_DATE = 'Those results are out of date. Search again, then choose a release.';
 
 const sentence = (text: string) => `${text.replace(/\.$/, '')}.`;
@@ -189,6 +197,7 @@ function judged(target: AlbumTarget, posts: Iterable<IndexerPost>): Offer['relea
         seeders: post.seeders,
         indexer: post.indexer,
         ageDays: post.ageDays,
+        postedAt: post.postedAt === null ? null : new Date(post.postedAt).toISOString(),
         ...judge(target, post),
       };
       return [found.id, { found, copies }];

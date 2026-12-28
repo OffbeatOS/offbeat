@@ -147,6 +147,12 @@ export const routes: Routes = [
             loadComponent: () => import('./features/settings/library-settings').then((m) => m.LibrarySettings),
           },
           {
+            path: 'releases',
+            title: 'Release settings',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/releases-settings').then((m) => m.ReleasesSettings),
+          },
+          {
             path: 'discovery',
             title: 'Discovery settings',
             loadComponent: () =>

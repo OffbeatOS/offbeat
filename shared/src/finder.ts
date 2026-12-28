@@ -29,6 +29,8 @@ export interface FoundRelease {
   protocol: 'usenet' | 'torrent';
   sizeBytes: number | null;
   ageDays: number | null;
+  /** When it was posted, when that is known. */
+  postedAt?: string | null;
   /** Null for Usenet. */
   seeders: number | null;
   quality: ReleaseQuality;
@@ -45,6 +47,8 @@ export interface AlbumReleases {
   queries: string[];
   /** Whether a download client is connected, so a release can be downloaded from here. */
   canDownload: boolean;
+  /** What there is a client for: with only a Usenet one, torrents are shown but not offered. */
+  downloadable: FoundRelease['protocol'][];
   /** Best first; rejected ones last. */
   releases: FoundRelease[];
   /** Indexers that could not be searched, each as a sentence. Left out when all of them answered. */

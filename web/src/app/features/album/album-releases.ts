@@ -115,6 +115,8 @@ import { formatBytes } from '../../shared/format';
           Sent to your download client. Follow it in <a routerLink="/activity">Activity</a>.
         } @else if (!r.canDownload && r.releases.length) {
           To download from here, connect a download client in <a routerLink="/settings/integrations/download-clients">Settings</a>.
+        } @else if (missingClient(); as kind) {
+          To download the {{ kind }}, connect a client for them in <a routerLink="/settings/integrations/download-clients">Settings</a>.
         }
       </p>
       @if (r.problems?.length) {
@@ -134,7 +136,7 @@ import { formatBytes } from '../../shared/format';
                   <span class="error" role="alert">{{ failed()!.message }}</span>
                 }
               </div>
-              @if (r.canDownload && release.protocol === 'usenet') {
+              @if (r.downloadable.includes(release.protocol)) {
                 <button
                   class="btn btn-outline btn-sm"
                   type="button"
@@ -181,6 +183,13 @@ export class AlbumReleasesPanel {
     return this.rejected().length ? 'Nothing matches this album.' : 'Your indexers have nothing for this album.';
   });
 
+  /** What is shown but cannot be downloaded, for want of a client. */
+  protected readonly missingClient = computed(() => {
+    const downloadable = this.result()?.downloadable ?? [];
+    const missing = this.accepted().find((release) => !downloadable.includes(release.protocol));
+    return missing ? (missing.protocol === 'torrent' ? 'torrents' : 'Usenet releases') : null;
+  });
+
   constructor() {
     // Another album: its page reuses this component.
     effect(() => {
@@ -197,6 +206,7 @@ export class AlbumReleasesPanel {
     return [
       QUALITY_LABEL[release.quality],
       release.sizeBytes ? formatBytes(release.sizeBytes) : '',
+      release.protocol === 'torrent' ? 'torrent' : '',
       release.indexer,
       release.ageDays !== null ? `${release.ageDays} ${release.ageDays === 1 ? 'day' : 'days'} old` : '',
       release.seeders !== null ? `${release.seeders} ${release.seeders === 1 ? 'seeder' : 'seeders'}` : '',

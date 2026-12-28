@@ -46,6 +46,7 @@ describe('AlbumReleasesPanel', () => {
     const body: AlbumReleases = {
       queries: ['burial untrue'],
       canDownload: false,
+      downloadable: [],
       releases: [release({}), release({ id: 'b', title: 'Burial - Antidawn', accepted: false, reasons: ['A different album'] })],
     };
     http.expectOne('api/v1/albums/one/releases').flush(body);
@@ -63,10 +64,12 @@ describe('AlbumReleasesPanel', () => {
     http.expectOne('api/v1/albums/one/releases').flush({
       queries: [],
       canDownload: true,
+      downloadable: ['usenet'],
       releases: [release({}), release({ id: 't', title: 'Torrent one', protocol: 'torrent' })],
     } satisfies AlbumReleases);
     await settle();
-    expect(el.querySelectorAll('li button')).toHaveLength(1); // only Usenet can be downloaded
+    expect(el.querySelectorAll('li button')).toHaveLength(1); // there is only a client for Usenet
+    expect(el.querySelector('[role=status]')?.textContent).toContain('To download the torrents, connect a client for them');
     await press('Download');
     const refused = http.expectOne('api/v1/albums/one/download');
     expect(refused.request.body).toEqual({ releaseId: 'a' });

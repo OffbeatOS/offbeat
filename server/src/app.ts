@@ -180,7 +180,8 @@ export async function buildApp({
   const clients = new DownloadClients(settings, upstreamTimeoutMs);
   app.decorate('downloadClients', clients);
   app.decorate('indexers', new Indexers(settings, app.log, { timeoutMs: upstreamTimeoutMs, ...indexers }));
-  app.decorate('finder', new Finder(app.indexers, () => clients.ready().length > 0, musicbrainzClient));
+  const downloadable = () => (['usenet', 'torrent'] as const).filter((protocol) => clients.ready(protocol).length > 0);
+  app.decorate('finder', new Finder(app.indexers, downloadable, musicbrainzClient));
   app.decorate(
     'downloads',
     new Downloads(db, clients, app.finder, imageUrls, (what) => discardFiles(what, app.fileStore), app.log),
@@ -204,7 +205,7 @@ export async function buildApp({
       settings,
       app.finder,
       app.downloads,
-      () => clients.ready().length > 0 && app.indexers.connected(),
+      () => downloadable().length > 0 && app.indexers.connected(),
       app.log,
       acquisition,
     ),
