@@ -23,6 +23,9 @@ import { libraryPartStyles, librarySaver } from './library-parts';
         label="Write tags when importing"
         hint="Puts titles, artists, album, numbers, date, and MusicBrainz ids into the copy in your music folder. Other tags stay, and the sound and the download are not touched."
       />
+      <p class="note">
+        Music from torrents takes up its space twice with this on. Without it, the library and the torrent client can use the same file on disk. With tags of its own, the library's file is a separate one.
+      </p>
       @if (form.controls.writeTags.value) {
         <ob-toggle formControlName="writeCovers" label="Add covers" hint="Also puts the album cover into files that have no picture." />
       }

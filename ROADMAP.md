@@ -84,8 +84,8 @@ Offbeat does the whole job itself: add, search, download, import, rename, and up
 - [x] Managing files: remove, rename with a preview, import by hand, choose an edition, and a recycle folder. Every change can be undone if it is cut short
 - [x] About page: version, disk space, ffmpeg, and scheduled work
 - [ ] Writing tags to files
-- [ ] Torrent clients and Torznab indexers
-- [ ] Custom scoring of releases
+- [x] Torrent clients (qBittorrent, Transmission, Deluge) and Torznab indexers
+- [x] Custom scoring of releases
 - [ ] Import lists
 
 ## Phase 6: Subsonic

@@ -39,7 +39,7 @@ describe('why a search downloaded nothing', () => {
     expect(note([])).toBe('Nothing found.');
     expect(note([other, other])).toBe('2 releases found, but none of them is this album.');
     expect(note([other, unsure])).toBe('1 release found, none sure enough to download without asking you.');
-    expect(note([other, unsure, torrent])).toBe('Found only as torrents, which Offbeat does not download.');
+    expect(note([other, unsure, torrent])).toBe('Found only as torrents, and no torrent client is connected.');
     expect(note([other, torrent, lossy, release({ quality: 'mp3-v0' })])).toBe('Found only in Lossy and MP3 V0, which you do not accept.');
     expect(note([lossy, release({ quality: 'mp3-320' })], { current: 'mp3-320' })).toBe('Nothing better than the MP3 320 you have.');
     expect(note([lossy, release()], { blocked: new Set(['a']) })).toBe('The only release that fits was tried before.');

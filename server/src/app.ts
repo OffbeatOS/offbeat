@@ -4,12 +4,14 @@ import { type ApiRouteInfo, api } from './api/index.js';
 import { findDockerStandIns } from './auth/sign-in.js';
 import { Catalog } from './catalog/catalog.js';
 import { DownloadClients } from './downloads/clients.js';
-import { discardFiles } from './downloads/discard.js';
-import { Downloads } from './downloads/downloads.js';
+import { discardFiles, isApart } from './downloads/discard.js';
+import { Downloads, type DownloadsOptions } from './downloads/downloads.js';
+import { Seeding } from './downloads/seeding.js';
 import { Importer, type ImporterOptions } from './downloads/importer.js';
 import { AlbumSearches, type AcquisitionOptions } from './music/acquisition.js';
 import type { Metadata, MusicFileStore } from './music/contracts.js';
 import { Finder } from './finder/finder.js';
+import { loadReleaseOptions } from './finder/options.js';
 import { Indexers, type IndexersOptions } from './indexers/indexers.js';
 import { NewPosts, type NewPostsOptions } from './indexers/new-posts.js';
 import { Discovery, type DiscoveryOptions } from './discovery/discovery.js';
@@ -64,6 +66,8 @@ declare module 'fastify' {
     finder: Finder;
     downloadClients: DownloadClients;
     downloads: Downloads;
+    /** Takes torrents out of their client once they were shared enough. */
+    seeding: Seeding;
     importer: Importer;
     acquisition: AlbumSearches;
     wanted: WantedAlbums;
@@ -108,6 +112,7 @@ export interface AppOptions {
   notifications?: NotifierOptions;
   acquisition?: AcquisitionOptions;
   importer?: ImporterOptions;
+  downloads?: DownloadsOptions;
   indexers?: IndexersOptions & NewPostsOptions;
   /** Override in tests to stand in for MusicBrainz lookups and the disk. */
   music?: { metadata?: Pick<Metadata, 'ensureAlbum'>; library?: Metadata; files?: Pick<MusicFileStore, 'importDownload'> };
@@ -136,6 +141,7 @@ export async function buildApp({
   notifications = {},
   acquisition = {},
   importer = {},
+  downloads = {},
   indexers = {},
   music = {},
   plays = {},
@@ -180,11 +186,15 @@ export async function buildApp({
   const clients = new DownloadClients(settings, upstreamTimeoutMs);
   app.decorate('downloadClients', clients);
   app.decorate('indexers', new Indexers(settings, app.log, { timeoutMs: upstreamTimeoutMs, ...indexers }));
-  app.decorate('finder', new Finder(app.indexers, () => clients.ready().length > 0, musicbrainzClient));
+  const downloadable = () => (['usenet', 'torrent'] as const).filter((protocol) => clients.ready(protocol).length > 0);
+  app.decorate('finder', new Finder(app.indexers, downloadable, musicbrainzClient, () => loadReleaseOptions(settings)));
   app.decorate(
     'downloads',
-    new Downloads(db, clients, app.finder, imageUrls, (what) => discardFiles(what, app.fileStore), app.log),
+    new Downloads(db, clients, app.finder, imageUrls, (what) => discardFiles(what, app.fileStore), settings, app.log, downloads),
   );
+  app.decorate('seeding', new Seeding(db, clients, app.downloads, (remote, map) => isApart(remote, map, app.fileStore.folders), app.log));
+  app.addHook('onReady', async () => app.seeding.start());
+  app.addHook('onClose', async () => app.seeding.stop());
 
   // Audio comes from the root folders, by the ids the library gives its files.
   app.decorate('musicFiles', new MusicFiles(db));
@@ -205,7 +215,7 @@ export async function buildApp({
       settings,
       app.finder,
       app.downloads,
-      () => clients.ready().length > 0 && app.indexers.connected(),
+      () => downloadable().length > 0 && app.indexers.connected(),
       app.log,
       acquisition,
     ),

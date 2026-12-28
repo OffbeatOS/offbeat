@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { SettingsStore } from '../settings/store.js';
-import { clearTemps, copyToTemp, exists, moveExact, nameKey, removeIfEmpty, renameNew, sameContent, sameEntry, syncFolder } from './moves.js';
+import { clearTemps, copyToTemp, exists, linkToTemp, moveExact, nameKey, removeIfEmpty, renameNew, sameContent, sameEntry, syncFolder } from './moves.js';
 import { downloadFolders } from '../downloads/clients.js';
 import { loadLibraryOptions } from './options.js';
 import { isInside, isSame, reasonFor } from './paths.js';
@@ -33,6 +33,11 @@ const copySchema = z.object({
   temp: z.string(),
   to: z.string(),
   within: z.string(),
+  /**
+   * The original stays in use elsewhere, so a second name for it will do, on the same disk. Undone
+   * like a copy: only the names made here are removed, never the original's.
+   */
+  link: z.boolean().optional(),
 });
 const stepSchema = z.discriminatedUnion('do', [moveSchema, copySchema]);
 export type Move = z.infer<typeof moveSchema>;
@@ -111,7 +116,7 @@ export class FileChanges {
           const folder = await this.open(step);
           if (!opened.has(nameKey(folder))) await clearTemps(folder);
           opened.add(nameKey(folder));
-          await copyToTemp(step.source, folder, step.size, path.basename(step.temp));
+          await (step.link ? linkToTemp : copyToTemp)(step.source, folder, step.size, path.basename(step.temp));
         });
       }
       if (make) {

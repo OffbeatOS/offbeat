@@ -56,7 +56,7 @@ describe('IndexerList', () => {
     await settle();
     await press('Test');
     const test = http.expectOne('api/v1/settings/indexers/test');
-    expect(test.request.body).toEqual({ name: 'One', url: 'https://api.one.example/api', apiKey: 'secret', categories: [3010, 3040], enabled: true, priority: 25 });
+    expect(test.request.body).toEqual({ kind: 'newznab', name: 'One', url: 'https://api.one.example/api', apiKey: 'secret', categories: [3010, 3040], enabled: true, priority: 25 });
     test.flush({ hasPosts: true, categories: [{ id: 3000, name: 'Audio' }] });
     await settle();
     expect(el.querySelector('[role=status]')?.textContent).toContain('It works. Its music categories: Audio 3000.');
@@ -71,6 +71,29 @@ describe('IndexerList', () => {
     expect(el.querySelector('form')).toBeNull();
     expect(el.querySelector('.facts')?.textContent).toBe('api.one.example, key ending in mnop, priority 25');
     expect(changes).toEqual([0, 1]);
+  });
+
+  it('adds a torrent site, with hints that fit it, and says it is one', async () => {
+    const { el, http, settle, press, type } = await render(view());
+    await press('Add an Indexer');
+    expect(el.textContent).toContain('Newznab API, for example');
+    const kind = el.querySelector<HTMLSelectElement>('select')!;
+    kind.value = 'torznab';
+    kind.dispatchEvent(new Event('change'));
+    await settle();
+    expect(el.textContent).toContain('Its Torznab feed, for example');
+    type('name', 'Site');
+    type('url', 'http://jackett:9117/api/v2.0/indexers/site/results/torznab/');
+    await settle();
+    await press('Add Indexer');
+    const added = http.expectOne({ method: 'POST', url: 'api/v1/settings/indexers' });
+    expect(added.request.body).toMatchObject({ kind: 'torznab', name: 'Site' });
+    added.flush(view(indexer({ kind: 'torznab', name: 'Site', url: 'http://jackett:9117/x', keyEnding: '' })));
+    await settle();
+    expect(el.querySelector('.facts')?.textContent).toBe('Torrents, jackett:9117, no key, priority 25');
+    await press('Edit Site');
+    expect(el.querySelector('select')).toBeNull();
+    expect(el.textContent).toContain('Its Torznab feed, for example');
   });
 
   it('asks for categories as numbers before asking the server', async () => {

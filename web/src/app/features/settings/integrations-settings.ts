@@ -134,7 +134,7 @@ import { SettingsSection } from './settings-section';
           <div class="mark" aria-hidden="true">In</div>
           <div class="about">
             <span class="name">Indexers</span>
-            <span class="desc">Finds music: Usenet indexers added in Offbeat, with or without Prowlarr</span>
+            <span class="desc">Finds music: Usenet indexers and torrent sites added in Offbeat, with or without Prowlarr</span>
           </div>
           @if (indexers(); as count) {
             <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />{{ count }} added</span>
@@ -147,7 +147,7 @@ import { SettingsSection } from './settings-section';
           <div class="mark" aria-hidden="true">D</div>
           <div class="about">
             <span class="name">Download clients</span>
-            <span class="desc">SABnzbd or NZBGet. They download what Offbeat found, then Offbeat imports the files</span>
+            <span class="desc">SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge. They download what Offbeat found, then Offbeat imports the files</span>
           </div>
           @if (clients()?.length) {
             <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>

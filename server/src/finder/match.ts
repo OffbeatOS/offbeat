@@ -1,4 +1,4 @@
-import type { ReleaseQuality } from '@offbeat/shared';
+import type { ReleaseQuality, ReleaseScore } from '@offbeat/shared';
 
 /** The album being looked for, from MusicBrainz. Unknown details are null, and never count against a release. */
 export interface AlbumTarget {
@@ -31,7 +31,7 @@ const VARIOUS = /^various artists?$/i;
 const LETTERS: Record<string, string> = { ø: 'o', æ: 'ae', œ: 'oe', ß: 'ss', đ: 'd', ð: 'd', ł: 'l', þ: 'th', ı: 'i' };
 
 /** Lower case, without accents on Latin letters. Other scripts keep their marks, which change the letter. */
-function fold(text: string): string {
+export function fold(text: string): string {
   return text
     .normalize('NFKD')
     .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
@@ -270,13 +270,16 @@ const QUALITY_RANK: Record<ReleaseQuality, number> = {
   unknown: 0,
 };
 
-/** Best first: accepted, then clearly the album, then sound quality, then how sure and how available. */
-export function byPreference<T extends Verdict & { seeders: number | null }>(a: T, b: T): number {
+/** Best first: accepted, then clearly the album, then sound quality, then its score, then how sure and how available. */
+export function byPreference<T extends Verdict & { seeders: number | null; score?: ReleaseScore }>(a: T, b: T): number {
   const sure = (v: Verdict) => Number(v.confidence >= 80);
+  const refused = (r: T) => Number(!!r.score?.refused);
   return (
     Number(b.accepted) - Number(a.accepted) ||
     sure(b) - sure(a) ||
+    refused(a) - refused(b) ||
     (a.accepted ? QUALITY_RANK[b.quality] - QUALITY_RANK[a.quality] : 0) ||
+    (b.score?.total ?? 0) - (a.score?.total ?? 0) ||
     b.confidence - a.confidence ||
     (b.seeders ?? 0) - (a.seeders ?? 0)
   );

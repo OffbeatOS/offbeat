@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { type DownloadClient, DownloadClientError, type DownloadJob, DownloadRefused, type JobState, limiterFor, normalizeClientUrl } from '../../downloads/client.js';
+import type { ReleaseFile } from '../../downloads/release-file.js';
 import { ResponseTooLarge, fetchBuffered } from '../http.js';
 
 /** An NZBGet call that failed, with a message written for the person configuring it. */
@@ -42,7 +43,6 @@ export const normalizeNzbgetUrl = (raw: string) => normalizeClientUrl(raw, 'http
 /** NZBGet, over its JSON-RPC API. */
 export class NzbgetClient implements DownloadClient {
   readonly protocol = 'usenet';
-  readonly finishedFiles = 'move';
   readonly baseUrl: string;
 
   constructor(private readonly options: NzbgetClientOptions) {
@@ -58,12 +58,21 @@ export class NzbgetClient implements DownloadClient {
     return config.filter((option) => /^category\d+\.name$/i.test(option.Name) && option.Value).map((option) => option.Value);
   }
 
-  async add(nzb: Uint8Array<ArrayBuffer>, name: string, category: string): Promise<string> {
-    const id = randomUUID();
+  ticket(): string {
+    return randomUUID();
+  }
+
+  async sent(ticket: string): Promise<string[]> {
+    const found = [...(await this.groups()), ...(await this.history())].some((item) => mark(item) === ticket);
+    return found ? [ticket] : [];
+  }
+
+  async add(release: ReleaseFile, name: string, category: string, id = this.ticket()): Promise<string> {
+    if (release.kind !== 'nzb') throw new DownloadRefused('NZBGet only downloads from Usenet');
     const file = `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim()}.nzb`;
     // Priority, to the top, paused, duplicate key and score. Offbeat sees to duplicates itself, so NZBGet
     // is told not to. AutoCategory (25.2 and newer) is left out: older versions would misread it.
-    const params = [file, Buffer.from(nzb).toString('base64'), category, 0, false, false, '', 0, 'FORCE', [MARK, id]];
+    const params = [file, Buffer.from(release.content).toString('base64'), category, 0, false, false, '', 0, 'FORCE', [MARK, id]];
     const added = await this.call('append', params, z.number(), this.options.timeoutMs ?? ADD_TIMEOUT_MS);
     if (added <= 0) throw new DownloadRefused('NZBGet did not take this download. It may be a damaged file; its log says more.');
     return id;

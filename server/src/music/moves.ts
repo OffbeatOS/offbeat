@@ -39,6 +39,39 @@ export async function copyToTemp(source: string, folder: string, expectedSize?: 
   }
 }
 
+/**
+ * Gives a file that must stay where it is (a torrent client is sharing it) a second, temporary
+ * name in `folder`. That takes no room and no time. On another disk, or one without hard links, it
+ * is copied instead.
+ *
+ * Both names are then one file, bytes and all: writing into the library's would damage what is
+ * being shared. So nothing may ever write into a file of the library. To change one, write a new
+ * file beside it and swap the names. Renaming and removing are fine, since they touch one name only.
+ */
+export async function linkToTemp(source: string, folder: string, expectedSize: number, name = tempName()): Promise<string> {
+  const temp = path.join(folder, name);
+  try {
+    await link(source, temp);
+  } catch (error) {
+    const code = errorCode(error) ?? '';
+    if (code !== 'EXDEV' && !NO_LINKS.has(code)) throw error;
+    return copyToTemp(source, folder, expectedSize, name);
+  }
+  try {
+    const info = await lstat(temp);
+    // A link to a symbolic link is one more of those, which leads nowhere once the torrent is gone.
+    if (!info.isFile()) {
+      await rm(temp);
+      return await copyToTemp(source, folder, expectedSize, name);
+    }
+    if (info.size !== expectedSize) throw new IncompleteCopy(`${path.basename(source)} is still changing`);
+    return temp;
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 /** Gives a file its final name without ever replacing one that is there (EEXIST then). Same disk only. */
 export async function renameNew(from: string, to: string): Promise<void> {
   try {

@@ -96,11 +96,11 @@ describe('quality profiles', () => {
     expect(all()).toEqual([]);
     const { releases } = await app.finder.releases(GEOGADDI);
     expect(releases[0]!.quality).toBe('lossless');
-    expect(await app.acquisition.consider(album.id, releases)).toBe(false);
+    expect(await app.acquisition.consider(album.id, releases)).toBe('no');
 
     // Missing, and the profile takes small files only.
     db.delete(musicFiles).run();
-    expect(await app.acquisition.consider(album.id, releases)).toBe(false);
+    expect(await app.acquisition.consider(album.id, releases)).toBe('no');
     prowlarr.state.results = () => [offer('Boards of Canada - Geogaddi (2002) FLAC'), offer('Boards of Canada - Geogaddi (2002) MP3 V0')];
     await app.newPosts.check();
     expect(db.select().from(downloads).all()).toMatchObject([{ quality: 'mp3-v0' }]);

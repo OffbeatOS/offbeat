@@ -3,7 +3,7 @@ import { RouterLink } from '@angular/router';
 import type { AlbumReleases, FoundRelease } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { QUALITY_LABEL } from '../../shared/catalog/quality';
-import { formatBytes } from '../../shared/format';
+import { formatBytes, signed } from '../../shared/format';
 
 /** Admins: what the indexers have for this album, and why each does or does not match. */
 @Component({
@@ -115,6 +115,8 @@ import { formatBytes } from '../../shared/format';
           Sent to your download client. Follow it in <a routerLink="/activity">Activity</a>.
         } @else if (!r.canDownload && r.releases.length) {
           To download from here, connect a download client in <a routerLink="/settings/integrations/download-clients">Settings</a>.
+        } @else if (missingClient(); as kind) {
+          To download the {{ kind }}, connect a client for them in <a routerLink="/settings/integrations/download-clients">Settings</a>.
         }
       </p>
       @if (r.problems?.length) {
@@ -130,11 +132,14 @@ import { formatBytes } from '../../shared/format';
                 @if (release.reasons.length) {
                   <span class="why">{{ release.reasons.join('. ') }}</span>
                 }
+                @if (scoring(release); as line) {
+                  <span class="why">{{ line }}</span>
+                }
                 @if (failed()?.id === release.id) {
                   <span class="error" role="alert">{{ failed()!.message }}</span>
                 }
               </div>
-              @if (r.canDownload && release.protocol === 'usenet') {
+              @if (r.downloadable.includes(release.protocol)) {
                 <button
                   class="btn btn-outline btn-sm"
                   type="button"
@@ -181,6 +186,13 @@ export class AlbumReleasesPanel {
     return this.rejected().length ? 'Nothing matches this album.' : 'Your indexers have nothing for this album.';
   });
 
+  /** What is shown but cannot be downloaded, for want of a client. */
+  protected readonly missingClient = computed(() => {
+    const downloadable = this.result()?.downloadable ?? [];
+    const missing = this.accepted().find((release) => !downloadable.includes(release.protocol));
+    return missing ? (missing.protocol === 'torrent' ? 'torrents' : 'Usenet releases') : null;
+  });
+
   constructor() {
     // Another album: its page reuses this component.
     effect(() => {
@@ -197,6 +209,7 @@ export class AlbumReleasesPanel {
     return [
       QUALITY_LABEL[release.quality],
       release.sizeBytes ? formatBytes(release.sizeBytes) : '',
+      release.protocol === 'torrent' ? 'torrent' : '',
       release.indexer,
       release.ageDays !== null ? `${release.ageDays} ${release.ageDays === 1 ? 'day' : 'days'} old` : '',
       release.seeders !== null ? `${release.seeders} ${release.seeders === 1 ? 'seeder' : 'seeders'}` : '',
@@ -204,6 +217,14 @@ export class AlbumReleasesPanel {
     ]
       .filter(Boolean)
       .join(', ');
+  }
+
+  /** Where the score comes from, and whether it keeps Offbeat from picking this one by itself. */
+  protected scoring({ score }: FoundRelease): string {
+    if (!score) return '';
+    const parts = score.rules.map((rule) => `${rule.name} ${rule.score === null ? 'says never' : signed(rule.score)}`);
+    const refused = { never: 'Not picked automatically because of a rule. ', 'too low': 'Not picked automatically, below your lowest score. ' };
+    return `${score.refused ? refused[score.refused] : ''}Score ${score.total}${parts.length ? `: ${parts.join(', ')}` : ', no rule fits'}`;
   }
 
   protected async download(release: FoundRelease) {

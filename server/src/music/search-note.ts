@@ -28,12 +28,20 @@ export function searchNote({ releases, rules, current, refusals }: SearchOutcome
     const kind = shortfall(release, rules, current);
     by.set(kind, [...(by.get(kind) ?? []), release]);
   }
+  const { takes } = rules;
+  if (by.has('waiting')) {
+    const [found, preferred] = takes?.preferred === 'torrent' ? ['on Usenet', 'a torrent'] : ['as a torrent', 'a Usenet release'];
+    return `Found ${found}. Offbeat gives ${preferred} ${takes?.delayHours === 1 ? 'an hour' : `${takes?.delayHours} hours`} to appear first.`;
+  }
   const tried = by.get('tried');
   if (tried) return tried.length === 1 ? 'The only release that fits was tried before.' : `The ${tried.length} releases that fit were all tried before.`;
+  if (by.has('seeders')) return 'Found only as torrents that too few people share.';
   if (by.has('no better')) return `Nothing better than the ${current ? QUALITY_NAMES[current] : 'files'} you have.`;
+  if (by.has('rules')) return 'Found only releases that the rules in Settings, Releases leave out.';
   const quality = by.get('quality');
   if (quality) return `Found only in ${list([...new Set(quality.map((r) => QUALITY_NAMES[r.quality]))])}, which you do not accept.`;
-  if (by.has('torrent')) return 'Found only as torrents, which Offbeat does not download.';
+  const noClient = by.get('no client');
+  if (noClient) return noClient[0]!.protocol === 'torrent' ? 'Found only as torrents, and no torrent client is connected.' : 'Found only on Usenet, and no Usenet download client is connected.';
   const unsure = by.get('unsure');
   if (unsure) return `${counted(unsure.length)} found, none sure enough to download without asking you.`;
   const close = releases.filter((r) => !r.reasons.some((reason) => UNRELATED.has(reason))).sort((a, b) => b.confidence - a.confidence)[0];

@@ -1,4 +1,4 @@
-import type { FoundRelease, LibraryOptions, ReleaseQuality } from '@offbeat/shared';
+import type { FoundRelease, LibraryOptions, ReleaseOptions, ReleaseQuality } from '@offbeat/shared';
 import type { Pick } from './contracts.js';
 
 /** How sure the finder must be before Offbeat downloads something without asking. */
@@ -22,6 +22,13 @@ export interface AlbumFiles {
   quality: ReleaseQuality | null;
 }
 
+/** What may be downloaded, and what goes first, beyond quality. */
+export interface Takes extends Omit<ReleaseOptions, 'rules' | 'minScore'> {
+  /** What there is a download client for. */
+  downloadable: FoundRelease['protocol'][];
+  now: number;
+}
+
 export interface PickRules extends Qualities {
   /** Tracks are missing, so the same quality as what is there is still worth having. */
   missing: boolean;
@@ -29,7 +36,11 @@ export interface PickRules extends Qualities {
   blocked: ReadonlySet<string>;
   /** Names of releases that failed. The same post on another indexer usually fails too, so it goes last. */
   failedTitles?: ReadonlySet<string>;
+  /** Usenet only when left out. */
+  takes?: Takes;
 }
+
+const USENET_ONLY: Takes = { downloadable: ['usenet'], preferred: 'usenet', delayHours: 0, minSeeders: 1, now: 0 };
 
 /** Place in the list of wanted qualities, 0 being the best; unwanted ones come after all of them. */
 function rank(quality: ReleaseQuality, qualities: ReleaseQuality[]): number {
@@ -55,36 +66,55 @@ export function wanted(files: AlbumFiles, options: Qualities): 'missing' | 'upgr
 
 /**
  * What keeps a release from being downloaded by itself, from furthest off to closest:
- * it is not the album, it may not be, it is a torrent, its quality is not accepted, it is
- * no better than what is there, or it had its chance before. Null when nothing does.
+ * it is not the album, it may not be, there is no client for it, its quality is not accepted, a
+ * rule in Settings leaves it out, it is no better than what is there, too few people share it, it
+ * had its chance before, or it waits for one of the preferred kind. Null when nothing does.
  */
-export type Shortfall = 'not it' | 'unsure' | 'torrent' | 'quality' | 'no better' | 'tried';
+export type Shortfall = 'not it' | 'unsure' | 'no client' | 'quality' | 'rules' | 'no better' | 'seeders' | 'tried' | 'waiting';
 
-export function shortfall(release: FoundRelease, rules: PickRules, current: ReleaseQuality | null): Shortfall | null {
-  const { qualities, blocked, missing } = rules;
-  if (!release.accepted) return 'not it';
-  if (release.confidence < SURE) return 'unsure';
-  if (release.protocol !== 'usenet') return 'torrent';
-  if (!qualities.includes(release.quality)) return 'quality';
-  const have = current === null ? Infinity : rank(current, qualities) + (missing ? 1 : 0);
-  if (rank(release.quality, qualities) >= have) return 'no better';
-  return blocked.has(release.id) ? 'tried' : null;
+/** When a release of the kind that is not preferred may be taken, or null when it does not have to wait. */
+export function waitsUntil({ protocol, postedAt }: FoundRelease, { downloadable, preferred, delayHours, now }: Takes): number | null {
+  if (protocol === preferred || !downloadable.includes(preferred) || !postedAt) return null;
+  const posted = Date.parse(postedAt);
+  // More than a clock that is off: such a date says nothing, and must not hold a release up.
+  if (posted > now + DAY_MS) return null;
+  const until = posted + delayHours * HOUR_MS;
+  return until > now ? until : null;
 }
 
-/** Chooses the release to download by itself: surely the album, on Usenet, in the best accepted quality, and better than what is there. */
+export function shortfall(release: FoundRelease, rules: PickRules, current: ReleaseQuality | null): Shortfall | null {
+  const { qualities, blocked, missing, takes = USENET_ONLY } = rules;
+  if (!release.accepted) return 'not it';
+  if (release.confidence < SURE) return 'unsure';
+  if (!takes.downloadable.includes(release.protocol)) return 'no client';
+  if (!qualities.includes(release.quality)) return 'quality';
+  if (release.score?.refused) return 'rules';
+  const have = current === null ? Infinity : rank(current, qualities) + (missing ? 1 : 0);
+  if (rank(release.quality, qualities) >= have) return 'no better';
+  if (release.protocol === 'torrent' && (release.seeders ?? 0) < Math.max(1, takes.minSeeders)) return 'seeders';
+  if (blocked.has(release.id)) return 'tried';
+  return waitsUntil(release, takes) === null ? null : 'waiting';
+}
+
+/** Chooses the release to download by itself: surely the album, in the best accepted quality, and better than what is there. */
 export const picker =
   (rules: PickRules): Pick =>
   (releases, current) => {
-    const { qualities, missing, failedTitles } = rules;
+    const { qualities, missing, failedTitles, takes = USENET_ONLY } = rules;
     if (current !== null && !missing && !wantsUpgrade(current, rules)) return null;
     const good = releases.filter((release) => shortfall(release, rules, current) === null);
     const failed = (r: FoundRelease) => Number(failedTitles?.has(r.title) ?? false);
+    const points = (r: FoundRelease) => r.score?.total ?? 0;
+    const other = (r: FoundRelease) => Number(r.protocol !== takes.preferred);
     return (
       good.sort(
         (a, b) =>
           rank(a.quality, qualities) - rank(b.quality, qualities) ||
           failed(a) - failed(b) ||
+          points(b) - points(a) ||
+          other(a) - other(b) ||
           b.confidence - a.confidence ||
+          (b.seeders ?? 0) - (a.seeders ?? 0) ||
           // Newer posts are more likely to still be complete.
           (a.ageDays ?? Infinity) - (b.ageDays ?? Infinity) ||
           0,

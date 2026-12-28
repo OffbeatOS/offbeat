@@ -7,7 +7,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import { musicAlbums, musicArtists, musicFiles, musicTracks, plays } from '../db/schema.js';
-import { downloadFolders } from '../downloads/clients.js';
+import { downloadFolders, mayBeShared } from '../downloads/clients.js';
 import { mimeTypeFor } from '../library/music-files.js';
 import type { SettingsStore } from '../settings/store.js';
 import { type Editions, fitEdition, tracksOf } from './albums.js';
@@ -124,6 +124,8 @@ export interface ImportInput {
   albumMbid: string;
   quality: ReleaseQuality;
   force?: boolean;
+  /** A torrent client goes on sharing these files, so they stay exactly as they are. */
+  shared?: boolean;
 }
 
 /** A file and what a person says it is. */
@@ -146,6 +148,8 @@ export interface AssignedDownload {
   quality: ReleaseQuality;
   /** Whether its folder is surely its own, so what came along with the music can be cleaned up too. */
   isOwnFolder: boolean;
+  /** Its files are a torrent's, and stay exactly as they are. */
+  shared: boolean;
 }
 
 /**
@@ -153,6 +157,9 @@ export interface AssignedDownload {
  * first; only then do names change, each step on record (see FileChanges), so
  * a failure at any point leaves the library as it was and the download where
  * it is. After Offbeat was stopped halfway, the same download imports again.
+ *
+ * What a torrent client still shares gets a second name in the library instead of a copy, where
+ * the disk allows it, and is never cleaned up here.
  */
 export class Importer {
   constructor(
@@ -177,8 +184,8 @@ export class Importer {
       });
   }
 
-  private async run({ path: remote, pathMap = null, albumMbid, quality, force = false }: ImportInput): Promise<ImportResult> {
-    const before = await this.finishEarlier(remote, albumMbid, pathMap);
+  private async run({ path: remote, pathMap = null, albumMbid, quality, force = false, shared = false }: ImportInput): Promise<ImportResult> {
+    const before = await this.finishEarlier(remote, albumMbid, pathMap, shared);
     if (before) return before;
     const source = await this.find(remote, pathMap);
     const incoming = await this.readDownload(source);
@@ -214,9 +221,9 @@ export class Importer {
       const root = await this.chooseRoot(artist, incoming.reduce((sum, file) => sum + file.size, 0));
       const plan = await this.plan(job, { album, artist, root });
       if (!plan.length) throw new Blocked(['What the library has is already as good as this download.']);
-      const note = (await this.carryOut(plan, { remote, albumMbid: album.mbid, incoming }))!;
+      const note = (await this.carryOut(plan, { remote, albumMbid: album.mbid, incoming }, () => shared))!;
       done = true;
-      await this.finish(source, note, replacedBy(plan));
+      await this.finish(source, note, replacedBy(plan), shared);
       return { status: 'imported', files: plan.length, upgraded: note.upgraded };
     } finally {
       if (!done) {
@@ -243,10 +250,11 @@ export class Importer {
       const there = plan.flatMap((p) => (p.there ? [nameKey(p.there)] : []));
       if (new Set(there).size < there.length) throw new Blocked(['Two of these files are exactly the same. Leave one of them out.']);
       const outside = assignments.filter((a) => !a.inPlace).map((a) => a.file);
-      const done = await this.carryOut(plan, download ? { ...download, incoming: outside } : null);
+      const isShared = (file: Incoming) => download?.shared ?? mayBeShared(this.settings, file.path);
+      const done = await this.carryOut(plan, download ? { ...download, incoming: outside } : null, isShared);
       const replaced = replacedBy(plan);
-      if (download?.isOwnFolder && done) await this.finish(download.source, done, replaced);
-      else await this.finishAssigned(outside, replaced);
+      if (download?.isOwnFolder && done) await this.finish(download.source, done, replaced, download.shared);
+      else await this.finishAssigned(outside.filter((file) => !isShared(file)), replaced);
       return { files: plan.length, upgraded: replaced.length > 0 };
     });
   }
@@ -299,7 +307,7 @@ export class Importer {
   }
 
   /** The answer for a download that is in the library already, after finishing what was left to do. Null for a new one. */
-  private async finishEarlier(remote: string, albumMbid: string, mapping: PathMap | null): Promise<ImportResult | null> {
+  private async finishEarlier(remote: string, albumMbid: string, mapping: PathMap | null, shared: boolean): Promise<ImportResult | null> {
     const done = (this.settings.get(DONE_KEY, doneSchema) ?? []).find((d) => d.path === remote && d.albumMbid === albumMbid);
     if (!done) return null;
     // Replaced or removed since: whatever this is, it is not that import.
@@ -311,7 +319,7 @@ export class Importer {
       const left = source.isFile ? [await foundFile(source.path)] : (await walk(source.path, { wanted: isAudio })).files;
       const known = new Set(done.source.map(fingerprint));
       if (!left.every((file) => known.has(fingerprint(file)))) return null;
-      await this.finish(source, done, []);
+      await this.finish(source, done, [], shared);
     }
     return { status: 'imported', files: done.fileIds.length, upgraded: done.upgraded };
   }
@@ -445,7 +453,7 @@ export class Importer {
    * Copies everything, then swaps it in. `download` is noted as done with it, when there is one.
    * Files get their tags in the copy, when Settings asks for that. `untagged` are ones where that did not work.
    */
-  private async carryOut(plan: Placement[], download: FromDownload | null, untagged = new Set<string>()): Promise<Done | null> {
+  private async carryOut(plan: Placement[], download: FromDownload | null, isShared: (file: Incoming) => boolean, untagged = new Set<string>()): Promise<Done | null> {
     const steps: Step[] = [];
     const taken = new Set<string>();
     const vacated = new Set<string>();
@@ -466,7 +474,7 @@ export class Importer {
       if (!there) {
         const to = await freeName(target, taken, vacated);
         taken.add(nameKey(to));
-        const copy: Step = { do: 'copy', source: file.path, size: file.size, temp: path.join(path.dirname(to), tempName()), to, within: home.root.path };
+        const copy: Step = { do: 'copy', source: file.path, size: file.size, temp: path.join(path.dirname(to), tempName()), to, within: home.root.path, ...(isShared(file) ? { link: true } : {}) };
         const write = tagged.get(file.path);
         steps.push(write ? { do: 'move', from: copy.temp, to, within: copy.within } : copy);
         if (write) {
@@ -498,7 +506,7 @@ export class Importer {
     } catch (error) {
       if (!(error instanceof Unusual)) throw error;
       this.log.warn({ err: error }, 'Could not write tags to an imported file, so it is copied as it is');
-      return this.carryOut(plan, download, untagged);
+      return this.carryOut(plan, download, isShared, untagged);
     }
   }
 
@@ -566,7 +574,7 @@ export class Importer {
   // Afterwards ----------------------------------------------------------------
 
   /** Covers, plays, and cleaning up. The music is in the library by now, so nothing here can fail the import. */
-  private async finish(source: Source, done: Done, replaced: MusicFile[]): Promise<void> {
+  private async finish(source: Source, done: Done, replaced: MusicFile[], shared: boolean): Promise<void> {
     const attempt = async (failure: string, work: () => unknown) => {
       try {
         await work();
@@ -577,6 +585,7 @@ export class Importer {
     await attempt('Could not link earlier plays', () => linkPlays(this.db));
     if (!source.isFile) await attempt('Could not bring a cover image along', () => bringCover(source.folder, done.folder));
     await attempt('Could not tidy up after replaced files', () => this.changes.tidy(replaced.map((file) => path.dirname(file.path))));
+    if (shared) return;
     // Without a folder per job, this is the one with everybody's downloads.
     const isShared = downloadFolders(this.settings).some((folder) => isSame(folder, source.folder) || isInside(folder, source.folder));
     await attempt('Could not clean up a finished download', () => cleanUp({ ...source, isFile: source.isFile || isShared }, done.source));

@@ -124,12 +124,19 @@ The MusicBrainz ID (MBID) is the join key across every service. Pages are routed
 
 **Newznab indexers (optional).** Usenet indexers an admin adds in Settings, Integrations, each with a name, address, key, categories, and priority (`server/src/integrations/newznab`). Offbeat asks with `t=search`, and `t=caps` only to show an indexer's music categories. Newznab takes the key in the address, so no address, and no error that could hold one, is logged or shown, and an indexer's own words are shown with the key taken out. One request at a time per indexer, at most one a second. A download link to another server is refused when it leads to a link-local address. The list is stored encrypted as a whole.
 
+**Torznab indexers (optional).** Torrent sites, through the Torznab address Jackett or Prowlarr has for each (`server/src/integrations/torznab`). It is Newznab with seeders, so the client extends that one, and the same rules hold for keys and addresses. A key can be left out for a service that needs none. A release comes as a .torrent file, or as a magnet link when that is all there is or when its download address leads to one; what comes back is checked to be one of the two (`indexers/torrent-file.ts`). A magnet link can hold a private site's key, so it is treated like an address.
+
 **Prowlarr (optional).** One search across the user's indexers (`GET /api/v1/search`, Audio category), with the key in the `X-Api-Key` header. An admin connects it in Settings, Integrations; the key is stored encrypted, and is only reused for the address it was saved with. Release addresses can hold indexer keys, so the browser gets only names, sizes, and a hash as the id.
 
 **Download clients (optional).** They download the releases Offbeat or an admin picks, filed under one category. Several can be connected, each with a name, a priority, and its own path mapping; see Downloading. Logins are stored encrypted, and only reused for the address they were saved with.
 
 - *SABnzbd.* Every call is a POST to `/api` with the key in the body, so it stays out of access logs. Its queue calls every job in a running queue "Downloading", so a job at zero is shown as queued.
 - *NZBGet* (18 and newer). JSON-RPC, with the login in a header. Its job numbers start again when its queue is reset, so each job carries an id of Offbeat's own in a post-processing parameter, and is found by that.
+- *qBittorrent* (4.3.2 and newer). Its Web API, with a login cookie that all calls share. Each torrent is asked to get a folder of its own; when its files still end up loose among others, there is no path to import from, and it is blocked. After a refused login Offbeat waits five minutes before the next, since qBittorrent shuts out an address that keeps trying.
+- *Transmission.* Its RPC, with the session id it hands out in a 409. It has no categories, so Offbeat's is put on as a label.
+- *Deluge.* The JSON-RPC of its Web UI, which Offbeat connects to the daemon when it is not. Labels stand in for categories when the Label plugin is on.
+
+A torrent is followed by its info hash, which Offbeat works out before sending it (`downloads/torrent-file.ts`). Magnet links and torrent files can hold a tracker's key, so neither is stored or logged, and a client's own error text is not passed on.
 
 **Navidrome (later).** Subsonic API for publishing flow libraries and smart playlists.
 
@@ -170,7 +177,10 @@ Removing, renaming, importing by hand, and recycling all go through `music/chang
 - **Edition and root folder** (`editing.ts`, admins). Another edition changes the track list and matches the files to it again. Another root folder is for new albums only; files that are there stay, until someone moves them.
 - **Moving an artist** (`moving.ts`, admins) to another root folder, with the names files have. The preview says how many files and bytes, whether they go to another disk, and what cannot move. Free space is checked before the start and before each album. Every album is one change, so a failure or a stop halfway leaves whole albums in both places, and moving again does the rest. On another disk, a copy is compared with the original byte for byte before the original goes.
 - **Long changes** (`file-job.ts`). Moving an artist goes on after the request that started it, one at a time. `GET /manage/job` says how far it is, and which files were left alone and why. It is not kept over a restart, and need not be: the files and the database agree at every point.
-- Offbeat does not write tags into files.
+- **Tags** (`music/tagging/`) are written to FLAC and MP3 files when an admin asks for it for an album or artist, with a preview of every change, or on import when Settings, Library says so (off by default). A file is never changed in place, since it can be a hard link to one a torrent client still shares. `writeTagged` writes a new file beside it, waits for the disk, reads it back, and checks that the sound is the same byte for byte, that every tag that was not to change is still there, and that scans read the new ones. Only then does it take the old one's place through `FileChanges`; the old one goes to the recycle folder, and the row keeps its id.
+- Only values that differ are written. Tags Offbeat does not manage stay, unless the person asks to clear them, and pictures always stay. The track's own artist is kept when there is one, because the library knows only the artist of the album. MP3 files keep the ID3 version they have; new tags are ID3v2.4.
+- A file that is out of the ordinary is left alone, and the page says why: other formats, damaged or read-only files, ID3v2.2 or several ID3 tags, an ID3 tag in front of FLAC, or an APE tag that would contradict the new ones. On import such a file is imported as it is, so tags never hold up an import.
+- Moving an artist and writing tags run in the background, one at a time (`music/file-job.ts`). Every album or file is a change of its own, so stopping halfway leaves the finished ones done and the rest as it was.
 
 ### Acquisition
 
@@ -200,9 +210,18 @@ One server-side poller follows downloads and pushes a snapshot to every open tab
 
 - **Searches.** Up to five spellings, plain ones first: without accents and punctuation, without parentheses or a subtitle, as written, then under the artist's other names (MusicBrainz aliases). It stops at the first sure match, since every search spends indexer quota. A self-titled album is searched by year.
 - **Matching** (`match.ts`, pure functions). The release name must hold the artist and the title as whole phrases, and every word left over must be explained by a year, an edition, or a format, so "Blue Motel Room" is not "Blue". Live, remix, karaoke, and single releases are rejected unless the title says so. Size is checked against the album's length only when MusicBrainz knows it: missing details never reject anything.
-- **Several sources.** Prowlarr and each indexer are an `IndexerSource` (`server/src/indexers/source.ts`), a shape that leaves room for Torznab. One that fails is left out, and the answer says so in `problems`; only when none can be searched is it an error. The same post on several indexers is shown once: the same details address, or the same name on two indexers with about the same size and date. The copy from the lowest priority number is used (Prowlarr counts as 25), and the others stand by for when it does not hand over the file.
+- **Several sources.** Prowlarr and each indexer are an `IndexerSource` (`server/src/indexers/source.ts`), which hands over a `ReleaseFile`: an NZB, a .torrent file, or a magnet link. One that fails is left out, and the answer says so in `problems`; only when none can be searched is it an error. The same post on several indexers is shown once: the same details address, or the same name on two indexers with about the same size and date. The copy from the lowest priority number is used (Prowlarr counts as 25), and the others stand by for when it does not hand over the file. A torrent is the same one on two sites when its hash is.
 - **Backing off** (`backoff.ts`). A limit (HTTP 429, or Newznab errors 500 and 501) pauses that indexer for as long as it asks, or else from 10 minutes (429) or an hour (a used up limit), doubling up to 6 hours. Searching and downloading are paused apart. Other failures pause searches from the second in a row, and are ignored when there is nothing else to search. Pauses are in `settings`, so a restart does not forget them.
-- **Order.** Accepted first, then sure matches, then lossless before lossy. Every rejection carries its reason in plain words.
+- **Order.** Accepted first, then sure matches, then what the rules do not refuse, then lossless before lossy, then the score. Every rejection carries its reason in plain words.
+
+### Choosing by itself
+
+`music/pick.ts` picks among the releases a search or the check for new posts found. Settings, Releases (`GET` and `PUT /settings/release-rules`) adds to the qualities. Without rules and without a torrent client, it picks what it would with neither.
+
+- **What can be taken.** Sure matches in an accepted quality, of a kind there is a download client for. A torrent needs enough seeders (1 at least), and one whose indexer does not say how many is left for a person to choose.
+- **Order.** Quality first, always. Then names that did not fail before, the score, the preferred kind (Usenet or torrents), how sure the match is, seeders, and age.
+- **Waiting.** The kind that is not preferred can be made to wait some hours after it was posted. That is only for what Offbeat does by itself, not when somebody asks for a search or after a failed download. The album is then searched again when the wait is over (`search-again` in `settings`).
+- **Rules** (`finder/scoring.ts`). Each has words, an indexer, Usenet or torrents, or a size range, and gives points or says never. Points add up; an optional lowest score leaves out the rest. Words are plain words with `*` and not regular expressions, and are matched by a loop with a fixed limit, so no pattern can hang the server. Scores do not make Offbeat replace music it already has in the same quality. Find Releases shows the rules behind each score, and anything can still be chosen there.
 
 ### New posts
 
@@ -210,17 +229,20 @@ Every 15 minutes (`server/src/indexers/new-posts.ts`), while Offbeat searches au
 
 - Matching uses the database alone: albums are looked up by the rarest word of their title, then judged like any search result. The one exception is an album that matched but whose track list was never loaded: that is fetched from MusicBrainz once, since its length tells an album from one song.
 - A good post goes through the same picking rules as a search, but leaves the album's own search schedule alone.
-- The posts of the last answer are remembered per source, so none is looked at twice. When the download client is down, its posts are looked at again next time.
+- The posts of the last answer are remembered per source, so none is looked at twice. When the download client is down, its posts are looked at again next time, and so are torrents with too few seeders and releases that wait.
 - When more was posted than an indexer lists in one answer, the rest is not seen. The searches album by album still find it.
 
 ## Downloading
 
 `POST /albums/:mbid/download` (`server/src/downloads`) sends one of those releases to a download client. Automatic searches send theirs the same way.
 
-- **Picking.** The browser sends only the release's id. The addresses from a search stay in memory for an hour; after that, search again. Offbeat fetches the NZB from the indexer or through Prowlarr and uploads it, so the download client never needs to reach either. An indexer's refusal (a daily limit, for example) is passed on in its own words.
-- **Clients.** `DownloadClient` (`downloads/client.ts`) is what each kind implements; the list of them is one encrypted setting. The enabled ones are tried by priority: when one is down or refuses a release, the next gets it. One that stops answering halfway may have taken the release, so that ends the attempt instead of downloading twice. A client that is off gets nothing new, but is still followed. A SABnzbd saved by an older version keeps the id `sabnzbd`, and its paths.
+- **Picking.** The browser sends only the release's id. The addresses from a search stay in memory for an hour; after that, search again. Offbeat fetches the NZB or torrent from the indexer or through Prowlarr and uploads it, so the download client never needs to reach either. An indexer's refusal (a daily limit, for example) is passed on in its own words.
+- **Clients.** `DownloadClient` (`downloads/client.ts`) is what each kind implements; the list of them is one encrypted setting. The enabled ones are tried by priority: when one is down or refuses a release, the next gets it. One that stops answering halfway may have taken the release, so no other client gets it. Before anything is sent, a note of it is written down (`downloads/sent-notes.ts`), with what to look for: the info hash, NZBGet's own parameter, or the name in SABnzbd. After a call that broke off, or a restart, Offbeat looks for it there, and sends nothing more for that album until it is found or two minutes have passed without it. A client that is off gets nothing new, but is still followed. A SABnzbd saved by an older version keeps the id `sabnzbd`, and its paths.
 - **Following.** Each download is a row in `downloads` that says which client has it, so following survives a restart. The Activity poller asks each client about its active ones. A job missing three polls in a row was removed there. One download per album at a time.
 - **Life of a download.** Active, then completed when its client is done, then imported, or blocked with reasons. Imported and failed ones are cleared from the client's history; NZBGet then also deletes what is left of a failed one. A failed one is handled as described under Acquisition.
+- **Torrents.** Their files are still shared after the import, so the importer leaves them exactly as they are: each gets a hard link in the library, or a copy when the disk does not allow one. That is one kind of step in the record of file changes, undone like a copy. Because a hard link is the same file, **nothing may write into a file of the library**: write a new one beside it and swap the names (`music/moves.ts`). The same holds for files a person imports by hand from a folder a torrent client uses.
+- **Removing torrents.** `downloads/seeding.ts` looks every ten minutes, only for clients with a limit set. It removes a torrent with its files only when Offbeat added it, its import is done, no other download needs it, it is where it was at the import, and that place is visible and apart from the music folders. `downloads.cleared_at` records it. Offbeat refuses a torrent that somebody else put in the client, so it never ends up owning one.
+- **Stalled torrents.** One without progress for five minutes shows as stalled. One Offbeat picked itself is given up on after the time set for its client (24 hours at first): removed with what it had so far, blocklisted, and searched again. Being paused or queued does not count, nor does time in which the client could not be asked.
 
 ## Music files
 
@@ -298,7 +320,7 @@ All routes live under `/api/v1`. Implemented:
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`
 - `GET` and `PUT /settings/library`, `POST /settings/library/folders`, `DELETE /settings/library/folders/:id` (admins only; all answer with the library settings)
 - `GET /manage/{artists,albums}/:mbid/removal` (what would happen), `POST /manage/{artists,albums}/:mbid/remove`, `GET /manage/albums/:mbid/files`, `POST /manage/files/remove` (delete permission)
-- `GET` (preview) and `POST /manage/{artists,albums}/:mbid/rename`, `GET /manage/albums/:mbid/editions`, `PUT /manage/albums/:mbid/edition`, `GET` and `PUT /manage/artists/:mbid/folder`, `GET` (preview) and `POST /manage/artists/:mbid/move`, `GET /manage/job`, `POST /manage/job/stop` (admins only)
+- `GET` (preview) and `POST /manage/{artists,albums}/:mbid/rename`, `GET /manage/albums/:mbid/editions`, `PUT /manage/albums/:mbid/edition`, `GET` and `PUT /manage/artists/:mbid/folder`, `GET` (preview) and `POST /manage/artists/:mbid/move`, `GET` (preview) and `POST /manage/{artists,albums}/:mbid/tags`, `GET /manage/job`, `POST /manage/job/stop` (admins only)
 - `GET /manage/import/folders`, `POST /manage/import/look`, `POST /manage/import/match`, `POST /manage/import`, `GET /manage/recycle`, `POST /manage/recycle/empty` (admins only)
 - `POST /library/scan` and `GET /library/unmatched` (admins only), `GET /library/scan` (progress, any signed-in user)
 - `GET /settings/lastfm`, `PUT /settings/lastfm` (checked with Last.fm), `DELETE /settings/lastfm` (admin)
@@ -308,6 +330,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /account`, `PUT /account/listening` (each user's Last.fm and ListenBrainz usernames, checked with each service), `PUT /account/password`
 - `GET`, `PUT`, and `DELETE /settings/prowlarr`, `GET` and `POST /settings/download-clients`, `PUT` and `DELETE /settings/download-clients/:id`, `GET /albums/:mbid/releases`, `POST /albums/:mbid/download` (admins only)
 - `GET` and `POST /settings/indexers`, `PUT` and `DELETE /settings/indexers/:id`, `POST /settings/indexers/test` (admins only)
+- `GET` and `PUT /settings/release-rules` (admins only)
 - `GET /artists/:mbid/preview?name=` and `GET /previews/:deezerTrackId/audio` (Stream permission)
 - `POST /plays` (Stream permission), `GET /plays` (the signed-in user's own)
 - `PUT` and `DELETE /account/listenbrainz-token`

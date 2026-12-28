@@ -1,3 +1,4 @@
+import type { ReleaseFile } from '../../downloads/release-file.js';
 import { DEFAULT_PRIORITY, type IndexerPost, type IndexerSource } from '../../indexers/source.js';
 import type { ProwlarrClient, ProwlarrRelease } from './client.js';
 
@@ -20,8 +21,8 @@ export class ProwlarrSource implements IndexerSource {
     return this.search('');
   }
 
-  nzb(post: IndexerPost): Promise<Uint8Array<ArrayBuffer>> {
-    return this.client.nzb(post);
+  file(post: IndexerPost): Promise<ReleaseFile> {
+    return this.client.file(post);
   }
 }
 
@@ -43,6 +44,7 @@ function toPost(release: ProwlarrRelease): IndexerPost[] {
       ageDays: release.age ?? null,
       seeders: protocol === 'torrent' ? (release.seeders ?? null) : null,
       downloadUrl: release.downloadUrl ?? null,
+      ...(protocol === 'torrent' ? { magnetUrl: release.magnetUrl ?? null, infoHash: release.infoHash?.toLowerCase() || null } : {}),
     },
   ];
 }

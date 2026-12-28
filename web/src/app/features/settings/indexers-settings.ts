@@ -5,7 +5,7 @@ import { IndexerList } from '../indexers/indexer-list';
 import { Icon } from '../../shared/icon/icon';
 import { SettingsSection } from './settings-section';
 
-/** Newznab indexers added in Offbeat itself, and how the check for new posts is doing. */
+/** Newznab and Torznab indexers added in Offbeat itself, and how the check for new posts is doing. */
 @Component({
   selector: 'ob-indexers-settings',
   imports: [RouterLink, Icon, SettingsSection, IndexerList],
@@ -52,7 +52,7 @@ import { SettingsSection } from './settings-section';
     <a class="back" routerLink=".."><ob-icon name="chevron-left" [size]="16" />Integrations</a>
     <ob-settings-section
       heading="Indexers"
-      description="Usenet indexers with a Newznab API, searched by Offbeat itself. Use these, Prowlarr, or both. Prowlarr's indexers do not need to be added here again."
+      description="Usenet indexers with a Newznab API, and torrent sites with a Torznab address, such as the ones Jackett gives. Offbeat searches them itself. Use these, Prowlarr, or both. Prowlarr's indexers do not need to be added here again."
     >
       <ob-indexer-list (changed)="view.set($event)" />
       <section>

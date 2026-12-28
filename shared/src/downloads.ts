@@ -1,6 +1,32 @@
-export type DownloadClientKind = 'sabnzbd' | 'nzbget';
+export type DownloadClientKind = 'sabnzbd' | 'nzbget' | 'qbittorrent' | 'transmission' | 'deluge';
 
-export const DOWNLOAD_CLIENT_NAMES: Record<DownloadClientKind, string> = { sabnzbd: 'SABnzbd', nzbget: 'NZBGet' };
+export const DOWNLOAD_CLIENT_NAMES: Record<DownloadClientKind, string> = {
+  sabnzbd: 'SABnzbd',
+  nzbget: 'NZBGet',
+  qbittorrent: 'qBittorrent',
+  transmission: 'Transmission',
+  deluge: 'Deluge',
+};
+
+/** What each downloads. */
+export const DOWNLOAD_CLIENT_PROTOCOLS: Record<DownloadClientKind, 'usenet' | 'torrent'> = {
+  sabnzbd: 'usenet',
+  nzbget: 'usenet',
+  qbittorrent: 'torrent',
+  transmission: 'torrent',
+  deluge: 'torrent',
+};
+
+/** What Offbeat does with its torrents in a client. */
+export interface TorrentRules {
+  /**
+   * When an imported torrent is removed there, with the files it downloaded: as soon as one of
+   * these is reached. The library keeps its own copy. Null leaves torrents alone.
+   */
+  seeding: { ratio: number | null; hours: number | null } | null;
+  /** After how long without progress a torrent Offbeat picked itself is given up on. Null waits forever. */
+  stalledHours: number | null;
+}
 
 /** The same folder at two paths: `remote` as the download client sees it, `local` as Offbeat does. */
 export interface PathMap {
@@ -16,7 +42,7 @@ export interface DownloadClientView {
   url: string;
   /** SABnzbd: the last four characters of the API key. */
   keyEnding: string | null;
-  /** NZBGet: who Offbeat signs in as. */
+  /** NZBGet, qBittorrent, and Transmission: who Offbeat signs in as. */
   username: string | null;
   /** The category downloads are filed under there. */
   category: string;
@@ -26,6 +52,8 @@ export interface DownloadClientView {
   enabled: boolean;
   /** Null when both see finished downloads at the same path. */
   pathMap: PathMap | null;
+  /** Null for a client that downloads from Usenet. */
+  torrents: TorrentRules | null;
 }
 
 /** `GET /settings/download-clients`, and the answer to every change there. In the order they are tried. */
@@ -45,14 +73,16 @@ export interface DownloadClientRequest {
   url: string;
   /** SABnzbd. Leave out to keep the saved key (only when the address stays the same). */
   apiKey?: string;
-  /** NZBGet. */
+  /** NZBGet, qBittorrent, and Transmission. */
   username?: string;
-  /** NZBGet. Leave out to keep the saved one (only when the address and username stay the same). */
+  /** All but SABnzbd. Leave out to keep the saved one (only when the address and username stay the same). */
   password?: string;
   category: string;
   priority: number;
   enabled: boolean;
   pathMap: PathMap | null;
+  /** For torrent clients. Left out, it stays as it was: at first, torrents are left alone and given up on after a day. */
+  torrents?: TorrentRules;
 }
 // `DELETE /settings/download-clients/:id` forgets a client. Its downloads go on there, but Offbeat stops following them.
 

@@ -24,7 +24,7 @@ import { Session } from '../../core/session';
       <span [class]="'chip ' + tone(item.state)">
         @if (tone(item.state) === 'failed') {
           <ob-icon name="alert" [size]="13" [strokeWidth]="2" />
-        } @else if (item.state !== 'downloading' && item.state !== 'paused') {
+        } @else if (item.state !== 'downloading' && tone(item.state) !== 'muted') {
           <span class="pulse" aria-hidden="true"></span>
         }
         {{ label[item.state] }}{{ item.state === 'downloading' && item.progress !== null ? ' ' + percent(item.progress) : '' }}

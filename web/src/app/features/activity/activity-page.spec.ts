@@ -68,6 +68,15 @@ async function render<T>(component: Type<T>, snapshot: ActivitySnapshot = SNAPSH
 }
 
 describe('ActivityPage', () => {
+  it('says that a torrent is stalled, and how far it came', async () => {
+    const stalled = item({ state: 'stalled', progress: 0.43, detail: '43%, nobody is sharing the rest right now' });
+    const el = await render(ActivityPage, { ...SNAPSHOT, inProgress: [stalled] });
+    const row = el.querySelector('.row')!;
+    expect(row.querySelector('.state.muted')?.textContent).toBe('Stalled');
+    expect(row.querySelector('.detail')?.textContent).toContain('nobody is sharing');
+    expect(row.querySelector<HTMLElement>('.fill')?.style.width).toBe('43%');
+  });
+
   it('shows what needs attention, what is moving, and what finished', async () => {
     const el = await render(ActivityPage);
     expect([...el.querySelectorAll('h2')].map((h) => h.textContent?.trim())).toEqual(['Needs Attention', 'In Progress', 'Completed']);

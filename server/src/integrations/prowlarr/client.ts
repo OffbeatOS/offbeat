@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { IndexerError } from '../../indexers/source.js';
+import type { ReleaseFile } from '../../downloads/release-file.js';
+import { IndexerError, type IndexerPost } from '../../indexers/source.js';
+import { follow, torrentFile } from '../../indexers/torrent-file.js';
 import { ResponseTooLarge, fetchBuffered } from '../http.js';
 
 /** A Prowlarr call that failed, with a message written for the person configuring it. */
@@ -13,6 +15,9 @@ const DOWNLOAD_TIMEOUT_MS = 30_000;
 const MAX_BYTES = 20 * 1024 * 1024;
 /** Newznab's Audio category, which includes MP3 and Lossless. */
 const AUDIO = 3000;
+
+const NO_DOWNLOAD = 'Prowlarr gave no download for this release';
+const beginning = (content: Uint8Array) => Buffer.from(content.subarray(0, 4096)).toString('utf8');
 
 const statusSchema = z.object({ appName: z.string(), version: z.string() });
 const indexerSchema = z.object({ id: z.number(), name: z.string(), enable: z.boolean() });
@@ -28,6 +33,9 @@ const releaseSchema = z.object({
   seeders: z.number().nullish(),
   /** Goes through Prowlarr, and holds its API key: never log it or send it to the browser. */
   downloadUrl: z.string().nullish(),
+  /** A magnet link, or an address in Prowlarr that leads to one. */
+  magnetUrl: z.string().nullish(),
+  infoHash: z.string().nullish(),
 });
 export type ProwlarrRelease = z.infer<typeof releaseSchema>;
 
@@ -75,32 +83,45 @@ export class ProwlarrClient {
     return this.get(`search?${params}`, z.array(releaseSchema), this.options.timeoutMs ?? SEARCH_TIMEOUT_MS);
   }
 
-  /** Fetches a release's NZB file through Prowlarr. */
-  async nzb(release: { downloadUrl?: string | null }): Promise<Uint8Array<ArrayBuffer>> {
-    let link: URL;
-    try {
-      link = new URL(release.downloadUrl ?? '');
-    } catch {
-      throw new ProwlarrError('Prowlarr gave no download for this release');
+  /** Fetches a release's NZB file or torrent through Prowlarr. */
+  async file(release: Pick<IndexerPost, 'protocol' | 'downloadUrl' | 'magnetUrl'>): Promise<ReleaseFile> {
+    if (release.protocol === 'torrent') {
+      return torrentFile(
+        release,
+        (address) => this.download(address),
+        (why) => new ProwlarrError(why === 'none' ? NO_DOWNLOAD : 'The indexer did not send a torrent for this release. Choose another.'),
+      );
     }
+    const got = await this.download(release.downloadUrl ?? '');
+    if (!('content' in got) || !/<nzb\b/i.test(beginning(got.content))) throw new ProwlarrError('The indexer did not send an NZB file for this release. Choose another.');
+    return { kind: 'nzb', content: got.content };
+  }
+
+  private async download(address: string): Promise<{ content: Uint8Array<ArrayBuffer> } | { magnet: string }> {
+    if (/^magnet:/i.test(address)) return { magnet: address };
+    if (!URL.canParse(address)) throw new ProwlarrError(NO_DOWNLOAD);
+    const link = new URL(address);
+    const { origin } = new URL(this.baseUrl);
     // Prowlarr builds this address from how it was asked, which behind a proxy can be one Offbeat
     // cannot reach. The saved address is known to work, so only the path is taken from it.
-    const url = `${new URL(this.baseUrl).origin}${link.pathname}${link.search}`;
-    let response: Response;
-    try {
-      response = await fetchBuffered(url, { timeoutMs: this.options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS, maxBytes: MAX_BYTES });
-    } catch {
-      // Without the cause: it can hold the address, and so the key.
-      throw new ProwlarrError('Could not fetch this release from its indexer through Prowlarr. Try again, or choose another.');
-    }
-    const body = new Uint8Array(await response.arrayBuffer());
-    const start = Buffer.from(body.subarray(0, 4096)).toString('utf8');
+    const got = await follow(
+      `${origin}${link.pathname}${link.search}`,
+      origin,
+      (url) =>
+        fetchBuffered(url, { timeoutMs: this.options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS, maxBytes: MAX_BYTES, redirect: 'manual' }).catch(() => {
+          // Without the cause: it can hold the address, and so the key.
+          throw new ProwlarrError('Could not fetch this release from its indexer through Prowlarr. Try again, or choose another.');
+        }),
+      () => new ProwlarrError('Prowlarr sent this download on to an address Offbeat cannot use. Choose another.'),
+    );
+    if ('magnet' in got) return got;
+    const { response } = got;
+    const content = new Uint8Array(await response.arrayBuffer());
     // Indexers report trouble, such as a used up daily limit, as a small XML file.
-    const reason = start.match(/<error\b[^>]*\bdescription="([^"]{1,200})"/i)?.[1];
+    const reason = beginning(content).match(/<error\b[^>]*\bdescription="([^"]{1,200})"/i)?.[1];
     if (reason) throw new ProwlarrError(`The indexer refused this download: ${reason}`);
     if (!response.ok) throw new ProwlarrError(`The indexer did not hand over this release (HTTP ${response.status})`);
-    if (!/<nzb\b/i.test(start)) throw new ProwlarrError('The indexer did not send an NZB file for this release. Choose another.');
-    return body;
+    return { content };
   }
 
   private async get<T extends z.ZodType>(path: string, schema: T, timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS): Promise<z.infer<T>> {
