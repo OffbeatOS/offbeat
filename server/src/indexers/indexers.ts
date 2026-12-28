@@ -1,5 +1,6 @@
 import Bottleneck from 'bottleneck';
 import type { FastifyBaseLogger } from 'fastify';
+import type { ReleaseFile } from '../downloads/release-file.js';
 import { NewznabClient } from '../integrations/newznab/client.js';
 import { PROWLARR, ProwlarrSource } from '../integrations/prowlarr/source.js';
 import { prowlarrClientFor } from '../integrations/prowlarr/settings.js';
@@ -60,10 +61,10 @@ export class Indexers {
     return Promise.all(this.sources().map((s) => this.answer(s, (source) => source.latest(), false)));
   }
 
-  /** The NZB file of a post, or null when its indexer is no longer connected. */
-  async nzb(post: IndexerPost): Promise<Uint8Array<ArrayBuffer> | null> {
+  /** The file of a post, or null when its indexer is no longer connected. */
+  async file(post: IndexerPost): Promise<ReleaseFile | null> {
     const source = this.sources().find((s) => s.key === post.source);
-    return source ? this.ask(source, 'download', () => source.nzb(post)) : null;
+    return source ? this.ask(source, 'download', () => source.file(post)) : null;
   }
 
   /** Runs a request within an indexer's pace; also for checking one that is not saved yet. */
@@ -127,6 +128,6 @@ function newznabSource(indexer: StoredIndexer, timeoutMs?: number): IndexerSourc
     priority: indexer.priority,
     search: async (query) => posts(await client.search(query)),
     latest: async () => posts(await client.latest()),
-    nzb: (post) => client.nzb(post),
+    file: async (post) => ({ kind: 'nzb', content: await client.nzb(post) }),
   };
 }
