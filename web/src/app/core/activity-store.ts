@@ -1,6 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import type { ActivityItem, ActivitySnapshot, AddResult } from '@offbeat/shared';
+import type { ActivityItem, ActivitySnapshot, AddResult, RemoveActivityRequest } from '@offbeat/shared';
 import { Api } from './api';
 import { Session } from './session';
 
@@ -8,7 +8,7 @@ const EMPTY: ActivitySnapshot = { attention: [], inProgress: [], completed: [], 
 const RECONNECT_MS = 5000;
 
 /**
- * Live activity from the server's single Lidarr poller, over one
+ * Live activity from the server's single poller, over one
  * Server-Sent Events stream per tab. Shared by the bottom bar, the Activity
  * page, and status chips, so nothing else polls.
  */
@@ -63,8 +63,14 @@ export class ActivityStore {
     await this.api.post(`activity/${encodeURIComponent(id)}/retry`);
   }
 
-  async cancel(id: string): Promise<void> {
-    await this.api.delete(`activity/${encodeURIComponent(id)}`);
+  /** Imports a blocked download even though it matched poorly (admins). */
+  async importAnyway(id: string): Promise<void> {
+    await this.api.post(`activity/${encodeURIComponent(id)}/import`);
+  }
+
+  /** Stops a download, or dismisses one that needed attention. `deleteFiles` takes what it downloaded along. */
+  async cancel(id: string, body: RemoveActivityRequest = {}): Promise<void> {
+    await this.api.delete(`activity/${encodeURIComponent(id)}`, body);
   }
 
   private open() {

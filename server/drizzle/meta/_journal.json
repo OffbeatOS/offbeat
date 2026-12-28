@@ -85,6 +85,34 @@
       "when": 1790724769012,
       "tag": "0011_plays",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798419887906,
+      "tag": "0012_library",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1798419889189,
+      "tag": "0013_remove_lidarr",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798420346046,
+      "tag": "0014_library_management",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1798423497833,
+      "tag": "0015_torrents",
+      "breakpoints": true
     }
   ]
 }

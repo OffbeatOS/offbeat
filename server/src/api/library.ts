@@ -1,8 +1,6 @@
 import type { LibraryResponse } from '@offbeat/shared';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { LidarrError } from '../integrations/lidarr/client.js';
-import { currentClient } from '../integrations/lidarr/settings.js';
 import { MBID } from '../catalog/releases.js';
 import { imageVersion } from '../library/library.js';
 import { parse } from './errors.js';
@@ -11,7 +9,6 @@ import { parse } from './errors.js';
 const imageParams = z.object({ id: z.string().regex(/^[1-9]\d{0,9}$/).transform(Number) });
 const imageQuery = z.object({ v: z.string().max(64).optional() });
 const albumImageParams = z.object({ mbid: z.string().regex(MBID).transform((m) => m.toLowerCase()) });
-const albumImageQuery = z.object({ src: z.enum(['lidarr']).optional() });
 const remoteQuery = z.object({
   u: z.string().min(1).max(2048).regex(/^[A-Za-z0-9_-]+$/),
   s: z.string().length(22).regex(/^[A-Za-z0-9_-]+$/),
@@ -30,43 +27,32 @@ function sendImage(reply: FastifyReply, artwork: { body: Buffer; contentType: st
 
 /** Any signed-in user can browse the library. */
 export const libraryRoutes: FastifyPluginAsync = async (app) => {
-  const lidarrClient = currentClient(app.settings);
-
   app.get('/library', async (): Promise<LibraryResponse> => app.library.read());
 
-  app.post('/library/refresh', async (): Promise<LibraryResponse> => app.library.refresh());
+  /** The same as GET /library, which is always up to date. Kept for clients that ask for a refresh. */
+  app.post('/library/refresh', async (): Promise<LibraryResponse> => app.library.read());
 
   /**
-   * Artist artwork through Offbeat, so the browser never sees a Lidarr URL or
-   * key. The `v` query changes with the artwork, so matching URLs are immutable.
+   * Artist photos through Offbeat, so the browser talks to nobody else. The
+   * `v` query changes with the photo, so matching URLs are immutable.
    */
   app.get('/images/artist/:id', async (request, reply) => {
     const { id } = parse(imageParams, request.params);
     const { v } = parse(imageQuery, request.query);
     const artist = app.library.artist(id);
-    if (!artist) return reply.code(404).send();
-
-    let artwork;
-    try {
-      artwork = await app.artwork.artist(artist, lidarrClient);
-    } catch (error) {
-      // Lidarr down or refusing: the UI falls back to a placeholder, quietly.
-      request.log.debug({ err: error }, 'Artwork unavailable');
-      return reply.code(error instanceof LidarrError ? 502 : 500).send();
-    }
-    if (!artwork) return reply.code(404).send();
+    const artwork = artist ? await app.artwork.artist(artist) : null;
+    if (!artist || !artwork) return reply.code(404).send();
 
     const current = v !== undefined && v === imageVersion(artist);
     return sendImage(reply, artwork, current ? IMMUTABLE : 'private, no-cache');
   });
 
-  /** Album covers, from Cover Art Archive or else Lidarr. A 404 means use the placeholder. */
+  /** Album covers, from Cover Art Archive. A 404 means use the placeholder. */
   app.get('/images/album/:mbid', async (request, reply) => {
     const { mbid } = parse(albumImageParams, request.params);
-    const { src } = parse(albumImageQuery, request.query);
-    const artwork = await app.artwork.album(mbid, lidarrClient, { preferLidarr: src === 'lidarr' });
+    const artwork = await app.artwork.album(mbid);
     if (!artwork) return reply.code(404).header('Cache-Control', 'private, max-age=300').send();
-    // A cover can appear later (for example once Lidarr has it), so cache for a day, not forever.
+    // A cover can change, so cache for a day, not forever.
     return sendImage(reply, artwork, 'private, max-age=86400');
   });
 

@@ -1,344 +1,172 @@
 import type { ActivitySnapshot } from '@offbeat/shared';
 import { randomBytes } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
-import { describeQueueItem, formatTimeLeft, importStuckReason, queueMessages, queueState } from '../src/activity/mapping.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { forMembers } from '../src/api/activity.js';
+import { formatTimeLeft } from '../src/activity/mapping.js';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
-import { WORLD, startFakeCatalog } from './fake-catalog.js';
+import { downloads, musicHistory, requests, sessions } from '../src/db/schema.js';
+import { BOC, GEOGADDI, acquisitionApp } from './acquisition-setup.js';
+import { seedAlbum } from './fake-music.js';
 import { tmpImageDir } from './helpers.js';
 
-const BOC = WORLD[0]!;
-const GEOGADDI = BOC.albums[1]!;
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((fn) => fn()));
 });
 
-/** Queue records shaped like the real ones from a Lidarr v3 queue. */
-function queueRecord(extra: Record<string, unknown>) {
-  return {
-    id: 101,
-    albumId: null,
-    artistId: null,
-    album: { title: 'Geogaddi', foreignAlbumId: GEOGADDI.mbid },
-    artist: { artistName: 'Boards of Canada', foreignArtistId: BOC.mbid },
-    title: 'Boards.of.Canada-Geogaddi-FLAC',
-    status: 'downloading',
-    trackedDownloadStatus: 'ok',
-    trackedDownloadState: 'downloading',
-    statusMessages: [],
-    errorMessage: '',
-    size: 400_000_000,
-    sizeleft: 100_000_000,
-    timeleft: '00:03:10',
-    ...extra,
+async function setup(activity: NonNullable<Parameters<typeof acquisitionApp>[1]>['activity'] = {}) {
+  const made = await acquisitionApp(cleanup, { activity: { activeMs: 40, watchedIdleMs: 10_000, unwatchedMs: 10_000, burstMs: 0, ...activity } });
+  /** A download on its way, as if started earlier; SABnzbd knows the job. */
+  const going = (id: string) => {
+    made.sab.state.jobs.push({ id, name: 'x', category: 'music', nzb: '', status: 'Downloading', mb: 400, mbleft: 100, timeleft: '0:03:10' });
+    return made.db
+      .insert(downloads)
+      .values({ jobId: id, albumMbid: GEOGADDI, albumTitle: 'Geogaddi', artistMbid: BOC.mbid, artistName: BOC.name, releaseTitle: 'x', indexer: 'Alpha', quality: 'lossless', automatic: true })
+      .returning()
+      .get();
   };
+  /** Every poll with something active asks SABnzbd twice (queue and history). */
+  const polls = () => Math.floor(made.sab.state.addresses.length / 2);
+  return { ...made, going, polls };
 }
 
-const IMPORT_FAILED = {
-  status: 'completed',
-  trackedDownloadStatus: 'warning',
-  trackedDownloadState: 'importFailed',
-  sizeleft: 0,
-  statusMessages: [
-    { title: 'One or more tracks expected in this release were not imported or missing from the release', messages: [] },
-    { title: '06-frank_turner-scavenger_type.flac', messages: ['Album match is not close enough: 73.4 % vs 80 % [artist, missing tracks]', 'Has missing tracks'] },
-    { title: '07-frank_turner-bob.flac', messages: ['Album match is not close enough: 73.4 % vs 80 % [artist, missing tracks]', 'Has missing tracks'] },
-  ],
-};
-
-async function setup(
-  options: {
-    activeMs?: number;
-    watchedIdleMs?: number;
-    burstMs?: number;
-    historyEveryMs?: number;
-    pollTimeoutMs?: number;
-    importStuckMs?: number;
-    autoStart?: boolean;
-  } = {},
-) {
-  const fake = await startFakeCatalog();
-  const app = await buildApp({
-    config: { baseUrl: '', trustProxy: false, logLevel: 'error' },
-    db: openDatabase(':memory:'),
-    secretKey: randomBytes(32),
-    imageCacheDir: tmpImageDir(),
-    webRoot: null,
-    logger: false,
-    upstreamTimeoutMs: 2000,
-    musicbrainz: { url: fake.musicbrainzUrl, minTimeMs: 0 },
-    catalog: { pollMs: 50, albumAppearTimeoutMs: 3000 },
-    activity: {
-      autoStart: options.autoStart ?? false,
-      activeMs: options.activeMs ?? 40,
-      watchedIdleMs: options.watchedIdleMs ?? 10_000,
-      unwatchedMs: 10_000,
-      burstMs: options.burstMs ?? 0,
-      historyEveryMs: options.historyEveryMs ?? 30_000,
-      pollTimeoutMs: options.pollTimeoutMs ?? 45_000,
-      importStuckMs: options.importStuckMs,
-    },
-  });
-  cleanup.push(() => app.close(), () => fake.close());
-  const setupRes = await app.inject({
-    method: 'POST',
-    url: '/api/v1/setup/admin',
-    payload: { username: 'sam', password: randomBytes(12).toString('base64url') },
-  });
-  const cookie = `offbeat_session=${setupRes.cookies.find((c) => c.name === 'offbeat_session')?.value}`;
-  const call = (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) =>
-    app.inject({ method, url: `/api/v1${url}`, headers: { cookie }, ...(payload ? { payload } : {}) });
-  await call('POST', '/setup/lidarr', {
-    url: fake.lidarrUrl,
-    apiKey: fake.apiKey,
-    qualityProfileId: 1,
-    metadataProfileId: 1,
-    rootFolderPath: '/music',
-    addMonitored: false,
-    searchOnAdd: false,
-    addTag: 'offbeat-test',
-  });
-  await app.library.sync();
-  return { app, fake, call, cookie };
-}
-
-async function snapshot(call: Awaited<ReturnType<typeof setup>>['call'], app: Awaited<ReturnType<typeof setup>>['app']) {
-  await app.activity.refresh();
-  return (await call('GET', '/activity')).json<ActivitySnapshot>();
-}
-
-describe('mapping Lidarr queue records', () => {
-  it.each([
-    [{ status: 'downloading', trackedDownloadState: 'downloading' }, 'downloading'],
-    [{ status: 'queued', trackedDownloadState: 'downloading' }, 'queued'],
-    [{ status: 'paused', trackedDownloadState: 'downloading' }, 'paused'],
-    [{ status: 'completed', trackedDownloadState: 'importPending' }, 'importing'],
-    [{ status: 'completed', trackedDownloadState: 'importFailed' }, 'import-blocked'],
-    [{ status: 'completed', trackedDownloadState: 'importBlocked' }, 'import-blocked'],
-    [{ status: 'failed', trackedDownloadState: 'downloadFailed' }, 'failed'],
-    [{ status: 'warning', trackedDownloadState: 'downloadFailedPending' }, 'failed'],
-  ])('%j is %s', (item, state) => {
-    expect(queueState(item)).toBe(state);
-  });
-
-  it('turns an import failure into a plain reason, with Lidarr messages deduplicated', () => {
-    const described = describeQueueItem(queueRecord(IMPORT_FAILED) as never);
-    expect(described.state).toBe('import-blocked');
-    expect(described.reason).toMatch(/did not match the album closely enough/);
-    expect(queueMessages(queueRecord(IMPORT_FAILED) as never)).toEqual([
-      'One or more tracks expected in this release were not imported or missing from the release',
-      'Album match is not close enough: 73.4 % vs 80 % [artist, missing tracks]',
-      'Has missing tracks',
-    ]);
-    expect(described.canRetry).toBe(true);
-  });
-
-  it('explains a stuck import from Manual Import rejections', () => {
-    expect(importStuckReason(['Album match is not close enough: 74.4 % vs 80 % [album]'])).toMatch(/only 74%, and Lidarr needs 80%. This is often a different edition/);
-    expect(importStuckReason(['Not an upgrade for existing track file(s)'])).toContain('same or better quality');
-    expect(importStuckReason(['Has unmatched tracks'])).toContain('do not match any track');
-    expect(importStuckReason([])).toContain('has not said why. Use Manual Import in Lidarr');
-  });
-
-  it('shows progress and time left while downloading', () => {
-    const described = describeQueueItem(queueRecord({}) as never);
-    expect(described).toMatchObject({ state: 'downloading', progress: 0.75, detail: '75%, about 3 min left', canCancel: true });
-    expect(formatTimeLeft('1.02:00:00')).toBe('about 26 hours left');
-    expect(formatTimeLeft('00:00:20')).toBe('less than a minute left');
+describe('what members see of Activity', () => {
+  it('leaves out folders of the server and addresses of other services', () => {
+    const item = { id: 'download:1', reason: 'Offbeat cannot find /downloads/x, where it was finished.', messages: ['/downloads/x: no access', 'C:\\music is full', 'AC/DC has 3 tracks too few'] };
+    const { error, attention } = forMembers({
+      attention: [item, { ...item, reason: 'Downloaded, but 3 tracks are missing.' }],
+      inProgress: [], completed: [], updatedAt: null, error: 'Could not connect to SABnzbd at 10.0.0.5:8080',
+    } as unknown as ActivitySnapshot);
+    expect(error).not.toContain('10.0.0.5');
+    expect(attention.map((i) => i.reason)).toEqual(['Something went wrong. An admin can see more here.', 'Downloaded, but 3 tracks are missing.']);
+    expect(attention[0]!.messages).toEqual(['AC/DC has 3 tracks too few']);
   });
 });
 
 describe('activity snapshot', () => {
-  it('splits items into needs attention and in progress, and credits Lidarr adds to Lidarr', async () => {
-    const { app, fake, call } = await setup();
-    fake.queue.push(queueRecord({ id: 1 }), queueRecord({ id: 2, ...IMPORT_FAILED }));
-    const snap = await snapshot(call, app);
-
-    expect(snap.inProgress.map((i) => [i.id, i.state, i.source])).toEqual([['queue:1', 'downloading', 'Added in Lidarr']]);
-    expect(snap.attention).toHaveLength(1);
-    expect(snap.attention[0]).toMatchObject({
-      id: 'queue:2',
-      state: 'import-blocked',
-      canRetry: true,
-      lidarrLink: `${fake.lidarrUrl}/activity/queue`,
-    });
-    // Queue items are albums Lidarr has, so their covers come from Lidarr's local copy first.
-    expect(snap.inProgress[0]?.coverUrl).toMatch(/^api\/v1\/images\/album\/[0-9a-f-]{36}\?src=lidarr$/);
+  it('says how far a download is, and who asked for its album', async () => {
+    const { app, db, going, poll } = await setup();
+    const { id } = going('a');
+    expect((await poll()).inProgress).toMatchObject([
+      { id: `download:${id}`, state: 'downloading', progress: 0.75, detail: '75%, about 3 min left', canCancel: true, source: 'Found by Offbeat' },
+    ]);
+    db.insert(requests).values({ userId: 1, requestedBy: 'sam', artistMbid: BOC.mbid, albumMbid: GEOGADDI }).run();
+    const snap = await poll();
+    expect(snap.inProgress[0]!.source).toBe('requested by sam');
+    expect(snap.inProgress[0]!.coverUrl).toBe(`api/v1/images/album/${GEOGADDI}`);
+    expect(app.activity.current().updatedAt).not.toBeNull();
+    expect(formatTimeLeft('1.02:00:00')).toBe('about 26 hours left');
+    expect(formatTimeLeft('00:00:20')).toBe('less than a minute left');
   });
 
-  it('flags an import Lidarr has not finished in the time allowed, with its reason in plain words', async () => {
-    const { app, fake, call } = await setup({ importStuckMs: 300 });
-    const importing = { status: 'completed', trackedDownloadStatus: 'ok', trackedDownloadState: 'importing', sizeleft: 0, downloadId: 'SABnzbd_nzo_1' };
-    fake.queue.push(queueRecord({ id: 7, ...importing }));
-    const reason = 'Album match is not close enough: 74.4 % vs 80 % [album, unmatched tracks]';
-    fake.manualImport.set('SABnzbd_nzo_1', [{ rejections: [{ reason }, { reason: 'Has unmatched tracks' }] }, { rejections: [{ reason }] }]);
-
-    let snap = await snapshot(call, app);
-    expect(snap.inProgress.map((i) => [i.id, i.state])).toEqual([['queue:7', 'importing']]);
-    expect(fake.hits.filter((h) => h.startsWith('manualimport'))).toEqual([]);
-
-    await new Promise((r) => setTimeout(r, 350));
-    await snapshot(call, app); // now stuck: asks Lidarr why, in the background
-    await new Promise((r) => setTimeout(r, 100));
-    snap = await snapshot(call, app);
-    expect(snap.inProgress).toEqual([]);
-    expect(snap.attention[0]).toMatchObject({
-      id: 'queue:7',
-      state: 'import-stuck',
-      canRetry: true,
-      messages: [reason, 'Has unmatched tracks'],
-      lidarrLink: `${fake.lidarrUrl}/activity/queue`,
-    });
-    expect(snap.attention[0]!.reason).toContain('match the album only 74%, and Lidarr needs 80%');
-    await snapshot(call, app);
-    expect(fake.hits.filter((h) => h.startsWith('manualimport'))).toHaveLength(1); // asked once
-  });
-
-  it('credits adds made through Offbeat to the user who asked', async () => {
-    const { app, fake, call } = await setup();
-    await app.catalog.addAlbum(GEOGADDI.mbid, BOC.mbid, 1);
-    const albumId = [...fake.library.values()][0]!.albums.find((a) => a.title === 'Geogaddi')!.id;
-    fake.queue.push(queueRecord({ id: 3, albumId }));
-    const snap = await snapshot(call, app);
-    expect(snap.inProgress[0]?.source).toBe('requested by sam');
-  });
-
-  it('shows albums Lidarr is still searching for', async () => {
-    const { app, fake, call } = await setup();
-    await app.catalog.addAlbum(GEOGADDI.mbid, BOC.mbid, 1);
-    await call('POST', `/albums/${GEOGADDI.mbid}/search`, {});
-    const snap = await snapshot(call, app);
-    expect(snap.inProgress.find((i) => i.state === 'searching')).toMatchObject({
-      albumTitle: 'Geogaddi',
-      detail: 'Checking indexers',
-    });
-    expect(fake.commands.map((c) => c.name)).toContain('AlbumSearch');
-  });
-
-  it('lists recent imports as completed', async () => {
-    const { app, fake, call } = await setup();
-    fake.history.push({
-      id: 9,
-      eventType: 'downloadImported',
-      date: '2026-09-27T05:44:35Z',
-      album: { title: 'Geogaddi', foreignAlbumId: GEOGADDI.mbid },
-      artist: { artistName: 'Boards of Canada', foreignArtistId: BOC.mbid },
-    });
-    const snap = await snapshot(call, app);
-    expect(snap.completed).toMatchObject([{ albumTitle: 'Geogaddi', date: '2026-09-27T05:44:35Z', source: 'Added in Lidarr' }]);
+  it('lists recent imports as completed, newest first', async () => {
+    const { db, poll } = await setup();
+    const add = (event: 'imported' | 'upgraded' | 'grabbed' | 'failed', albumTitle: string, at: string) =>
+      db.insert(musicHistory).values({ event, albumMbid: GEOGADDI, albumTitle, artistMbid: BOC.mbid, artistName: BOC.name, at: new Date(at) }).run();
+    add('imported', 'Older', '2026-09-26T05:44:35Z');
+    add('upgraded', 'Newer', '2026-09-27T05:44:35Z');
+    add('grabbed', 'No', '2026-09-28T05:44:35Z');
+    add('failed', 'No', '2026-09-28T05:44:35Z');
+    expect((await poll()).completed).toMatchObject([
+      { albumTitle: 'Newer', date: '2026-09-27T05:44:35.000Z', source: 'Found by Offbeat' },
+      { albumTitle: 'Older' },
+    ]);
   });
 });
 
-describe('retry and cancel', () => {
-  it('retry blocklists the release, skips Lidarr re-grab, and searches again', async () => {
-    const { app, fake, call } = await setup();
-    fake.queue.push(queueRecord({ id: 7, albumId: 55, ...IMPORT_FAILED }));
-    await snapshot(call, app);
-    expect((await call('POST', '/activity/queue:7/retry', {})).statusCode).toBe(202);
-    expect(fake.removals).toEqual([{ id: 7, blocklist: true, skipRedownload: true }]);
-    expect(fake.commands).toEqual([{ name: 'AlbumSearch', albumIds: [55] }]);
+describe('retry, import, and cancel', () => {
+  it('retry on a failure searches again; the album is added when it was not in the library', async () => {
+    const { app, call, start, fail, poll, fake, prowlarr } = await setup();
+    await start();
+    fail();
+    const failed = (await poll()).attention[0]!;
+    prowlarr.state.queries = [];
+    expect((await call('POST', `/activity/${failed.id}/retry`)).statusCode).toBe(202);
+    expect(fake.ensured).toEqual([GEOGADDI]);
+    expect(app.activity.current().attention).toEqual([]); // not while it is being looked for
+    await app.acquisition.idle();
+    expect(prowlarr.state.queries).not.toEqual([]);
+    expect((await poll()).attention).toHaveLength(1); // nothing else was found
   });
 
-  it('cancel removes without blocklisting', async () => {
-    const { fake, call } = await setup();
-    fake.queue.push(queueRecord({ id: 8 }));
-    expect((await call('DELETE', '/activity/queue:8', {})).statusCode).toBe(202);
-    expect(fake.removals).toEqual([{ id: 8, blocklist: false, skipRedownload: true }]);
-    expect(fake.commands).toEqual([]);
+  it('retry says so when there is nothing to search with', async () => {
+    const { call, start, fail, poll } = await setup();
+    await start();
+    fail();
+    const failed = (await poll()).attention[0]!;
+    await call('DELETE', '/settings/prowlarr');
+    expect((await call('POST', `/activity/${failed.id}/retry`)).statusCode).toBe(409);
+    expect((await poll()).attention).toHaveLength(1);
   });
 
-  it('404s items that are gone, and rejects malformed ids', async () => {
-    const { call } = await setup();
-    expect((await call('POST', '/activity/queue:999/retry', {})).statusCode).toBe(404);
-    expect((await call('POST', '/activity/../../etc/retry', {})).statusCode).toBe(404);
-    expect((await call('POST', '/activity/bogus/retry', {})).statusCode).toBe(400);
+  it('404s items that are gone or cannot do that, and rejects malformed ids', async () => {
+    const { call, going } = await setup();
+    const { id } = going('a');
+    expect((await call('POST', '/activity/download:999/retry')).statusCode).toBe(404);
+    expect((await call('POST', `/activity/download:${id}/retry`)).statusCode).toBe(404);
+    expect((await call('POST', `/activity/download:${id}/import`)).statusCode).toBe(404);
+    expect((await call('DELETE', '/activity/search:1')).statusCode).toBe(404);
+    expect((await call('POST', '/activity/../../etc/retry')).statusCode).toBe(404);
+    expect((await call('POST', '/activity/queue:1/retry')).statusCode).toBe(400);
   });
 
-  it('shows a failed background add under needs attention, and retries it', async () => {
+  it('shows an add while it runs, and a failed one under needs attention with retry', async () => {
     const { app, call } = await setup();
-    // An artist the fake Lidarr has never heard of: the add fails.
-    const unknownArtist = '00000000-0000-4000-8000-00000000abcd';
-    const failed = new Promise<void>((resolve) => {
-      const off = app.activity.subscribe((e) => {
-        if (e.type === 'add-result' && !e.data.ok) {
-          off();
-          resolve();
-        }
-      });
-    });
-    expect((await call('POST', `/albums/${GEOGADDI.mbid}`, { artistMbid: unknownArtist })).statusCode).toBe(202);
-    await failed;
-    const snap = await snapshot(call, app);
-    expect(snap.attention[0]).toMatchObject({ id: `add:${GEOGADDI.mbid}`, state: 'failed', canRetry: true });
-    expect(snap.attention[0]?.reason).toBeTruthy();
-    expect((await call('POST', `/activity/add:${GEOGADDI.mbid}/retry`, {})).statusCode).toBe(202);
+    let answer: (error?: Error) => void = () => undefined;
+    let calls = 0;
+    app.catalog.addAlbum = () => {
+      calls++;
+      return new Promise((resolve, reject) => (answer = (error) => (error ? reject(error) : resolve({ status: { kind: 'requested' } } as never))));
+    };
+    const results: unknown[] = [];
+    app.activity.subscribe((e) => e.type === 'add-result' && results.push(e.data));
+    await app.activity.startAlbumAdd(GEOGADDI, BOC.mbid, 1);
+    await app.activity.startAlbumAdd(GEOGADDI, BOC.mbid, 1); // a double click
+    expect(calls).toBe(1);
+    await app.activity.refresh();
+    expect(app.activity.current().inProgress).toMatchObject([{ id: `add:${GEOGADDI}`, state: 'adding', albumTitle: 'Geogaddi', source: 'requested by sam' }]);
+    expect(app.catalog.isAdding(GEOGADDI)).toBe(true);
+    answer(new Error('No such artist'));
+    await new Promise((r) => setTimeout(r, 30));
+    await app.activity.refresh();
+    expect(app.activity.current().attention).toMatchObject([{ id: `add:${GEOGADDI}`, state: 'failed', reason: 'No such artist', canRetry: true }]);
+    expect((await call('POST', `/activity/add:${GEOGADDI}/retry`)).statusCode).toBe(202);
+    answer();
+    await new Promise((r) => setTimeout(r, 30));
+    await app.activity.refresh();
+    expect(app.activity.current()).toMatchObject({ attention: [], inProgress: [] });
+    expect(results).toMatchObject([{ ok: false, error: 'No such artist' }, { ok: true, status: { kind: 'requested' } }]);
   });
 });
 
 describe('polling', () => {
   it('polls quickly only while something is moving and someone is watching', async () => {
-    const { app, fake } = await setup({ activeMs: 30, watchedIdleMs: 10_000 });
+    const { app, going, polls, sab } = await setup({ activeMs: 30 });
     app.activity.start();
     const off = app.activity.subscribe(() => undefined);
-    const count = () => fake.hits.filter((h) => h === 'queue').length;
-
-    await new Promise((r) => setTimeout(r, 600));
-    const idle = count();
-    expect(idle).toBeLessThanOrEqual(2); // nothing moving: one poll on subscribe, then the slow interval
-
-    fake.queue.push(queueRecord({ id: 1 }));
+    await new Promise((r) => setTimeout(r, 200));
+    going('a');
     await app.activity.wake();
-    const before = count();
+    const before = polls();
     await new Promise((r) => setTimeout(r, 600));
-    // Downloading: polls back to back at the active interval, several times the idle rate.
-    expect(count() - before).toBeGreaterThanOrEqual(idle + 3);
-    off();
-  });
+    expect(polls() - before).toBeGreaterThanOrEqual(4);
 
-  /** Resolves once the published snapshot has something in progress, or false after `ms`. */
-  function seesDownload(app: Awaited<ReturnType<typeof setup>>['app'], ms: number): Promise<boolean> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        off();
-        resolve(false);
-      }, ms);
-      const off = app.activity.subscribe((e) => {
-        if (e.type === 'activity' && e.data.inProgress.length > 0) {
-          clearTimeout(timer);
-          off();
-          resolve(true);
-        }
-      });
-    });
-  }
-
-  it('polls quickly for a while after a search, so a quick download is not missed', async () => {
-    const { app, fake } = await setup({ activeMs: 20, watchedIdleMs: 10_000, burstMs: 400 });
-    app.activity.start();
-    const off = app.activity.subscribe(() => undefined);
-    await app.activity.refresh();
-
-    await app.activity.expectMovement();
-    fake.queue.push(queueRecord({ id: 1 })); // grabbed after the search, between idle polls
-    expect(await seesDownload(app, 1000)).toBe(true);
-
-    // Once the window has passed with nothing moving, polling is slow again.
-    fake.queue.length = 0;
-    await app.activity.wake();
-    await new Promise((r) => setTimeout(r, 600));
-    fake.queue.push(queueRecord({ id: 2 }));
-    expect(await seesDownload(app, 500)).toBe(false);
+    // Paused: nothing moves by itself, so back to the slow interval.
+    sab.state.jobs[0]!.status = 'Paused';
+    await new Promise((r) => setTimeout(r, 200));
+    const paused = polls();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(polls() - paused).toBeLessThanOrEqual(1);
     off();
   });
 
   it('starts polling on its own once the app is ready', async () => {
-    const { app, fake } = await setup({ autoStart: true, watchedIdleMs: 50 });
+    const { app, going, polls } = await setup({ autoStart: true, watchedIdleMs: 50 });
+    going('a');
     const off = app.activity.subscribe(() => undefined);
-    const before = fake.hits.filter((h) => h === 'queue').length;
     await new Promise((r) => setTimeout(r, 500));
-    // Nobody called start(): the loop is running anyway, several polls later.
-    expect(fake.hits.filter((h) => h === 'queue').length - before).toBeGreaterThanOrEqual(3);
+    expect(polls()).toBeGreaterThanOrEqual(3);
     off();
   });
 
@@ -352,57 +180,32 @@ describe('polling', () => {
       webRoot: null,
       logger: false,
       activity: { watchedIdleMs: 20, unwatchedMs: 20 },
+      acquisition: { tickMs: 20 },
     });
-    await app.ready(); // polling starts on its own
+    await app.ready(); // polling and the search schedule start on their own
     db.$client.close();
-    // Polls keep firing against the closed database; none may escape as an error.
+    // Both keep firing against the closed database; nothing may escape as an error.
     await expect(app.activity.refresh()).resolves.toBeUndefined();
     await new Promise((r) => setTimeout(r, 100));
     await app.close();
   });
 
-  it('abandons a poll Lidarr never answers, says so, and keeps polling', async () => {
-    const { app, fake } = await setup({ activeMs: 20, watchedIdleMs: 50, pollTimeoutMs: 200 });
-    app.activity.start();
-    const off = app.activity.subscribe(() => undefined);
-    await app.activity.refresh();
-
-    fake.stallQueue = true;
-    await app.activity.refresh(); // resolves once abandoned, instead of hanging forever
+  it('abandons a poll SABnzbd never answers, says so, and recovers', async () => {
+    const { app, going, sab } = await setup({ pollTimeoutMs: 200 });
+    going('a');
+    sab.state.stall = true;
+    await app.activity.refresh(); // resolves once abandoned, instead of hanging
     expect(app.activity.current().error).toMatch(/taking too long/);
-
-    fake.stallQueue = false;
-    fake.queue.push(queueRecord({ id: 3 }));
-    expect(await seesDownload(app, 1500)).toBe(true);
-    expect(app.activity.current().error).toBeNull();
-    off();
-  });
-
-  it('notices a grab started in Lidarr itself and polls quickly', async () => {
-    const { app, fake } = await setup({ activeMs: 20, watchedIdleMs: 10_000, burstMs: 2000, historyEveryMs: 0 });
-    fake.history.push({ id: 1, eventType: 'grabbed', date: '2026-09-27T05:00:00Z', sourceTitle: 'Old grab' });
-    app.activity.start();
-    const off = app.activity.subscribe(() => undefined);
+    expect(app.activity.current().inProgress).toHaveLength(1);
+    sab.state.stall = false;
     await app.activity.refresh();
-
-    // A grab from before Offbeat started does not speed anything up.
-    await app.activity.wake();
-    fake.queue.push(queueRecord({ id: 1 }));
-    expect(await seesDownload(app, 500)).toBe(false);
-    fake.queue.length = 0;
-
-    // A new grab, seen on the next regular poll (stood in for by wake), opens the fast window.
-    fake.history.unshift({ id: 2, eventType: 'grabbed', date: '2026-09-27T06:12:53Z', sourceTitle: 'In a Beautiful Place' });
-    await app.activity.wake();
-    fake.queue.push(queueRecord({ id: 2 }));
-    expect(await seesDownload(app, 1000)).toBe(true);
-    off();
+    expect(app.activity.current()).toMatchObject({ error: null, inProgress: [{ state: 'downloading' }] });
   });
 });
 
 describe('server-sent events', () => {
   it('streams the snapshot, then pushes changes', async () => {
-    const { app, fake, cookie } = await setup();
+    const { app, db, cookie } = await setup();
     const address = await app.listen({ port: 0, host: '127.0.0.1' });
     const controller = new AbortController();
     const response = await fetch(`${address}/api/v1/events`, { headers: { cookie }, signal: controller.signal });
@@ -426,16 +229,35 @@ describe('server-sent events', () => {
         buffer += decoder.decode(value, { stream: true });
       }
     };
+    expect((await nextEvent()).event).toBe('activity');
 
-    const first = await nextEvent();
-    expect(first.event).toBe('activity');
-
-    fake.queue.push(queueRecord({ id: 42 }));
-    await app.activity.wake();
+    // Without waiting for a poll: a search is pushed as it starts.
+    const album = seedAlbum(db, GEOGADDI);
+    app.acquisition.search([album.id]);
     let pushed = await nextEvent();
-    while ((pushed.data as ActivitySnapshot).inProgress.length === 0) pushed = await nextEvent();
-    expect((pushed.data as ActivitySnapshot).inProgress[0]).toMatchObject({ id: 'queue:42', state: 'downloading' });
+    while (!(pushed.data as ActivitySnapshot).inProgress.length) pushed = await nextEvent();
+    expect((pushed.data as ActivitySnapshot).inProgress[0]).toMatchObject({ id: `search:${album.id}`, state: 'searching' });
     controller.abort();
+    await app.acquisition.idle();
+  });
+
+  it('ends when whoever opened it is signed out', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { app, db, cookie } = await setup();
+      const address = await app.listen({ port: 0, host: '127.0.0.1' });
+      const reader = (await fetch(`${address}/api/v1/events`, { headers: { cookie } })).body!.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      while (!text.includes('event: activity')) text += decoder.decode((await reader.read()).value);
+      vi.advanceTimersByTime(25_000);
+      while (!text.includes(': ping')) text += decoder.decode((await reader.read()).value);
+      db.delete(sessions).run();
+      vi.advanceTimersByTime(25_000);
+      while (!(await reader.read()).done);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('needs a session', async () => {

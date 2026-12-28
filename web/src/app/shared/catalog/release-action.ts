@@ -12,8 +12,7 @@ import { Session } from '../../core/session';
  * and the like (with a pulsing dot, so they read as work under way), Downloading
  * (with a bar), Import blocked, Failed, or Add. Adding answers at once with
  * "Adding"; the background add reports back over the activity stream. When
- * adding would resume other albums the user left monitored in Lidarr, it asks
- * first.
+ * adding would resume other albums the user left monitored, it asks first.
  */
 @Component({
   selector: 'ob-release-action',
@@ -25,7 +24,7 @@ import { Session } from '../../core/session';
       <span [class]="'chip ' + tone(item.state)">
         @if (tone(item.state) === 'failed') {
           <ob-icon name="alert" [size]="13" [strokeWidth]="2" />
-        } @else if (item.state !== 'downloading' && item.state !== 'paused') {
+        } @else if (item.state !== 'downloading' && tone(item.state) !== 'muted') {
           <span class="pulse" aria-hidden="true"></span>
         }
         {{ label[item.state] }}{{ item.state === 'downloading' && item.progress !== null ? ' ' + percent(item.progress) : '' }}

@@ -38,7 +38,7 @@ export interface ListenBrainzTokenRequest {
 
 /**
  * `POST /plays`: a track listened to for half its length or 4 minutes
- * (whichever comes first). The server looks up the details in Lidarr.
+ * (whichever comes first). The server looks up the details in the library.
  */
 export interface RecordPlayRequest {
   trackFileId: number;

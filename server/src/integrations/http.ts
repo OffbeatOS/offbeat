@@ -63,3 +63,11 @@ async function readAll(response: Response, maxBytes: number | undefined): Promis
   }
   return Buffer.concat(chunks, total);
 }
+
+/** What another service said, for showing to people: short, and without addresses or the key should it repeat them. */
+export const theirWords = (text: string, secret?: string): string =>
+  (secret ? text.replaceAll(secret, '(key)') : text)
+    .replace(/(?:https?:\/\/|magnet:)\S+/gi, '(address)')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);

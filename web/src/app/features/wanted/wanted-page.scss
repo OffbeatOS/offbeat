@@ -1,0 +1,343 @@
+@use '../../shared/mixins';
+
+:host {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: var(--page-pad-top) var(--page-pad-x) 48px;
+}
+
+.title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  h1 {
+    @include mixins.text-page-title;
+  }
+
+  p {
+    font-size: 14px;
+    color: var(--text-3);
+  }
+}
+
+.notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+
+  ob-icon {
+    margin-top: 2px;
+    color: var(--status-failed);
+  }
+
+  a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
+.backlog {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.quiet {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.pills {
+  display: flex;
+  gap: 6px;
+
+  button {
+    height: 32px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 16px;
+    background: var(--surface-2);
+    color: var(--text-label);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+
+    &[aria-pressed='true'] {
+      background: var(--text);
+      color: var(--bg);
+      font-weight: 600;
+    }
+  }
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.search {
+  position: relative;
+  display: block;
+
+  ob-icon {
+    position: absolute;
+    left: 12px;
+    top: 14px;
+    color: var(--text-3);
+  }
+
+  input {
+    width: 200px;
+    height: 44px;
+    padding: 0 12px 0 36px;
+    border: 1px solid var(--border-input);
+    border-radius: var(--radius-input);
+    background: var(--surface-input);
+    color: var(--text);
+    font: inherit;
+    font-size: 14px;
+
+    &:focus-visible {
+      outline: none;
+      border-color: var(--text-3);
+    }
+  }
+}
+
+.sort {
+  width: 170px;
+}
+
+.bulk {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.all {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: 640px;
+
+  p {
+    flex-basis: 100%;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-2);
+  }
+}
+
+.message,
+.error {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.error {
+  color: var(--status-failed);
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+li {
+  display: grid;
+  grid-template-columns: auto 52px minmax(160px, 280px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--divider);
+  // Long lists: rows out of sight cost nothing to lay out.
+  content-visibility: auto;
+  contain-intrinsic-size: auto 82px;
+
+  &:not(:has(.pick)) {
+    grid-template-columns: 52px minmax(160px, 280px) minmax(0, 1fr) auto;
+  }
+}
+
+.pick {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  cursor: pointer;
+}
+
+.who,
+.came {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.name {
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sub {
+  font-size: 13px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  a {
+    color: var(--text-2);
+
+    &:hover {
+      color: var(--text);
+    }
+  }
+}
+
+.state {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--status-progress);
+
+  &.failed {
+    color: var(--status-failed);
+  }
+
+  a {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+}
+
+.note {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.when {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.more {
+  align-self: center;
+}
+
+.ghost {
+  display: block;
+  height: 80px;
+  border-bottom: 1px solid var(--divider);
+  background: var(--surface);
+  opacity: 0.6;
+}
+
+@include mixins.mobile {
+  :host {
+    gap: 20px;
+    padding: 60px 20px 32px;
+  }
+
+  .title h1 {
+    font-size: 32px;
+  }
+
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .pills button {
+    flex: 1;
+    height: var(--touch-target);
+    border-radius: 22px;
+  }
+
+  .controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .search input,
+  .sort {
+    width: 100%;
+  }
+
+  .btn-sm {
+    height: var(--touch-target);
+  }
+
+  // What the search came to goes below, across the row.
+  li,
+  li:not(:has(.pick)) {
+    grid-template-columns: auto 48px minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    contain-intrinsic-size: auto 120px;
+  }
+
+  li:not(:has(.pick)) {
+    grid-template-columns: 48px minmax(0, 1fr) auto;
+  }
+
+  .pick {
+    min-width: 32px;
+  }
+
+  .came {
+    grid-column: 1 / -1;
+    order: 1;
+  }
+}

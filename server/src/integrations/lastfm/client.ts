@@ -50,6 +50,28 @@ const topArtistsSchema = z.object({
   }),
 });
 
+const listedArtist = z.object({ name: z.string(), mbid: z.string().optional() });
+const listedAlbum = z.object({ name: z.string(), artist: listedArtist });
+const userAlbumsSchema = z.object({ topalbums: z.object({ album: oneOrMany(listedAlbum).optional() }) });
+const lovedSchema = z.object({ lovedtracks: z.object({ track: oneOrMany(z.object({ artist: listedArtist })).optional() }) });
+const tagArtistsSchema = z.object({ topartists: z.object({ artist: oneOrMany(listedArtist).optional() }) });
+const tagAlbumsSchema = z.object({ albums: z.object({ album: oneOrMany(listedAlbum).optional() }) });
+const chartSchema = z.object({ artists: z.object({ artist: oneOrMany(listedArtist).optional() }) });
+
+/** Last.fm's names for how far back a user's top lists go. */
+export type LastfmPeriod = 'overall' | '7day' | '1month' | '12month';
+
+export interface LastfmArtist {
+  mbid: string | null;
+  name: string;
+}
+export interface LastfmAlbum {
+  name: string;
+  artist: LastfmArtist;
+}
+const artistOf = (a: z.infer<typeof listedArtist>): LastfmArtist => ({ mbid: a.mbid || null, name: a.name });
+const albumOf = (a: z.infer<typeof listedAlbum>): LastfmAlbum => ({ name: a.name, artist: artistOf(a.artist) });
+
 /** An artist Last.fm considers similar, with its match from 0 to 1. Last.fm leaves out the MBID for some. */
 export interface LastfmSimilar {
   mbid: string | null;
@@ -130,17 +152,45 @@ export class LastfmClient {
     return [];
   }
 
-  /** A user's most played artists of all time. */
-  async userTopArtists(username: string, limit = 100): Promise<LastfmListened[]> {
+  /** A user's most played artists, of all time unless a period is given. */
+  async userTopArtists(username: string, limit = 100, period: LastfmPeriod = 'overall'): Promise<LastfmListened[]> {
     try {
       const body = topArtistsSchema.parse(
-        await this.call('user.gettopartists', { user: username, period: 'overall', limit: String(limit) }),
+        await this.call('user.gettopartists', { user: username, period, limit: String(limit) }),
       );
       return (body.topartists.artist ?? []).map((a) => ({ mbid: a.mbid || null, name: a.name, plays: a.playcount }));
     } catch (error) {
       if (error instanceof LastfmError && error.code === NOT_FOUND) return [];
       throw error;
     }
+  }
+
+  /** A user's most played albums. */
+  async userTopAlbums(username: string, period: LastfmPeriod, limit = 100): Promise<LastfmAlbum[]> {
+    const body = userAlbumsSchema.parse(await this.call('user.gettopalbums', { user: username, period, limit: String(limit) }));
+    return (body.topalbums.album ?? []).map(albumOf);
+  }
+
+  /** The artists of the tracks a user loved, last loved first, each once. */
+  async userLovedArtists(username: string, limit = 200): Promise<LastfmArtist[]> {
+    const body = lovedSchema.parse(await this.call('user.getlovedtracks', { user: username, limit: String(limit) }));
+    return [...new Map((body.lovedtracks.track ?? []).map((t) => [t.artist.name, artistOf(t.artist)])).values()];
+  }
+
+  async tagTopArtists(tag: string, limit = 100): Promise<LastfmArtist[]> {
+    const body = tagArtistsSchema.parse(await this.call('tag.gettopartists', { tag, limit: String(limit) }));
+    return (body.topartists.artist ?? []).map(artistOf);
+  }
+
+  async tagTopAlbums(tag: string, limit = 100): Promise<LastfmAlbum[]> {
+    const body = tagAlbumsSchema.parse(await this.call('tag.gettopalbums', { tag, limit: String(limit) }));
+    return (body.albums.album ?? []).map(albumOf);
+  }
+
+  /** What Last.fm's listeners play most right now. */
+  async chartTopArtists(limit = 100): Promise<LastfmArtist[]> {
+    const body = chartSchema.parse(await this.call('chart.gettopartists', { limit: String(limit) }));
+    return (body.artists.artist ?? []).map(artistOf);
   }
 
   private async call(method: string, params: Record<string, string>): Promise<unknown> {

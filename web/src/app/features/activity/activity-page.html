@@ -28,7 +28,7 @@
       <ob-empty-state icon="activity" heading="Nothing in progress" message="Searches and downloads show up here while they run." />
     }
     @case ('completed') {
-      <ob-empty-state icon="library" heading="Nothing imported recently" message="Albums show up here once Lidarr imports them." />
+      <ob-empty-state icon="library" heading="Nothing imported recently" message="Albums show up here once they are imported." />
     }
     @default {
       <ob-empty-state icon="activity" heading="Nothing happening" message="Requests, downloads, and imports will be listed here." />
@@ -55,7 +55,7 @@
               <span class="reason">{{ item.reason }}</span>
               @if (item.messages.length) {
                 <button class="details" type="button" [attr.aria-expanded]="expanded().has(item.id)" (click)="toggleDetails(item.id)">
-                  {{ expanded().has(item.id) ? 'Hide details' : 'Details from Lidarr' }}
+                  {{ expanded().has(item.id) ? 'Hide details' : 'Show details' }}
                 </button>
                 @if (expanded().has(item.id)) {
                   <ul class="messages">
@@ -69,18 +69,49 @@
                 <span class="error" role="alert">{{ error }}</span>
               }
             </div>
-            <div class="actions">
-              @if (item.lidarrLink) {
-                <a class="outline" [href]="item.lidarrLink" target="_blank" rel="noopener noreferrer">
-                  {{ linkLabel(item) }}
-                </a>
-              }
-              @if (item.canRetry && can('add-albums')) {
-                <button class="solid" type="button" [disabled]="busy() === item.id" (click)="retry(item)">
-                  {{ busy() === item.id ? 'Retrying' : 'Retry' }}
-                </button>
-              }
-            </div>
+            @if (dismissing() === item.id) {
+              <div class="dismiss" role="group" [attr.aria-label]="'Dismiss ' + item.albumTitle">
+                <label>
+                  <input type="checkbox" [checked]="deleteFiles()" (change)="deleteFiles.set(!deleteFiles())" />
+                  <span>
+                    Also delete the downloaded files
+                    <span class="hint">
+                      They move from the downloads folder to the recycle folder, and the download leaves its client. A torrent is not shared any more then. Without
+                      this, both stay where they are.
+                    </span>
+                  </span>
+                </label>
+                <div class="actions">
+                  <button class="outline" type="button" [disabled]="busy() === item.id" (click)="dismissing.set(null)">Keep</button>
+                  <button class="solid" type="button" [disabled]="busy() === item.id" (click)="dismiss(item)">
+                    {{ running() === 'remove' && busy() === item.id ? 'Dismissing' : deleteFiles() ? 'Dismiss and Delete Files' : 'Dismiss' }}
+                  </button>
+                </div>
+              </div>
+            } @else {
+              <div class="actions">
+                @if (item.canCancel && can('delete')) {
+                  <button class="outline" type="button" [disabled]="busy() === item.id" (click)="dismiss(item)">Dismiss</button>
+                }
+                @if (item.canImport && isAdmin()) {
+                  <a class="outline" routerLink="/manage/import" [queryParams]="{ download: item.id }">Choose Files</a>
+                  <button
+                    class="outline"
+                    type="button"
+                    title="Import these files as this album, even though they do not match well"
+                    [disabled]="busy() === item.id"
+                    (click)="importAnyway(item)"
+                  >
+                    {{ running() === 'import' && busy() === item.id ? 'Importing' : 'Import Anyway' }}
+                  </button>
+                }
+                @if (item.canRetry && can('add-albums')) {
+                  <button class="solid" type="button" [title]="retryHint(item)" [disabled]="busy() === item.id" (click)="retry(item)">
+                    {{ running() === 'retry' && busy() === item.id ? 'Retrying' : 'Retry' }}
+                  </button>
+                }
+              </div>
+            }
           </article>
         }
       </div>
@@ -107,7 +138,7 @@
                 <span class="state" [class.muted]="tone(item.state) === 'muted'">{{ label[item.state] }}</span>
                 <span class="detail">{{ item.detail }}</span>
               </span>
-              @if (item.state === 'downloading' || item.state === 'importing' || item.state === 'paused') {
+              @if (item.state === 'downloading' || item.state === 'importing' || item.state === 'paused' || (item.state === 'stalled' && item.progress)) {
                 <span class="track"><span class="fill" [style.width.%]="(item.progress ?? 0) * 100"></span></span>
               }
               @if (errors().get(item.id); as error) {

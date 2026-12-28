@@ -13,7 +13,7 @@ These apply to every change: code, UI copy, docs, and commit messages.
 3. **The mockups are the source of truth for UI.** Match [docs/design](docs/design/README.md) and use the tokens; never hard-code a color.
 4. **Keep the footprint small.** One process, one port, SQLite. Anything that adds a required container needs a strong reason.
 5. **Every upstream call is cached and rate limited.** MusicBrainz in particular allows one request per second.
-6. **Never leak credentials.** The Lidarr API key must never reach the browser or a log. Artwork goes through the image proxy.
+6. **Never leak credentials.** API keys must never reach the browser or a log. Artwork goes through the image proxy.
 7. **Small, reviewable commits** with conventional prefixes: `feat:`, `fix:`, `chore:`, `docs:`, `test:`, `refactor:`.
 8. **Released migrations are permanent.** Real installs have run every migration in a release. Never edit, reorder, or delete a released migration; change the schema only by adding a new one. `npm run lint` checks this against the latest release tag.
 
@@ -40,17 +40,11 @@ npm run dev        # API on :3001 with reload, Angular on :4200 proxying /api
 
 Open http://localhost:4200 and go through onboarding. Development state lives in `server/config/`, which is gitignored; delete it to start over.
 
-### Without a real Lidarr
+### Music to work with
 
-A fake Lidarr ships with the tests and is handy for UI work and for trying large libraries:
+Onboarding asks for a music folder. Use a small folder of copies, not your real library: importing writes to it. A handful of well tagged albums is enough, and keeps the first scan short, since MusicBrainz allows one request per second. An empty folder works too.
 
-```sh
-npx tsx server/test/run-fake-lidarr.ts --artists 2000 --port 8699
-```
-
-It prints a URL and API key to enter in onboarding. Like real Lidarr, its artwork endpoint requires the key, and it logs any request that arrives without one.
-
-If you test against your own Lidarr, set Settings, Integrations, Lidarr to not monitor new artists, not search when adding, and tag added artists (for example `offbeat-test`), so your library is easy to clean up afterwards.
+Prowlarr and SABnzbd are optional. If you test downloads against your own, use a separate SABnzbd category (for example `offbeat-test`), so nothing else picks them up.
 
 ## Checks
 
@@ -63,7 +57,7 @@ npm test            # server (Vitest) and web (Angular with Vitest)
 npm run build
 ```
 
-Server tests talk to fake Lidarr and MusicBrainz servers in `server/test/`, never the internet. If you change how Offbeat talks to Lidarr, make the fake behave like the real thing first, so the test would have caught the bug.
+Server tests talk to fake MusicBrainz, Prowlarr, indexer, and download client servers in `server/test/`, never the internet. If you change how Offbeat talks to a service, make the fake behave like the real thing first, so the test would have caught the bug.
 
 After changing `server/src/db/schema.ts`, run `npm run db:generate` and commit the new migration. Migrations run on boot and must never be edited once released.
 

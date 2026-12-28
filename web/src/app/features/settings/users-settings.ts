@@ -23,7 +23,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   'add-artists': 'Add artists',
   'add-albums': 'Add albums',
   'change-monitoring': 'Change monitoring',
-  delete: 'Delete from Lidarr',
+  delete: 'Remove music and downloads',
   flows: 'Use Flows',
 };
 

@@ -117,6 +117,7 @@ export const userRoutes: FastifyPluginAsync<{ cookie: SessionCookieOptions }> = 
         .run().changes > 0;
     if (!changed) throw new HttpError(404, 'That user does not exist');
     deleteUserSessions(app.db, id);
+    app.calendar.forget(id);
     return { temporaryPassword: temporary.password, expiresAt: temporary.expiresAt.toISOString() };
   });
 
@@ -157,6 +158,8 @@ export const userRoutes: FastifyPluginAsync<{ cookie: SessionCookieOptions }> = 
       .where(eq(users.id, me.id))
       .run();
     deleteUserSessions(app.db, me.id, request.cookies[cookie.name]);
+    // Whoever had the old password can have copied it.
+    app.calendar.forget(me.id);
     return reply.code(204).send();
   });
 };

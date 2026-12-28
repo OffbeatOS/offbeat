@@ -45,6 +45,8 @@ const ADMIN_SETTINGS = SETTINGS_SECTIONS.filter((s) => s.admin).map((s) => `/set
     main {
       grid-row: 1;
       overflow-y: auto;
+      // So text only for screen readers scrolls along, instead of making the page taller.
+      position: relative;
     }
 
     ob-bottom-bar,

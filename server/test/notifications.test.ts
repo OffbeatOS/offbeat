@@ -5,9 +5,9 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
-import type { LidarrHistoryItem } from '../src/integrations/lidarr/client.js';
+import { musicAlbums, musicArtists } from '../src/db/schema.js';
+import type { Download, DownloadEvent } from '../src/downloads/downloads.js';
 import { PermanentError, RetryableError, isDiscordWebhook, sendDiscord, unsafeUrl } from '../src/notifications/channels.js';
-import { startFakeCatalog } from './fake-catalog.js';
 import { tmpImageDir } from './helpers.js';
 
 const cleanup: (() => Promise<unknown>)[] = [];
@@ -40,7 +40,6 @@ async function receiver(answers: ((res: ServerResponse) => void)[] = []) {
 }
 
 async function setup() {
-  const fake = await startFakeCatalog();
   const app = await buildApp({
     config: { baseUrl: '', trustProxy: false, logLevel: 'error' },
     db: openDatabase(':memory:'),
@@ -52,22 +51,12 @@ async function setup() {
     discovery: { schedule: null },
     notifications: { retryDelaysMs: [20, 20, 20], releaseCheckMs: null },
   });
-  cleanup.push(() => app.close(), () => fake.close());
+  cleanup.push(() => app.close());
   const res = await app.inject({ method: 'POST', url: '/api/v1/setup/admin', payload: { username: 'boss', password: randomBytes(12).toString('base64url') } });
   const cookie = `offbeat_session=${res.cookies.find((c) => c.name === 'offbeat_session')!.value}`;
   const call = (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
     app.inject({ method, url: `/api/v1${url}`, headers: { cookie }, ...(payload || method !== 'GET' ? { payload: payload ?? {} } : {}) });
-  await call('POST', '/setup/lidarr', {
-    url: fake.lidarrUrl,
-    apiKey: fake.apiKey,
-    qualityProfileId: 1,
-    metadataProfileId: 1,
-    rootFolderPath: '/music',
-    addMonitored: false,
-    searchOnAdd: false,
-    addTag: 'offbeat-test',
-  });
-  return { app, fake, call };
+  return { app, call };
 }
 
 /** Channels saved straight into the notifier (the routes only accept real Discord addresses). */
@@ -85,16 +74,9 @@ const until = async (check: () => boolean, ms = 3000) => {
   while (!check() && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
 };
 
-const record = (id: number, eventType: string, extra: Partial<LidarrHistoryItem> = {}): LidarrHistoryItem => ({
-  id,
-  eventType,
-  date: new Date().toISOString(),
-  albumId: 5,
-  album: { id: 5, title: 'Untrue', foreignAlbumId: 'rg-untrue' },
-  artist: { artistName: 'Burial', foreignArtistId: 'ar-burial' },
-  downloadId: 'dl-1',
-  ...extra,
-});
+const download = (over: Partial<Download> = {}) =>
+  ({ id: 1, albumMbid: 'rg-untrue', albumTitle: 'Untrue', artistMbid: 'ar-burial', artistName: 'Burial', ...over }) as Download;
+const imported = (over: Partial<Download> = {}): DownloadEvent => ({ type: 'imported', download: download(over), upgraded: false });
 
 describe('addresses', () => {
   it('refuses cloud metadata and other link-local addresses, directly or through a name', async () => {
@@ -153,27 +135,16 @@ describe('Discord', () => {
 });
 
 describe('notifier', () => {
-  it('sends one message per album download, however many history entries it has, and links back', async () => {
+  it('tells about imports as they happen, and links back', async () => {
     const { app } = await setup();
     const hook = await receiver();
     channels(app, { webhook: hook.url });
-    app.notifier.noticeHistory([record(10, 'grabbed')]); // first look: only remembers where things stand
-    app.notifier.noticeHistory([
-      record(14, 'downloadImported'),
-      record(13, 'downloadImported'),
-      record(12, 'trackFileImported'),
-      record(11, 'trackFileImported'),
-      record(15, 'downloadImported', { downloadId: 'dl-2', album: { id: 6, title: 'Kindred', foreignAlbumId: 'rg-kindred' }, albumId: 6 }),
-      record(10, 'grabbed'),
-    ]);
+    app.notifier.noticeDownload({ type: 'changed' });
+    app.notifier.noticeDownload(imported());
+    app.notifier.noticeDownload(imported({ id: 2, albumMbid: 'rg-kindred', albumTitle: 'Kindred' }));
     await until(() => hook.received.length >= 2);
-    await new Promise((r) => setTimeout(r, 50));
     expect(hook.received.map((r) => (r.json as unknown as WebhookPayload).message)).toEqual(['Untrue by Burial', 'Kindred by Burial']);
     expect(hook.received[0]!.json).toMatchObject({ version: 1, event: 'album-imported', title: 'Album imported', url: 'https://offbeat.example.com/album/rg-untrue' });
-    // Seen once, never again.
-    app.notifier.noticeHistory([record(15, 'downloadImported'), record(14, 'downloadImported')]);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(hook.received).toHaveLength(2);
   });
 
   it('signs webhook bodies when a secret is set', async () => {
@@ -181,8 +152,7 @@ describe('notifier', () => {
     const hook = await receiver();
     const secret = 'a-shared-secret-of-some-length';
     channels(app, { webhook: hook.url, secret });
-    app.notifier.noticeHistory([record(1, 'grabbed')]);
-    app.notifier.noticeHistory([record(2, 'downloadFailed', { data: { message: 'Download client said no' } })]);
+    app.notifier.noticeDownload({ type: 'failed', download: download(), reason: 'Download client said no' });
     await until(() => hook.received.length === 1);
     const got = hook.received[0]!;
     expect(got.headers['x-offbeat-signature']).toBe(`sha256=${createHmac('sha256', secret).update(got.body).digest('hex')}`);
@@ -196,8 +166,7 @@ describe('notifier', () => {
       (res) => res.writeHead(429, { 'content-type': 'application/json' }).end(JSON.stringify({ retry_after: 0.05 })),
     ]);
     channels(app, { discord: discord.url });
-    app.notifier.noticeHistory([record(1, 'grabbed')]);
-    app.notifier.noticeHistory([record(2, 'downloadImported')]);
+    app.notifier.noticeDownload(imported());
     await until(() => app.notifier.recent()[0]?.status === 'delivered');
     expect(discord.received).toHaveLength(3);
     expect(app.notifier.recent()[0]).toMatchObject({ channel: 'discord', event: 'album-imported', status: 'delivered', attempts: 3 });
@@ -207,64 +176,66 @@ describe('notifier', () => {
     const { app } = await setup();
     const hook = await receiver([500, 500, 500, 500].map((code) => (res: ServerResponse) => res.writeHead(code).end()));
     channels(app, { webhook: hook.url });
-    app.notifier.noticeHistory([record(1, 'grabbed')]);
     const started = Date.now();
-    app.notifier.noticeHistory([record(2, 'downloadImported')]); // returns at once
+    app.notifier.noticeDownload(imported()); // returns at once
     expect(Date.now() - started).toBeLessThan(50);
     await until(() => app.notifier.recent()[0]?.status === 'failed');
     expect(app.notifier.recent()[0]).toMatchObject({ status: 'failed', attempts: 4, error: 'The webhook answered HTTP 500' });
   });
 
-  it('tells about a blocked import once, not about the ones already there', async () => {
+  it('says why an import was blocked', async () => {
     const { app } = await setup();
     const hook = await receiver();
     channels(app, { webhook: hook.url });
-    const item = (id: string, state: 'import-blocked' | 'import-stuck') => ({
-      id,
-      state,
-      albumMbid: 'rg-x',
-      albumTitle: 'Rival Dealer',
-      artistMbid: 'ar-burial',
-      artistName: 'Burial',
-      coverUrl: null,
-      progress: null,
-      detail: '',
-      reason: 'The files did not match the album closely enough to import.',
-      messages: [],
-      source: 'Added in Lidarr',
-      canRetry: true,
-      canCancel: false,
-      lidarrLink: null,
-    });
-    app.notifier.noticeAttention([item('queue:1', 'import-blocked')]);
-    app.notifier.noticeAttention([item('queue:1', 'import-blocked'), item('queue:2', 'import-stuck')]);
-    app.notifier.noticeAttention([item('queue:1', 'import-blocked'), item('queue:2', 'import-stuck')]);
+    app.notifier.noticeDownload({ type: 'blocked', download: download(), reasons: ['Two tracks are missing', 'A file has no tags.'] });
     await until(() => hook.received.length === 1);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(hook.received).toHaveLength(1);
-    expect(hook.received[0]!.json).toMatchObject({ event: 'import-blocked', message: 'Rival Dealer by Burial' });
+    expect(hook.received[0]!.json).toMatchObject({
+      event: 'import-blocked',
+      message: 'Untrue by Burial',
+      reason: 'Two tracks are missing. A file has no tags.',
+    });
   });
 
-  it('new releases: only albums that newly appear for monitored artists, never a freshly added artist', async () => {
-    const { app, fake } = await setup();
+  it('new releases: only albums that newly appear for monitored artists, never a first look or a freshly added artist', async () => {
+    const { app } = await setup();
     const hook = await receiver();
     channels(app, { webhook: hook.url });
-    const old = new Date(Date.now() - 30 * 86_400_000).toISOString();
-    const artist = (name: string, monitored: boolean, added: string) => ({ artistName: name, foreignArtistId: `ar-${name}`, monitored, added });
-    fake.calendar.push({ id: 1, title: 'Old news', foreignAlbumId: 'rg-1', releaseDate: old, artist: artist('Burial', true, old) });
-    await app.notifier.checkNewReleases(); // first check: only records what is there
-    fake.calendar.push(
-      { id: 2, title: 'Antidawn', foreignAlbumId: 'rg-2', releaseDate: new Date(Date.now() + 5 * 86_400_000).toISOString(), artist: artist('Burial', true, old) },
-      { id: 3, title: 'Unwatched', foreignAlbumId: 'rg-3', releaseDate: old, artist: artist('Somebody', false, old) },
-      { id: 4, title: 'Back Catalog', foreignAlbumId: 'rg-4', releaseDate: old, artist: artist('Newcomer', true, new Date().toISOString()) },
-    );
-    await app.notifier.checkNewReleases();
+    const days = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const artist = (name: string, monitored: boolean, addedAt: Date) =>
+      app.db.insert(musicArtists).values({ mbid: `ar-${name}`, name, sortName: name, monitored, addedAt }).returning().get().id;
+    const album = (artistId: number, title: string, releaseDate: string | null) =>
+      app.db.insert(musicAlbums).values({ artistId, mbid: `rg-${title}`, title, releaseDate, monitored: true }).run();
+    const old = new Date(Date.now() - 30 * 86_400_000);
+    const burial = artist('Burial', true, old);
+    album(burial, 'Already there', days(3));
+    app.notifier.checkNewReleases(); // first check: only records what is there
+    album(burial, 'Antidawn', days(5));
+    album(burial, 'Long ago', '2007-11-05');
+    album(burial, 'Far off', days(200));
+    album(burial, 'No date', null);
+    album(artist('Somebody', false, old), 'Unwatched', days(1));
+    album(artist('Newcomer', true, new Date()), 'Back Catalog', days(-2));
+    app.notifier.checkNewReleases();
+    app.notifier.checkNewReleases();
     await until(() => hook.received.length === 1);
     await new Promise((r) => setTimeout(r, 50));
-    expect(hook.received.map((r) => (r.json as unknown as WebhookPayload).message)).toEqual([expect.stringMatching(/^Antidawn by Burial, due /)]);
-    await app.notifier.checkNewReleases();
+    expect(hook.received.map((r) => (r.json as unknown as WebhookPayload).message)).toEqual([expect.stringMatching(/^Antidawn by Burial, due \w+ \d+, \d{4}$/)]);
+  });
+
+  it('says no more about a date than MusicBrainz does', async () => {
+    const { app } = await setup();
+    const hook = await receiver();
+    channels(app, { webhook: hook.url });
+    const now = new Date('2027-03-10T12:00:00Z');
+    app.notifier.checkNewReleases(now);
+    const { id } = app.db.insert(musicArtists).values({ mbid: 'a', name: 'Burial', sortName: 'Burial', monitored: true, addedAt: new Date('2026-01-01') }).returning().get();
+    for (const [i, releaseDate] of ['2027', '2027-02', '2027-03', '2027-03-09', '2027-06-09'].entries()) {
+      app.db.insert(musicAlbums).values({ artistId: id, mbid: `m${i}`, title: `T${i}`, releaseDate, monitored: true }).run();
+    }
+    app.notifier.checkNewReleases(now);
+    await until(() => hook.received.length === 3);
     await new Promise((r) => setTimeout(r, 50));
-    expect(hook.received).toHaveLength(1);
+    expect(hook.received.map((r) => (r.json as unknown as WebhookPayload).message.split(', ').slice(1).join(', '))).toEqual(['due 2027', 'due March 2027', 'out March 9, 2027']);
   });
 });
 

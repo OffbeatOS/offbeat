@@ -1,27 +1,17 @@
 import type { ActivityItem, ActivitySnapshot, AddResult, CompletedItem } from '@offbeat/shared';
-import { eq } from 'drizzle-orm';
+import { desc, eq, inArray } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
+import { HttpError } from '../api/errors.js';
 import type { Catalog } from '../catalog/catalog.js';
 import type { Db } from '../db/index.js';
-import { requests, users } from '../db/schema.js';
-import {
-  type LidarrAlbumRef,
-  type LidarrClient,
-  LidarrError,
-  type LidarrHistoryItem,
-  type LidarrQueueItem,
-} from '../integrations/lidarr/client.js';
-import { clientFor, loadLidarr } from '../integrations/lidarr/settings.js';
+import { downloads as downloadRows, musicAlbums, musicArtists, musicHistory, users } from '../db/schema.js';
+import type { Downloads } from '../downloads/downloads.js';
+import type { Importer } from '../downloads/importer.js';
 import type { MusicBrainzClient } from '../integrations/musicbrainz/client.js';
 import type { ImageUrls } from '../library/image-urls.js';
-import type { Library } from '../library/library.js';
-import type { SettingsStore } from '../settings/store.js';
-import { ACTIVE_STATES, ATTENTION_STATES, describeQueueItem, importStuckReason } from './mapping.js';
-
-export interface ActivityObserver {
-  history?: (records: LidarrHistoryItem[]) => void;
-  attention?: (items: ActivityItem[]) => void;
-}
+import type { AlbumSearches } from '../music/acquisition.js';
+import type { Metadata } from '../music/contracts.js';
+import { ACTIVE_STATES } from './mapping.js';
 
 export type ActivityEvent = { type: 'activity'; data: ActivitySnapshot } | { type: 'add-result'; data: AddResult };
 type Listener = (event: ActivityEvent) => void;
@@ -48,65 +38,52 @@ export interface ActivityOptions {
   watchedIdleMs?: number;
   /** Poll interval with no browsers connected. */
   unwatchedMs?: number;
-  /** How long to keep the active interval after something that may lead to a grab. */
+  /** How long to keep the active interval after something that may lead to a download. */
   burstMs?: number;
-  /** How often to reread Lidarr's history (imports, and grabs made from Lidarr). */
-  historyEveryMs?: number;
   /** A poll taking longer than this is abandoned, so one stuck request cannot stop Activity. */
   pollTimeoutMs?: number;
-  /** An item Lidarr has shown as "importing" this long is flagged as stuck. Default one hour. */
-  importStuckMs?: number;
 }
 
 const FAILED_ADD_TTL_MS = 24 * 60 * 60 * 1000;
-const IMPORT_STUCK_MS = 60 * 60 * 1000;
+const MAX_COMPLETED = 20;
 
 /**
- * The single poller for Lidarr's activity. Browsers subscribe (over SSE)
- * instead of polling Lidarr themselves; the poll rate follows how busy things
- * are and whether anyone is watching. Also runs Offbeat's background album
- * adds, so a slow add never blocks a request.
+ * What the library is busy with: adds, searches, downloads, and imports. The single poller for
+ * the download clients. Browsers subscribe (over SSE) instead of polling; the poll rate follows
+ * how busy things are and whether anyone is watching. Also runs background album adds, so a
+ * slow add never blocks a request.
  */
 export class Activity {
   private readonly listeners = new Set<Listener>();
   private readonly pending = new Map<string, PendingAdd>();
   private readonly failedAdds = new Map<string, FailedAdd>();
-  private readonly albumRefs = new Map<number, LidarrAlbumRef>();
   private snapshot: ActivitySnapshot = { attention: [], inProgress: [], completed: [], updatedAt: null, error: null };
   private lastKey = '';
-  private history: LidarrHistoryItem[] = [];
-  private historyAt = 0;
-  private queueIds = new Set<number>();
-  /** Told about new history and Needs Attention after each poll (notifications). */
-  private observer: ActivityObserver | null = null;
-  /**
-   * When each queue item was first seen importing. Lidarr's queue has no
-   * completion time, so after a restart the hour starts again.
-   */
-  private readonly importingSince = new Map<number, number>();
-  /** Manual Import rejections per stuck queue item; null while being fetched. */
-  private readonly stuckRejections = new Map<number, string[] | null>();
-  /** Newest "grabbed" history event seen, so a new grab can be noticed. */
-  private lastGrabId: number | null = null;
-  /** Poll at the active interval until then, even while the queue looks idle. */
+  /** Poll at the active interval until then, even while nothing seems to move. */
   private burstUntil = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private timerAt = 0;
   private running: Promise<void> | null = null;
-  /** What the current poll is waiting on, for the log when one gets stuck. */
-  private stage = 'idle';
+  private publishing = false;
   private stopped = true;
 
   constructor(
     private readonly db: Db,
-    private readonly settings: SettingsStore,
-    private readonly library: Library,
-    private readonly catalog: Catalog,
-    private readonly musicbrainz: MusicBrainzClient,
+    private readonly catalog: Pick<Catalog, 'addAlbum' | 'isAdding'>,
+    private readonly downloads: Downloads,
+    private readonly importer: Importer,
+    private readonly searches: AlbumSearches,
+    private readonly metadata: Pick<Metadata, 'ensureAlbum'>,
+    private readonly musicbrainz: Pick<MusicBrainzClient, 'releaseGroup'>,
     private readonly images: ImageUrls,
     private readonly log: FastifyBaseLogger,
     private readonly options: ActivityOptions = {},
   ) {
     catalog.isAdding = (mbid) => this.pending.has(mbid);
+    searches.onChange = () => this.changed();
+    downloads.subscribe((event) => {
+      if (event.type === 'changed') this.changed();
+    });
   }
 
   start() {
@@ -137,17 +114,12 @@ export class Activity {
   }
 
   /**
-   * Something may soon show up in the queue (a search, a retry, an add):
-   * poll now, and keep polling quickly for a while. Searches can grab and a
-   * small download can finish between two idle polls.
+   * Something may soon move (a search, a retry, an add): poll now, and keep polling quickly
+   * for a while. A small download can finish between two idle polls.
    */
   expectMovement(): Promise<void> {
     this.burstUntil = Date.now() + (this.options.burstMs ?? 180_000);
     return this.wake();
-  }
-
-  observe(observer: ActivityObserver) {
-    this.observer = observer;
   }
 
   /** Polls now instead of waiting (after an add, a retry, or a cancel). */
@@ -164,6 +136,7 @@ export class Activity {
   async startAlbumAdd(albumMbid: string, artistMbid: string, userId: number | null): Promise<void> {
     if (this.pending.has(albumMbid)) return;
     const group = await this.musicbrainz.releaseGroup(albumMbid).catch(() => null);
+    if (this.pending.has(albumMbid)) return;
     const add: PendingAdd = {
       albumMbid,
       artistMbid,
@@ -192,7 +165,7 @@ export class Activity {
       });
   }
 
-  /** Retry: a failed Offbeat add runs again; a failed or blocked download is blocklisted and searched again. */
+  /** Retry: a failed add runs again; a failed or blocked download is given up on, and its album searched again. */
   async retry(id: string): Promise<void> {
     const [kind, key] = splitId(id);
     if (kind === 'add') {
@@ -201,21 +174,31 @@ export class Activity {
       await this.startAlbumAdd(failed.albumMbid, failed.artistMbid, failed.userId);
       return;
     }
-    if (kind !== 'queue') throw new NotFound();
-    const item = (await this.client().queue()).find((q) => q.id === Number(key));
-    if (!item) throw new NotFound();
-    await this.client().removeQueueItem(item.id, { blocklist: true });
-    if (item.albumId) await this.client().searchAlbums([item.albumId]);
-    this.log.info({ queueId: item.id, albumId: item.albumId }, 'Retried download: blocklisted and searching again');
+    const row = kind === 'download' ? this.downloads.get(Number(key)) : undefined;
+    if (row?.status !== 'failed' && row?.status !== 'blocked') throw new NotFound();
+    if (!this.searches.ready()) throw new HttpError(409, 'Connect an indexer and a download client in Settings, Integrations first');
+    // One picked by hand can be for an album that is not in the library yet.
+    const album =
+      this.db.select({ id: musicAlbums.id }).from(musicAlbums).where(eq(musicAlbums.mbid, row.albumMbid)).get() ??
+      (await this.metadata.ensureAlbum(row.albumMbid)).album;
+    this.downloads.reject(row);
+    this.searches.search([album.id]);
+    this.log.info({ downloadId: row.id, albumMbid: row.albumMbid }, 'Retrying: searching for another release');
     await this.expectMovement();
   }
 
-  /** Cancel: removes a download from the queue without blocklisting it. */
-  async cancel(id: string): Promise<void> {
+  /** Cancel: stops a download, or clears a failed or blocked one. */
+  async cancel(id: string, options: { deleteFiles?: boolean } = {}): Promise<void> {
     const [kind, key] = splitId(id);
-    if (kind !== 'queue') throw new NotFound();
-    await this.client().removeQueueItem(Number(key), { blocklist: false });
+    if (kind !== 'download' || !(await this.downloads.remove(Number(key), options))) throw new NotFound();
     await this.wake();
+  }
+
+  /** Imports a blocked download although it does not match well. */
+  async import(id: string): Promise<void> {
+    const [kind, key] = splitId(id);
+    if (kind !== 'download' || !this.importer.force(Number(key))) throw new NotFound();
+    await this.expectMovement();
   }
 
   // Polling --------------------------------------------------------------------
@@ -223,12 +206,16 @@ export class Activity {
   private schedule(delayMs: number) {
     if (this.stopped) return;
     if (this.timer) clearTimeout(this.timer);
+    this.timerAt = Date.now() + delayMs;
     this.timer = setTimeout(() => {
       this.timer = null;
       // A poll never takes the loop down with it.
       void this.refresh()
         .catch((error: unknown) => this.log.warn({ err: error }, 'Activity poll failed'))
-        .finally(() => this.schedule(this.nextDelay()));
+        .finally(() => {
+          // Unless something asked for an earlier one meanwhile.
+          if (!this.timer) this.schedule(this.nextDelay());
+        });
     }, delayMs);
   }
 
@@ -255,286 +242,153 @@ export class Activity {
       timer = setTimeout(() => resolve('timeout'), limit);
     });
     try {
-      const outcome = await Promise.race([this.poll().then(() => 'done' as const), timedOut]);
+      // Its trouble ends up in `downloads.error`, and never hides the rest.
+      const outcome = await Promise.race([this.downloads.refresh().then(() => 'done' as const), timedOut]);
       if (outcome === 'timeout') {
-        this.log.warn({ stage: this.stage, ms: limit }, 'Lidarr activity poll got stuck; abandoned it');
-        this.publish({ ...this.snapshot }, 'Lidarr is taking too long to answer. Showing the last known activity.');
+        this.log.warn({ ms: limit }, 'Asking the download clients got stuck; abandoned it');
+        this.publish('A download client is taking too long to answer. Showing the last known activity.');
+        return;
       }
+      // Imports take as long as they take; changes are published as they happen.
+      void this.importer.run();
+      this.publish();
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private async poll() {
-    let settings;
+  /** Something moved outside a poll. Changes in one go are sent as one. */
+  private changed() {
+    if (this.publishing) return;
+    this.publishing = true;
+    setImmediate(() => {
+      this.publishing = false;
+      this.publish();
+      // The next poll may have been planned for when nothing was going on.
+      const delay = this.nextDelay();
+      if (this.timer && Date.now() + delay < this.timerAt) this.schedule(delay);
+    });
+  }
+
+  /** Sends out what is going on now, if that changed. */
+  private publish(error: string | null = this.downloads.error ?? this.searches.error) {
+    let next: ActivitySnapshot;
     try {
-      // Inside the try: during shutdown the database can close under a running poll.
-      settings = loadLidarr(this.settings);
-    } catch (error) {
-      this.log.debug({ err: error }, 'Activity poll skipped: settings unavailable');
+      next = this.build(error);
+    } catch (e) {
+      // During shutdown the database can close under a running poll.
+      this.log.debug({ err: e }, 'Activity not published');
       return;
     }
-    if (!settings) return;
-    const client = clientFor(settings);
-    try {
-      this.stage = 'queue and commands';
-      const [queue, commands] = await Promise.all([client.queue(), client.commands()]);
-      const queueIds = new Set(queue.map((q) => q.id));
-      const finished = [...this.queueIds].some((id) => !queueIds.has(id));
-      this.queueIds = queueIds;
-      if (finished || Date.now() - this.historyAt > (this.options.historyEveryMs ?? 30_000)) {
-        this.stage = 'history';
-        this.history = await client.history(60);
-        this.observer?.history?.(this.history);
-        this.historyAt = Date.now();
-        this.noticeGrabs();
-      }
-      if (finished) {
-        // Something left the queue (imported or removed): refresh album statuses.
-        this.catalog.forgetAlbums();
-        void this.library.sync().catch(() => undefined);
-      }
-      this.noticeStuckImports(client, queue);
-      this.stage = 'searching albums';
-      const searching = await this.searchingAlbums(client, commands, queue);
-      this.stage = 'building the snapshot';
-      const snapshot = this.build(settings.url, queue, searching);
-      this.publish(snapshot, null);
-      this.observer?.attention?.(snapshot.attention);
-      this.stage = 'idle';
-      this.log.debug({ queue: queue.length, searching: searching.length }, 'Polled Lidarr activity');
-    } catch (error) {
-      const message = error instanceof LidarrError ? error.message : 'Could not load activity from Lidarr';
-      this.log.warn({ err: error }, 'Could not poll Lidarr activity');
-      this.publish({ ...this.snapshot }, message);
-    }
+    this.snapshot = next;
+    const key = JSON.stringify({ ...next, updatedAt: null });
+    if (key === this.lastKey) return;
+    this.lastKey = key;
+    this.emit({ type: 'activity', data: next });
   }
 
-  /**
-   * Tracks how long each item has been importing. Once one passes the limit,
-   * asks Lidarr's Manual Import preview why, once, in the background so a slow
-   * answer never holds up the poll; the next poll shows the reason.
-   */
-  private noticeStuckImports(client: LidarrClient, queue: LidarrQueueItem[]) {
-    const now = Date.now();
-    const ids = new Set(queue.map((q) => q.id));
-    for (const id of [...this.importingSince.keys()]) if (!ids.has(id)) this.importingSince.delete(id);
-    for (const id of [...this.stuckRejections.keys()]) if (!ids.has(id)) this.stuckRejections.delete(id);
-    for (const q of queue) {
-      if (describeQueueItem(q).state !== 'importing') {
-        this.importingSince.delete(q.id);
-        continue;
-      }
-      if (!this.importingSince.has(q.id)) this.importingSince.set(q.id, now);
-      if (!this.isStuck(q.id) || this.stuckRejections.has(q.id)) continue;
-      if (!q.downloadId) {
-        this.stuckRejections.set(q.id, []);
-        continue;
-      }
-      this.stuckRejections.set(q.id, null);
-      void client
-        .importRejections(q.downloadId)
-        .catch((error: unknown) => {
-          this.log.warn({ err: error, queueId: q.id }, 'Could not ask Lidarr why an import is stuck');
-          return [];
-        })
-        .then((reasons) => {
-          if (!this.stuckRejections.has(q.id)) return; // left the queue meanwhile
-          this.stuckRejections.set(q.id, reasons);
-          void this.wake();
-        });
-    }
-  }
-
-  private isStuck(queueId: number): boolean {
-    const since = this.importingSince.get(queueId);
-    return since !== undefined && Date.now() - since >= (this.options.importStuckMs ?? IMPORT_STUCK_MS);
-  }
-
-  /** A grab we have not seen yet (for example a search started in Lidarr): watch closely. */
-  private noticeGrabs() {
-    const newest = this.history.find((h) => h.eventType === 'grabbed');
-    if (!newest) return;
-    if (this.lastGrabId !== null && newest.id !== this.lastGrabId) {
-      this.burstUntil = Date.now() + (this.options.burstMs ?? 180_000);
-    }
-    this.lastGrabId = newest.id;
-  }
-
-  private async searchingAlbums(
-    client: LidarrClient,
-    commands: Awaited<ReturnType<LidarrClient['commands']>>,
-    queue: LidarrQueueItem[],
-  ): Promise<LidarrAlbumRef[]> {
-    const inQueue = new Set(queue.map((q) => q.albumId));
-    const ids = new Set<number>();
-    for (const command of commands) {
-      if (command.name !== 'AlbumSearch' || !['queued', 'started'].includes(command.status)) continue;
-      for (const id of command.body?.albumIds ?? []) if (!inQueue.has(id)) ids.add(id);
-    }
-    const refs: LidarrAlbumRef[] = [];
-    for (const id of ids) {
-      let ref = this.albumRefs.get(id);
-      if (!ref) {
-        ref = await client.albumById(id).catch(() => undefined);
-        if (ref) this.albumRefs.set(id, ref);
-      }
-      if (ref) refs.push(ref);
-    }
-    return refs;
-  }
-
-  private build(lidarrUrl: string, queue: LidarrQueueItem[], searching: LidarrAlbumRef[]): ActivitySnapshot {
-    const sources = this.requestSources();
-    const sourceFor = (albumMbid: string | null | undefined, albumId: number | null | undefined) =>
-      (albumId != null && sources.byAlbumId.get(albumId)) || (albumMbid && sources.byMbid.get(albumMbid)) || 'Added in Lidarr';
-
-    const items: ActivityItem[] = [];
-
-    for (const add of this.pending.values()) {
-      items.push({
-        ...this.base(`add:${add.albumMbid}`, add.albumMbid, add.albumTitle, add.artistMbid, add.artistName),
-        state: 'adding',
-        detail: 'Adding to Lidarr',
-        source: add.userId ? (sources.users.get(add.userId) ?? 'Requested in Offbeat') : 'Requested in Offbeat',
-      });
-    }
-    this.pruneFailedAdds();
-    for (const failed of this.failedAdds.values()) {
-      items.push({
-        ...this.base(`add:${failed.albumMbid}`, failed.albumMbid, failed.albumTitle, failed.artistMbid, failed.artistName),
-        state: 'failed',
-        detail: 'Could not add',
-        reason: failed.error,
-        canRetry: true,
-        source: failed.userId ? (sources.users.get(failed.userId) ?? 'Requested in Offbeat') : 'Requested in Offbeat',
-      });
-    }
-    for (const ref of searching) {
-      items.push({
-        ...this.base(`search:${ref.id}`, ref.foreignAlbumId, ref.title, ref.artist?.foreignArtistId ?? null, ref.artist?.artistName ?? ''),
-        state: 'searching',
-        detail: 'Checking indexers',
-        source: sourceFor(ref.foreignAlbumId, ref.id),
-      });
-    }
-    for (const q of queue) {
-      const albumMbid = q.album?.foreignAlbumId ?? null;
-      let described = describeQueueItem(q);
-      if (described.state === 'importing' && this.isStuck(q.id)) {
-        const rejections = this.stuckRejections.get(q.id) ?? [];
-        described = {
-          state: 'import-stuck',
-          progress: null,
-          detail: 'Downloaded, not imported',
-          reason: importStuckReason(rejections),
-          messages: rejections,
-          canRetry: true,
-          canCancel: false,
-        };
-      }
-      items.push({
-        ...this.base(
-          `queue:${q.id}`,
-          albumMbid,
-          q.album?.title ?? q.title ?? 'Unknown release',
-          q.artist?.foreignArtistId ?? null,
-          q.artist?.artistName ?? '',
-        ),
-        ...described,
-        source: sourceFor(albumMbid, q.albumId),
-        lidarrLink:
-          described.state === 'import-blocked' || described.state === 'import-stuck'
-            ? `${lidarrUrl}/activity/queue`
-            : described.state === 'failed' && albumMbid
-              ? `${lidarrUrl}/album/${albumMbid}`
-              : null,
-      });
-    }
-
-    const completed: CompletedItem[] = this.history
-      .filter((h) => h.eventType === 'downloadImported')
-      .slice(0, 20)
-      .map((h) => ({
-        id: `history:${h.id}`,
-        albumMbid: h.album?.foreignAlbumId ?? null,
-        albumTitle: h.album?.title ?? h.sourceTitle ?? 'Unknown release',
-        artistMbid: h.artist?.foreignArtistId ?? null,
-        artistName: h.artist?.artistName ?? '',
-        coverUrl: h.album?.foreignAlbumId ? this.images.releaseGroupCover(h.album.foreignAlbumId, { inLidarr: true }) : null,
-        date: h.date,
-        source: sourceFor(h.album?.foreignAlbumId, h.albumId),
-      }));
-
+  private build(error: string | null): ActivitySnapshot {
+    const adds = this.adds();
+    const searching = this.searchItems();
+    const own = this.downloads.activity(new Set(searching.map((item) => item.albumMbid!)));
     return {
-      attention: items.filter((i) => ATTENTION_STATES.has(i.state)),
-      inProgress: items.filter((i) => !ATTENTION_STATES.has(i.state)),
-      completed,
+      attention: [...own.attention, ...adds.filter((i) => i.state === 'failed')],
+      inProgress: [...own.inProgress, ...adds.filter((i) => i.state !== 'failed'), ...searching],
+      completed: this.completed(),
       updatedAt: new Date().toISOString(),
-      error: null,
+      error,
     };
   }
 
-  private base(
-    id: string,
-    albumMbid: string | null,
-    albumTitle: string,
-    artistMbid: string | null,
-    artistName: string,
-  ): ActivityItem {
+  private adds(): ActivityItem[] {
+    const cutoff = Date.now() - FAILED_ADD_TTL_MS;
+    for (const [key, failed] of this.failedAdds) if (failed.at < cutoff) this.failedAdds.delete(key);
+    if (!this.pending.size && !this.failedAdds.size) return [];
+    const names = new Map(this.db.select({ id: users.id, username: users.username }).from(users).all().map((u) => [u.id, u.username]));
+    const base = (add: PendingAdd) => {
+      const name = add.userId === null ? undefined : names.get(add.userId);
+      return this.item(`add:${add.albumMbid}`, add, name ? `requested by ${name}` : 'Requested in Offbeat');
+    };
+    return [
+      ...[...this.pending.values()].map((add): ActivityItem => ({ ...base(add), state: 'adding', detail: 'Adding to your library' })),
+      ...[...this.failedAdds.values()].map(
+        (add): ActivityItem => ({ ...base(add), state: 'failed', detail: 'Could not add', reason: add.error, canRetry: true }),
+      ),
+    ];
+  }
+
+  private searchItems(): ActivityItem[] {
+    const ids = this.searches.searching();
+    if (!ids.length) return [];
+    const rows = new Map(
+      this.db
+        .select({
+          id: musicAlbums.id,
+          albumMbid: musicAlbums.mbid,
+          albumTitle: musicAlbums.title,
+          artistMbid: musicArtists.mbid,
+          artistName: musicArtists.name,
+        })
+        .from(musicAlbums)
+        .innerJoin(musicArtists, eq(musicAlbums.artistId, musicArtists.id))
+        .where(inArray(musicAlbums.id, ids))
+        .all()
+        .map((row) => [row.id, row]),
+    );
+    const requested = this.downloads.requested([...rows.values()].map((row) => row.albumMbid));
+    return ids.flatMap((id): ActivityItem[] => {
+      const row = rows.get(id);
+      if (!row) return [];
+      return [
+        {
+          ...this.item(`search:${id}`, row, requested.get(row.albumMbid) ?? 'Found by Offbeat'),
+          state: 'searching',
+          detail: this.searches.searchingNow === id ? 'Checking indexers' : 'Waiting to be searched',
+        },
+      ];
+    });
+  }
+
+  private completed(): CompletedItem[] {
+    const rows = this.db
+      .select({ history: musicHistory, download: downloadRows })
+      .from(musicHistory)
+      .leftJoin(downloadRows, eq(musicHistory.downloadId, downloadRows.id))
+      .where(inArray(musicHistory.event, ['imported', 'upgraded']))
+      .orderBy(desc(musicHistory.at), desc(musicHistory.id))
+      .limit(MAX_COMPLETED)
+      .all();
+    const sources = this.downloads.sources(rows.flatMap((r) => (r.download ? [r.download] : [])));
+    return rows.map(({ history: h, download }) => ({
+      id: `history:${h.id}`,
+      albumMbid: h.albumMbid,
+      albumTitle: h.albumTitle,
+      artistMbid: h.artistMbid,
+      artistName: h.artistName,
+      coverUrl: this.images.releaseGroupCover(h.albumMbid),
+      date: h.at.toISOString(),
+      source: (download && sources.get(download.id)) ?? 'Found by Offbeat',
+    }));
+  }
+
+  private item(id: string, album: Omit<PendingAdd, 'userId'>, source: string): ActivityItem {
     return {
       id,
       state: 'queued',
-      albumMbid,
-      albumTitle,
-      artistMbid,
-      artistName,
-      coverUrl: albumMbid ? this.images.releaseGroupCover(albumMbid, { inLidarr: true }) : null,
+      albumMbid: album.albumMbid,
+      albumTitle: album.albumTitle,
+      artistMbid: album.artistMbid,
+      artistName: album.artistName,
+      coverUrl: this.images.releaseGroupCover(album.albumMbid),
       progress: null,
       detail: '',
       reason: null,
       messages: [],
-      source: 'Added in Lidarr',
+      source,
       canRetry: false,
       canCancel: false,
-      lidarrLink: null,
+      canImport: false,
     };
-  }
-
-  /** "requested by <user>" for adds made through Offbeat, keyed by Lidarr album id and by MBID. */
-  private requestSources() {
-    const rows = this.db
-      .select({ albumId: requests.lidarrAlbumId, albumMbid: requests.albumMbid, username: users.username, requestedBy: requests.requestedBy })
-      .from(requests)
-      .leftJoin(users, eq(requests.userId, users.id))
-      .all();
-    const byAlbumId = new Map<number, string>();
-    const byMbid = new Map<string, string>();
-    const names = new Map<number, string>();
-    for (const row of rows) {
-      // A removed user keeps their name on what they asked for, marked as removed so a
-      // new account with the same name is never credited with it (user ids are not reused).
-      const label = row.username
-        ? `requested by ${row.username}`
-        : row.requestedBy
-          ? `requested by ${row.requestedBy} (removed)`
-          : 'Requested in Offbeat';
-      if (row.albumId != null) byAlbumId.set(row.albumId, label);
-      if (row.albumMbid) byMbid.set(row.albumMbid, label);
-    }
-    for (const user of this.db.select({ id: users.id, username: users.username }).from(users).all()) {
-      names.set(user.id, `requested by ${user.username}`);
-    }
-    return { byAlbumId, byMbid, users: names };
-  }
-
-  private publish(snapshot: ActivitySnapshot, error: string | null) {
-    const next = { ...snapshot, error, updatedAt: error ? snapshot.updatedAt : snapshot.updatedAt };
-    const key = JSON.stringify({ ...next, updatedAt: null });
-    this.snapshot = next;
-    if (key === this.lastKey) return;
-    this.lastKey = key;
-    this.emit({ type: 'activity', data: next });
   }
 
   private emit(event: ActivityEvent) {
@@ -545,17 +399,6 @@ export class Activity {
         this.log.warn({ err: error }, 'Activity listener failed');
       }
     }
-  }
-
-  private pruneFailedAdds() {
-    const cutoff = Date.now() - FAILED_ADD_TTL_MS;
-    for (const [key, failed] of this.failedAdds) if (failed.at < cutoff) this.failedAdds.delete(key);
-  }
-
-  private client(): LidarrClient {
-    const settings = loadLidarr(this.settings);
-    if (!settings) throw new LidarrError('Connect Lidarr in Settings first');
-    return clientFor(settings);
   }
 }
 

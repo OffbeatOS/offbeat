@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { LibraryArtist } from '@offbeat/shared';
 import { formatBytes } from '../../shared/format';
@@ -9,11 +10,21 @@ import { formatBytes } from '../../shared/format';
  */
 @Component({
   selector: 'ob-artist-card',
-  imports: [RouterLink],
+  imports: [NgTemplateOutlet, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './artist-card.scss',
   template: `
-    <a [routerLink]="['/artist', artist().mbid]" [class.row]="layout() === 'list'">
+    @if (selectable()) {
+      <label class="card" [class.row]="layout() === 'list'" [class.selected]="selected()">
+        <input type="checkbox" [checked]="selected()" [attr.aria-label]="'Select ' + artist().name" (change)="toggled.emit()" />
+        <ng-container [ngTemplateOutlet]="content" />
+      </label>
+    } @else {
+      <a class="card" [routerLink]="['/artist', artist().mbid]" [class.row]="layout() === 'list'">
+        <ng-container [ngTemplateOutlet]="content" />
+      </a>
+    }
+    <ng-template #content>
       <span class="art" aria-hidden="true">
         @if (!imageLoaded()) {
           <span class="initial">{{ initial() }}</span>
@@ -37,12 +48,17 @@ import { formatBytes } from '../../shared/format';
         }
         <span class="note">{{ noteText() }}</span>
       </span>
-    </a>
+    </ng-template>
   `,
 })
 export class ArtistCard {
   readonly artist = input.required<LibraryArtist>();
   readonly layout = input<'grid' | 'list'>('grid');
+
+  /** While several artists are being edited, the card is a checkbox instead of a link. */
+  readonly selectable = input(false);
+  readonly selected = input(false);
+  readonly toggled = output();
 
   protected readonly imageLoaded = signal(false);
   protected readonly imageFailed = signal(false);

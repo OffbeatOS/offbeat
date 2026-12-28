@@ -3,20 +3,21 @@ import { Router } from '@angular/router';
 import { Session } from '../../core/session';
 import { FocusLayout } from '../../shared/focus-layout/focus-layout';
 import { AccountStep } from './account-step';
+import { DownloadsStep } from './downloads-step';
 import { LastfmStep } from './lastfm-step';
-import { LidarrStep } from './lidarr-step';
+import { MusicStep } from './music-step';
 import { StepIndicator } from './step-indicator';
 
-const STEPS = ['Account', 'Lidarr', 'Last.fm'] as const;
+const STEPS = ['Account', 'Your music', 'Downloads', 'Last.fm'] as const;
 
 /**
  * First-run wizard. It resumes at the first unfinished step, so an admin who
- * left before connecting Lidarr comes back to that step. The last step, Last.fm,
- * is optional and can be skipped.
+ * left before choosing a music folder comes back to that step. Downloads and
+ * Last.fm are optional and can be skipped.
  */
 @Component({
   selector: 'ob-onboarding-page',
-  imports: [FocusLayout, StepIndicator, AccountStep, LidarrStep, LastfmStep],
+  imports: [FocusLayout, StepIndicator, AccountStep, MusicStep, DownloadsStep, LastfmStep],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <ob-focus-layout>
@@ -25,8 +26,11 @@ const STEPS = ['Account', 'Lidarr', 'Last.fm'] as const;
         @case ('Account') {
           <ob-account-step (done)="next()" />
         }
-        @case ('Lidarr') {
-          <ob-lidarr-step (done)="next()" />
+        @case ('Your music') {
+          <ob-music-step (done)="next()" />
+        }
+        @case ('Downloads') {
+          <ob-downloads-step (done)="next()" />
         }
         @case ('Last.fm') {
           <ob-lastfm-step (done)="next()" />

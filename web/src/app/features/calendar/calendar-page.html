@@ -1,0 +1,84 @@
+<header class="title">
+  <h1>Calendar</h1>
+  <p>Releases of the artists you monitor.</p>
+</header>
+
+@if (data(); as d) {
+  <div class="pills" role="group" aria-label="Show">
+    <button type="button" [attr.aria-pressed]="tab() === 'upcoming'" (click)="tab.set('upcoming')">Upcoming ({{ d.upcoming.length }})</button>
+    <button type="button" [attr.aria-pressed]="tab() === 'recent'" (click)="tab.set('recent')">Recent ({{ d.recent.length }})</button>
+  </div>
+
+  @for (month of months(); track month.key) {
+    <section>
+      <h2>{{ month.label }}</h2>
+      <ul>
+        @for (release of month.releases; track release.mbid) {
+          <li>
+            <span class="day">
+              @if (dayOf(release); as day) {
+                <strong>{{ day.number }}</strong>
+                <span>{{ day.weekday }}</span>
+              } @else {
+                <span>No day yet</span>
+              }
+            </span>
+            <ob-cover class="art" [src]="release.coverUrl" radius="6px" />
+            <div class="who">
+              <a class="name" [routerLink]="['/album', release.mbid]">{{ release.title }}</a>
+              <span class="sub"><a [routerLink]="['/artist', release.artistMbid]">{{ release.artistName }}</a>, {{ release.type }}</span>
+            </div>
+            <ob-release-action [release]="release" />
+          </li>
+        }
+      </ul>
+    </section>
+  } @empty {
+    @if (tab() === 'upcoming') {
+      <ob-empty-state icon="calendar" heading="Nothing announced" message="New releases of the artists you monitor appear here once MusicBrainz lists them." />
+    } @else {
+      <ob-empty-state icon="calendar" heading="Nothing came out lately" message="What your monitored artists released in the last three months appears here." />
+    }
+  }
+
+  <section class="feed">
+    <h2>In your calendar app</h2>
+    @if (feed(); as address) {
+      <p>Add this address to your calendar app as a subscription. Anyone who has it can see these releases, so keep it to yourself.</p>
+      <div class="address">
+        <input class="input" type="text" readonly aria-label="Calendar address" [value]="address" (focus)="$any($event.target).select()" />
+        <button class="btn btn-outline btn-sm" type="button" (click)="copy(address)">{{ copied() ? 'Copied' : 'Copy' }}</button>
+      </div>
+      @if (confirming()) {
+        <div class="actions" role="alert">
+          <p>Calendars that use the address now stop updating.</p>
+          <button class="btn btn-primary btn-sm" type="button" [disabled]="busy()" (click)="renew()">Make New Address</button>
+          <button class="btn btn-outline btn-sm" type="button" [disabled]="busy()" (click)="turnOff()">Turn Off</button>
+          <button class="btn btn-ghost btn-sm" type="button" (click)="confirming.set(false)">Cancel</button>
+        </div>
+      } @else {
+        <div class="actions">
+          <button class="btn btn-ghost btn-sm" type="button" (click)="confirming.set(true)">Change or Turn Off</button>
+        </div>
+      }
+    } @else {
+      <p>Get an address that Google Calendar, Apple Calendar, and others can follow. The calendar app must be able to reach Offbeat.</p>
+      <div class="actions">
+        <button class="btn btn-outline btn-sm" type="button" [disabled]="busy()" (click)="renew()">Get Calendar Address</button>
+      </div>
+    }
+    @if (feedError()) {
+      <p class="error" role="alert">{{ feedError() }}</p>
+    }
+  </section>
+} @else if (loadError()) {
+  <ob-empty-state icon="alert" heading="Could not load the calendar" [message]="loadError()">
+    <button class="btn btn-outline btn-sm" type="button" (click)="load()">Try again</button>
+  </ob-empty-state>
+} @else {
+  <div aria-busy="true" aria-label="Loading calendar">
+    @for (i of [1, 2, 3, 4]; track i) {
+      <span class="ghost"></span>
+    }
+  </div>
+}

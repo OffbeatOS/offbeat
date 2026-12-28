@@ -65,7 +65,7 @@ const PERMISSION_DENIED: Record<Permission, string> = {
   'add-artists': 'Your account cannot add artists. Ask an admin.',
   'add-albums': 'Your account cannot add albums. Ask an admin.',
   'change-monitoring': 'Your account cannot change monitoring. Ask an admin.',
-  delete: 'Your account cannot remove downloads. Ask an admin.',
+  delete: 'Your account cannot remove music or downloads. Ask an admin.',
   flows: 'Your account cannot use flows. Ask an admin.',
   stream: 'Your account cannot play music. Ask an admin.',
 };

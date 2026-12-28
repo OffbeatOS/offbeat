@@ -15,7 +15,7 @@ import { users } from '../src/db/schema.js';
 const password = () => randomBytes(12).toString('base64url');
 const admin = { username: 'Admin', password: password() };
 
-async function makeApp(baseUrl = '', loginLimiter?: LoginLimiter, trustProxy = false) {
+async function makeApp(baseUrl = '', loginLimiter?: LoginLimiter, trustProxy: number | false = false) {
   return buildApp({
     config: { baseUrl, trustProxy, logLevel: 'error' },
     db: openDatabase(':memory:'),
@@ -37,7 +37,7 @@ function sessionCookie(res: { cookies: { name: string; value: string }[] }) {
 describe('first-run setup', () => {
   it('reports that an admin is needed, then creates one and signs them in', async () => {
     const app = await makeApp();
-    expect((await app.inject('/api/v1/setup/state')).json()).toEqual({ needsAdmin: true, lidarrConfigured: false });
+    expect((await app.inject('/api/v1/setup/state')).json()).toEqual({ needsAdmin: true, libraryConfigured: false });
 
     const res = await app.inject({ method: 'POST', url: '/api/v1/setup/admin', payload: admin });
     expect(res.statusCode).toBe(201);
@@ -59,7 +59,7 @@ describe('first-run setup', () => {
       signOutUrl: null,
       unknownProxyUser: null,
     });
-    expect((await app.inject('/api/v1/setup/state')).json()).toEqual({ needsAdmin: false, lidarrConfigured: false });
+    expect((await app.inject('/api/v1/setup/state')).json()).toEqual({ needsAdmin: false, libraryConfigured: false });
   });
 
   it('refuses a second admin once setup is done', async () => {
@@ -248,7 +248,7 @@ describe('route guard', () => {
 });
 
 describe('hardening', () => {
-  async function withAdmin(options: { limiter?: LoginLimiter; trustProxy?: boolean } = {}) {
+  async function withAdmin(options: { limiter?: LoginLimiter; trustProxy?: number | false } = {}) {
     const app = await makeApp('', options.limiter, options.trustProxy);
     await app.inject({ method: 'POST', url: '/api/v1/setup/admin', payload: admin });
     return app;
@@ -288,7 +288,7 @@ describe('hardening', () => {
 
   it('only marks the cookie Secure for HTTPS reported by a trusted proxy', async () => {
     const httpsHeaders = { 'x-forwarded-proto': 'https' };
-    const trusted = await makeApp('', undefined, true);
+    const trusted = await makeApp('', undefined, 1);
     const res = await trusted.inject({
       method: 'POST',
       url: '/api/v1/setup/admin',
@@ -308,7 +308,7 @@ describe('hardening', () => {
   });
 
   it('throttles by the real client IP behind a trusted proxy', async () => {
-    const app = await withAdmin({ limiter: new LoginLimiter(1, 60_000), trustProxy: true });
+    const app = await withAdmin({ limiter: new LoginLimiter(1, 60_000), trustProxy: 1 });
     const attempt = (ip: string) =>
       app.inject({
         method: 'POST',
@@ -320,6 +320,20 @@ describe('hardening', () => {
     expect((await attempt('203.0.113.1')).statusCode).toBe(429);
     // A different client behind the same proxy is not locked out.
     expect((await attempt('203.0.113.2')).statusCode).toBe(401);
+    // Proxies add to what a visitor sent, so what comes before their own entry proves nothing.
+    expect((await attempt('198.51.100.7, 203.0.113.1')).statusCode).toBe(429);
+  });
+
+  it('counts wrong passwords that arrive all at once', async () => {
+    const app = await withAdmin({ limiter: new LoginLimiter(3, 60_000) });
+    const codes = await Promise.all(
+      Array.from({ length: 12 }, async () => {
+        const res = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username: 'Admin', password: password() } });
+        return res.statusCode;
+      }),
+    );
+    expect(codes.filter((code) => code === 401)).toHaveLength(3);
+    expect(codes.filter((code) => code === 429)).toHaveLength(9);
   });
 
   it('ignores X-Forwarded-For when the proxy is not trusted, so it cannot dodge throttling', async () => {

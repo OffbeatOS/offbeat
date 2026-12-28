@@ -43,11 +43,17 @@ describe('loadConfig', () => {
     expect(config).toMatchObject({
       port: 8080,
       baseUrl: '/music',
-      trustProxy: true,
+      trustProxy: 1,
       logLevel: 'debug',
       configDir: path.resolve('/app/config'),
       sessionCookie: 'offbeat_dev',
     });
+  });
+
+  it('believes as many proxies as it is told there are', () => {
+    expect(loadConfig({ TRUST_PROXY: '2' }).trustProxy).toBe(2);
+    expect(loadConfig({ TRUST_PROXY: 'no' }).trustProxy).toBe(false);
+    expect(() => loadConfig({ TRUST_PROXY: 'maybe' })).toThrow(/TRUST_PROXY/);
   });
 
   it('reports invalid values', () => {

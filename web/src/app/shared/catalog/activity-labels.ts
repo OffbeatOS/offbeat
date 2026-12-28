@@ -6,17 +6,18 @@ export const STATE_LABEL: Record<ActivityState, string> = {
   searching: 'Searching',
   queued: 'Queued',
   downloading: 'Downloading',
+  processing: 'Unpacking',
   importing: 'Importing',
   paused: 'Paused',
+  stalled: 'Stalled',
   'import-blocked': 'Import blocked',
-  'import-stuck': 'Import stuck',
   failed: 'Failed',
 };
 
 /** Blue for things moving along; red for things that need someone. */
 export function stateTone(state: ActivityState): 'progress' | 'failed' | 'muted' {
-  if (state === 'import-blocked' || state === 'import-stuck' || state === 'failed') return 'failed';
-  if (state === 'paused') return 'muted';
+  if (state === 'import-blocked' || state === 'failed') return 'failed';
+  if (state === 'paused' || state === 'stalled') return 'muted';
   return 'progress';
 }
 

@@ -15,12 +15,9 @@ export class ImageUrls {
     return `api/v1/images/remote?u=${encoded}&s=${this.sign(url)}`;
   }
 
-  /**
-   * Album cover for a release group. The server tries Cover Art Archive, then
-   * Lidarr's own cover; a 404 means neither has one and the UI shows its placeholder.
-   */
-  releaseGroupCover(releaseGroupMbid: string, { inLidarr = false } = {}): string {
-    return `api/v1/images/album/${releaseGroupMbid}${inLidarr ? '?src=lidarr' : ''}`;
+  /** Album cover for a release group, from Cover Art Archive. A 404 means it has none and the UI shows its placeholder. */
+  releaseGroupCover(releaseGroupMbid: string): string {
+    return `api/v1/images/album/${releaseGroupMbid}`;
   }
 
   /** The original URL when the signature matches and the host is allowlisted, else null. */

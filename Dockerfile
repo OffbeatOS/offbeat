@@ -25,7 +25,11 @@ RUN npm run build && npm prune --omit=dev --no-audit --no-fund
 # Runtime stage
 FROM node:${NODE_VERSION}-alpine
 # ffmpeg converts formats a browser cannot play (ALAC, WMA, and so on) to MP3.
-RUN apk add --no-cache su-exec tini ffmpeg
+# npm and yarn are only needed to build. Without them, their security holes are not here either.
+RUN apk upgrade --no-cache \
+  && apk add --no-cache su-exec tini ffmpeg \
+  && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+    /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 
 ENV NODE_ENV=production \
     PORT=3001 \

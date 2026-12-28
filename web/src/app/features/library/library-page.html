@@ -2,20 +2,25 @@
   <h1>Library</h1>
   @if (data()) {
     <span class="count">{{ countLabel() }}</span>
-    <button class="refresh" type="button" [disabled]="syncing()" (click)="refresh()">
-      {{ syncing() ? 'Syncing with Lidarr' : 'Refresh' }}
-    </button>
+    @if (scan.running()) {
+      <span class="scanning" role="status"><span class="pulse" aria-hidden="true"></span>Scanning, {{ progress() }}</span>
+    } @else if (isAdmin()) {
+      <button class="refresh" type="button" [disabled]="starting()" (click)="startScan()">Scan Now</button>
+    }
   }
 </header>
 
-@if (staleNotice()) {
+@if (notice()) {
   <p class="notice" role="status">
     <ob-icon name="alert" [size]="15" [strokeWidth]="2" />
-    {{ staleNotice() }}
+    {{ notice() }}
   </p>
 }
 
 @if (data() && total() > 0) {
+  @if (editing()) {
+    <ob-library-edit-bar [mbids]="selectedMbids()" (selectAll)="selectAll()" (selectNone)="selected.set(none)" (changed)="load()" (done)="stopEditing()" />
+  }
   <div class="toolbar">
     <div class="pills" role="group" aria-label="Filter">
       @for (f of filters; track f.id) {
@@ -43,6 +48,9 @@
           }
         </select>
       </label>
+      @if (can('change-monitoring') && !editing()) {
+        <button class="btn btn-outline btn-sm edit" type="button" (click)="editing.set(true)">Edit</button>
+      }
       <div class="segmented" role="group" aria-label="View">
         <button type="button" aria-label="Grid view" [attr.aria-pressed]="view() === 'grid'" (click)="setView('grid')">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -72,21 +80,22 @@
       }
     </div>
   }
-} @else if (neverSynced()) {
-  <ob-empty-state icon="alert" heading="Could not reach Lidarr" [message]="data()!.sync.error ?? ''">
-    <button class="btn btn-outline btn-sm" type="button" [disabled]="syncing()" (click)="refresh()">
-      Try again
-    </button>
-  </ob-empty-state>
 } @else if (total() === 0) {
-  @if (syncing() || data()!.sync.state === 'never') {
-    <ob-empty-state icon="library" heading="Loading your library from Lidarr" message="This can take a moment for large libraries." />
-  } @else {
+  @if (scan.running()) {
+    <ob-empty-state icon="library" heading="Looking through your music" [message]="progress() + '. Artists appear here as they are found.'" />
+  } @else if (isAdmin()) {
     <ob-empty-state
       icon="library"
-      heading="No artists yet"
-      message="Artists in Lidarr appear here. Add some from Search or Discover."
-    />
+      heading="No music yet"
+      message="Put music in your music folder and scan it, or add artists from Search and Discover."
+    >
+      <div class="choices">
+        <button class="btn btn-outline btn-sm" type="button" [disabled]="starting()" (click)="startScan()">Scan Now</button>
+        <a class="btn btn-ghost btn-sm" routerLink="/settings/library">Library Settings</a>
+      </div>
+    </ob-empty-state>
+  } @else {
+    <ob-empty-state icon="library" heading="No music yet" message="Artists appear here once they are added. Find some in Search or Discover." />
   }
 } @else if (results().length === 0) {
   <ob-empty-state icon="search" heading="No artists match" message="Try a different filter or search.">
@@ -95,7 +104,13 @@
 } @else {
   <div [class.grid]="view() === 'grid'" [class.list]="view() === 'list'">
     @for (artist of shown(); track artist.id) {
-      <ob-artist-card [artist]="artist" [layout]="view()" />
+      <ob-artist-card
+        [artist]="artist"
+        [layout]="view()"
+        [selectable]="editing()"
+        [selected]="selected().has(artist.mbid)"
+        (toggled)="toggle(artist.mbid)"
+      />
     }
   </div>
   @if (shown().length < results().length) {

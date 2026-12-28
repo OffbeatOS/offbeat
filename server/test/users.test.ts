@@ -5,8 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ApiRouteInfo } from '../src/api/index.js';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
-import { blocklist, feedback, requests, users } from '../src/db/schema.js';
-import { startFakeCatalog } from './fake-catalog.js';
+import { blocklist, downloads, feedback, requests, users } from '../src/db/schema.js';
 import { tmpImageDir } from './helpers.js';
 
 /** Fresh credentials per run; no real or shared passwords live in the tests. */
@@ -18,7 +17,7 @@ afterEach(async () => {
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-async function setup(extra: { lidarrUrl?: string; apiKey?: string } = {}) {
+async function setup() {
   const routeTable: ApiRouteInfo[] = [];
   const app = await buildApp({
     config: { baseUrl: '', trustProxy: false, logLevel: 'error' },
@@ -28,6 +27,8 @@ async function setup(extra: { lidarrUrl?: string; apiKey?: string } = {}) {
     webRoot: null,
     logger: false,
     activity: { autoStart: false },
+    metadata: { autoStart: false },
+    musicbrainz: { url: 'http://127.0.0.1:9', minTimeMs: 0 },
     discovery: { schedule: null, feedbackRefreshMs: -1 },
     routeTable,
   });
@@ -37,18 +38,6 @@ async function setup(extra: { lidarrUrl?: string; apiKey?: string } = {}) {
   const admin = cookieOf(res);
   const call = (cookie: string, method: Method, url: string, payload?: object) =>
     app.inject({ method, url: `/api/v1${url}`, headers: { cookie }, ...(payload || method !== 'GET' ? { payload: payload ?? {} } : {}) });
-  if (extra.lidarrUrl) {
-    await call(admin, 'POST', '/setup/lidarr', {
-      url: extra.lidarrUrl,
-      apiKey: extra.apiKey,
-      qualityProfileId: 1,
-      metadataProfileId: 1,
-      rootFolderPath: '/music',
-      addMonitored: false,
-      searchOnAdd: false,
-      addTag: 'offbeat-test',
-    });
-  }
   const login = (username: string, pw: string) => app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: { username, password: pw } });
   /** Creates a user through the API, signs them in with the temporary password, and chooses their own. */
   const member = async (username: string, permissions: string[] = [], role = 'user') => {
@@ -84,6 +73,13 @@ const ANY_SIGNED_IN = new Set([
   'GET /artists/:mbid',
   'GET /albums/:mbid',
   'GET /library',
+  'GET /wanted',
+  'GET /about',
+  'GET /calendar',
+  'GET /calendar/feed',
+  'POST /calendar/feed',
+  'DELETE /calendar/feed',
+  'GET /library/scan',
   'POST /library/refresh',
   'GET /images/artist/:id',
   'GET /images/album/:mbid',
@@ -129,17 +125,41 @@ describe('permissions', () => {
       ['POST', `/artists/${MBID}`],
       ['POST', `/albums/${MBID}`, { artistMbid: MBID }],
       ['PATCH', `/artists/${MBID}`, { monitored: true }],
+      ['PATCH', '/artists', { mbids: [MBID], monitor: 'all' }],
+      ['GET', '/profiles'],
+      ['POST', '/profiles', { name: 'Any', qualities: ['lossy'], upgradeUntil: null }],
+      ['PUT', '/profiles/1', {}],
+      ['DELETE', '/profiles/1'],
       ['PATCH', `/albums/${MBID}`, { monitored: true }],
       ['POST', `/albums/${MBID}/search`],
-      ['POST', '/activity/queue:1/retry'],
-      ['DELETE', '/activity/queue:1'],
+      ['POST', '/activity/download:1/retry'],
+      ['POST', '/activity/download:1/import'],
+      ['DELETE', '/activity/download:1'],
+      ['POST', '/wanted/search', { kind: 'missing' }],
+      ['DELETE', '/wanted/search'],
+      ['POST', '/wanted/unmonitor', { mbids: [MBID] }],
       ['GET', '/users'],
       ['POST', '/users', { username: 'sneaky', role: 'admin', permissions: [] }],
       ['PATCH', '/users/1', { role: 'user' }],
       ['DELETE', '/users/1'],
       ['POST', '/users/1/password'],
-      ['GET', '/settings/lidarr'],
-      ['PUT', '/settings/lidarr', {}],
+      ['GET', '/settings/library'],
+      ['PUT', '/settings/library', {}],
+      ['POST', '/settings/library/folders', { path: '/music' }],
+      ['POST', '/library/scan'],
+      ['GET', '/manage/job'],
+      ['POST', '/manage/job/stop'],
+      ['GET', `/manage/artists/${MBID}/move?to=1`],
+      ['POST', `/manage/artists/${MBID}/move`, { rootFolderId: 1, token: 'x' }],
+      ['GET', `/manage/artists/${MBID}/tags`],
+      ['POST', `/manage/artists/${MBID}/tags`, { token: 'x' }],
+      ['GET', `/manage/albums/${MBID}/tags`],
+      ['POST', `/manage/albums/${MBID}/tags`, { token: 'x' }],
+      ['GET', '/manage/recycle'],
+      ['POST', '/manage/recycle/empty', { files: 0, bytes: 0 }],
+      ['GET', '/manage/import/folders'],
+      ['POST', '/manage/import', { source: { path: '/' }, files: [] }],
+      ['POST', '/manage/files/remove', { ids: [1] }],
       ['GET', '/settings/lastfm'],
       ['DELETE', '/settings/lastfm'],
     ];
@@ -155,8 +175,8 @@ describe('permissions', () => {
   it('a granted permission lets the request through to the handler, and changes apply without signing in again', async () => {
     const { call, admin, member } = await setup();
     const bob = await member('bob', ['add-artists']);
-    // Past the guard: Lidarr is not connected, so the handler answers 409.
-    expect((await call(bob.cookie, 'POST', `/artists/${MBID}`)).statusCode).toBe(409);
+    // Past the guard: MusicBrainz cannot be reached in tests, so the handler answers 503.
+    expect((await call(bob.cookie, 'POST', `/artists/${MBID}`)).statusCode).toBe(503);
     expect((await call(bob.cookie, 'POST', `/albums/${MBID}`, { artistMbid: MBID })).statusCode).toBe(403);
 
     await call(admin, 'PATCH', `/users/${bob.id}`, { permissions: ['add-albums'] });
@@ -267,7 +287,7 @@ describe('managing users', () => {
   it('removing a user signs them out and drops their own Discover data, but keeps their name on requests', async () => {
     const { call, admin, member, app } = await setup();
     const bob = await member('bob', ['add-albums']);
-    app.db.insert(requests).values({ userId: bob.id, requestedBy: 'bob', artistMbid: MBID, albumMbid: MBID, lidarrAlbumId: 5 }).run();
+    app.db.insert(requests).values({ userId: bob.id, requestedBy: 'bob', artistMbid: MBID, albumMbid: MBID }).run();
     app.db.insert(feedback).values({ userId: bob.id, artistMbid: MBID, name: 'X', value: -1, genres: '[]' }).run();
     app.db.insert(blocklist).values({ userId: bob.id, kind: 'tag', key: 'pop', name: 'Pop', source: 'settings' }).run();
 
@@ -280,21 +300,22 @@ describe('managing users', () => {
   });
 
   it('shows who asked in Activity after that user is removed, never crediting a new account with the same name', async () => {
-    const fake = await startFakeCatalog();
-    cleanup.push(() => fake.close());
-    const { call, admin, member, app } = await setup({ lidarrUrl: fake.lidarrUrl, apiKey: fake.apiKey });
+    const { call, admin, member, app } = await setup();
     const bob = await member('bob', ['add-albums']);
-    app.db.insert(requests).values({ userId: bob.id, requestedBy: 'bob', artistMbid: MBID, albumMbid: MBID, lidarrAlbumId: 5 }).run();
-    fake.queue.push({ id: 1, albumId: 5, album: { title: 'Geogaddi', foreignAlbumId: MBID }, status: 'downloading', trackedDownloadState: 'downloading', size: 10, sizeleft: 5 });
+    app.db.insert(requests).values({ userId: bob.id, requestedBy: 'bob', artistMbid: MBID, albumMbid: MBID }).run();
+    app.db
+      .insert(downloads)
+      .values({ jobId: 'x', albumMbid: MBID, albumTitle: 'Geogaddi', artistMbid: MBID, artistName: 'X', releaseTitle: 'x', indexer: 'x', quality: 'lossless', status: 'failed' })
+      .run();
     await call(admin, 'DELETE', `/users/${bob.id}`);
     await app.activity.refresh();
     const snap = (await call(admin, 'GET', '/activity')).json<ActivitySnapshot>();
-    expect(snap.inProgress[0]?.source).toBe('requested by bob (removed)');
+    expect(snap.attention[0]?.source).toBe('requested by bob (removed)');
 
     // A new bob gets a new id; the old request stays the old bob's.
     const newBob = await member('bob', ['add-albums']);
     expect(newBob.id).not.toBe(bob.id);
     await app.activity.refresh();
-    expect((await call(admin, 'GET', '/activity')).json<ActivitySnapshot>().inProgress[0]?.source).toBe('requested by bob (removed)');
+    expect((await call(admin, 'GET', '/activity')).json<ActivitySnapshot>().attention[0]?.source).toBe('requested by bob (removed)');
   });
 });

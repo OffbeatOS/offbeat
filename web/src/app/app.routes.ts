@@ -15,14 +15,6 @@ const placeholder = (
   data: { heading, icon, emptyHeading, emptyMessage },
 });
 
-const settingsPlaceholder = (path: string, heading: string, description: string): Route => ({
-  path,
-  title: `${heading} settings`,
-  loadComponent: () =>
-    import('./features/settings/settings-placeholder').then((m) => m.SettingsPlaceholder),
-  data: { heading, description },
-});
-
 export const routes: Routes = [
   {
     path: 'onboarding',
@@ -93,6 +85,22 @@ export const routes: Routes = [
         loadComponent: () => import('./features/activity/activity-page').then((m) => m.ActivityPage),
       },
       {
+        path: 'manage/import',
+        title: 'Import files',
+        canActivate: [adminGuard],
+        loadComponent: () => import('./features/manage/import-page').then((m) => m.ImportPage),
+      },
+      {
+        path: 'wanted',
+        title: 'Wanted',
+        loadComponent: () => import('./features/wanted/wanted-page').then((m) => m.WantedPage),
+      },
+      {
+        path: 'calendar',
+        title: 'Calendar',
+        loadComponent: () => import('./features/calendar/calendar-page').then((m) => m.CalendarPage),
+      },
+      {
         path: 'settings',
         loadComponent: () =>
           import('./features/settings/settings-layout').then((m) => m.SettingsLayout),
@@ -106,18 +114,55 @@ export const routes: Routes = [
               import('./features/settings/integrations-settings').then((m) => m.IntegrationsSettings),
           },
           {
-            path: 'integrations/lidarr',
-            title: 'Lidarr settings',
+            path: 'integrations/prowlarr',
+            title: 'Prowlarr settings',
             canActivate: [adminGuard],
             loadComponent: () =>
-              import('./features/settings/lidarr-settings').then((m) => m.LidarrSettings),
+              import('./features/settings/prowlarr-settings').then((m) => m.ProwlarrSettings),
           },
+          {
+            path: 'integrations/indexers',
+            title: 'Indexer settings',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/indexers-settings').then((m) => m.IndexersSettings),
+          },
+          {
+            path: 'integrations/download-clients',
+            title: 'Download clients',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/download-clients-settings').then((m) => m.DownloadClientsSettings),
+          },
+          { path: 'integrations/sabnzbd', redirectTo: 'integrations/download-clients' },
           {
             path: 'integrations/lastfm',
             title: 'Last.fm settings',
             canActivate: [adminGuard],
             loadComponent: () =>
               import('./features/settings/lastfm-settings').then((m) => m.LastfmSettings),
+          },
+          {
+            path: 'library',
+            title: 'Library settings',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/library-settings').then((m) => m.LibrarySettings),
+          },
+          {
+            path: 'releases',
+            title: 'Release settings',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/releases-settings').then((m) => m.ReleasesSettings),
+          },
+          {
+            path: 'lists',
+            title: 'Lists',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/lists-settings').then((m) => m.ListsSettings),
+          },
+          {
+            path: 'lists/exclusions',
+            title: 'Never added',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/list-exclusions-settings').then((m) => m.ListExclusionsSettings),
           },
           {
             path: 'discovery',
@@ -144,7 +189,11 @@ export const routes: Routes = [
             loadComponent: () =>
               import('./features/settings/notifications-settings').then((m) => m.NotificationsSettings),
           },
-          settingsPlaceholder('about', 'About', 'Version and project information.'),
+          {
+            path: 'about',
+            title: 'About',
+            loadComponent: () => import('./features/settings/about-settings').then((m) => m.AboutSettings),
+          },
         ],
       },
       {

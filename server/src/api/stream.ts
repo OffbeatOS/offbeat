@@ -2,8 +2,7 @@ import { stat } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { LidarrError } from '../integrations/lidarr/client.js';
-import { type LocalTrackFile, MusicFileError, mimeTypeFor } from '../library/music-files.js';
+import { type LocalTrackFile, MusicFileError } from '../library/music-files.js';
 import { TRANSCODE_TYPE, TranscoderUnavailable } from '../streaming/transcoder.js';
 import { HttpError, parse } from './errors.js';
 
@@ -15,28 +14,50 @@ const query = z.object({
   t: z.coerce.number().min(0).max(24 * 60 * 60).default(0),
 });
 
+/** Each conversion is a process of its own. Skipping quickly leaves a few ending while the next begins. */
+const MAX_PER_USER = 6;
+const MAX_TRANSCODES = 20;
+
 /**
- * `GET /stream/:trackFileId`: a Lidarr track file's audio, for users with
+ * `GET /stream/:trackFileId`: a library file's audio, for users with
  * the Stream permission. Directly, with HTTP ranges so the browser can seek;
  * or transcoded to MP3 by ffmpeg, starting at `t` seconds. Files are only
  * ever chosen by track file id (see MusicFiles.file).
  */
 export const streamRoutes: FastifyPluginAsync = async (app) => {
+  /** How many conversions each user has going. */
+  const running = new Map<number, number>();
+
   app.get('/stream/:trackFileId', { config: { permission: 'stream' } }, async (request, reply) => {
     const { trackFileId } = parse(params, request.params);
     const { transcode, t } = parse(query, request.query);
     const file = await localFile(trackFileId);
 
     if (transcode) {
+      const listener = request.user!.id;
+      const theirs = running.get(listener) ?? 0;
+      const all = [...running.values()].reduce((sum, n) => sum + n, 0);
+      if (theirs >= MAX_PER_USER || all >= MAX_TRANSCODES) throw new HttpError(429, 'Too many tracks are being converted at once. Try again in a moment.');
+      running.set(listener, theirs + 1);
+      let ended = false;
+      const release = () => {
+        if (ended) return;
+        ended = true;
+        const left = running.get(listener)! - 1;
+        if (left) running.set(listener, left);
+        else running.delete(listener);
+      };
       let child;
       try {
         child = await app.transcoder.start(file.path, t);
       } catch (error) {
+        release();
         if (error instanceof TranscoderUnavailable) {
           throw new HttpError(503, 'This track needs ffmpeg to play in the browser, and Offbeat cannot find it. See the README.');
         }
         throw error;
       }
+      child.once('close', release);
       // The listener went away (skipped, seeked, closed the tab): stop ffmpeg.
       reply.raw.once('close', () => child.kill('SIGKILL'));
       return reply.header('Content-Type', TRANSCODE_TYPE).header('Cache-Control', 'no-store').send(child.stdout);
@@ -49,8 +70,7 @@ export const streamRoutes: FastifyPluginAsync = async (app) => {
     try {
       return await app.musicFiles.file(trackFileId);
     } catch (error) {
-      if (error instanceof MusicFileError) throw new HttpError(error.status === 409 ? 409 : 404, error.message);
-      if (error instanceof LidarrError) throw new HttpError(502, error.message);
+      if (error instanceof MusicFileError) throw new HttpError(404, error.message);
       throw error;
     }
   }
@@ -64,13 +84,13 @@ async function sendFile(file: LocalTrackFile, rangeHeader: string | undefined, r
     size = info.size;
     modified = info.mtime;
   } catch {
-    throw new HttpError(404, 'That file is no longer where Lidarr says it is');
+    throw new HttpError(404, 'That file is no longer where it was. The next scan will notice.');
   }
   reply
     .header('Accept-Ranges', 'bytes')
-    .header('Content-Type', mimeTypeFor(file.file).split(';')[0]!)
+    .header('Content-Type', file.mimeType.split(';')[0]!)
     .header('Last-Modified', modified.toUTCString())
-    // A track file id always means the same file: an upgrade gets a new id.
+    // An upgrade gets a new id. A file edited in place keeps its id, so browsers check again after a day.
     .header('Cache-Control', 'private, max-age=86400');
 
   const range = parseRange(rangeHeader, size);

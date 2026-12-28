@@ -1,5 +1,5 @@
 import { CdkMenu, CdkMenuItem, CdkMenuTrigger } from '@angular/cdk/menu';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { AddAlbumRequest, AddResult, AlbumDetail, Track, UpdateAlbumRequest } from '@offbeat/shared';
 import { ActivityStore } from '../../core/activity-store';
@@ -11,12 +11,17 @@ import { EmptyState } from '../../shared/empty-state/empty-state';
 import { Icon } from '../../shared/icon/icon';
 import { Player, albumQueue } from '../../core/player';
 import { Session } from '../../core/session';
-import { formatDuration } from '../../shared/format';
+import { formatDuration, timeAgo } from '../../shared/format';
 import { PlayingBars } from '../../shared/player/playing-bars';
+import { AlbumReleasesPanel } from './album-releases';
+import { ManageAlbum } from '../manage/manage-album';
+
+/** A search that ends sooner than the activity stream shows it: ask for what it came to after this long. */
+const SEARCH_CHECK_MS = 6000;
 
 /**
  * Album mockup. The layout is shared by every state:
- * - not in Lidarr (or unmonitored with nothing on disk): coral Add Album, no status column
+ * - not in the library (or unmonitored with nothing on disk): coral Add Album, no status column
  * - wanted (monitored, no files): "Wanted", Search Missing
  * - partial: "Partial: 11 of 13 tracks in library", Search Missing, missing tracks marked
  * - complete: no status line, Monitored
@@ -27,7 +32,7 @@ import { PlayingBars } from '../../shared/player/playing-bars';
  */
 @Component({
   selector: 'ob-album-page',
-  imports: [RouterLink, CdkMenuTrigger, CdkMenu, CdkMenuItem, AlbumCard, Cover, EmptyState, Icon, PlayingBars],
+  imports: [RouterLink, CdkMenuTrigger, CdkMenu, CdkMenuItem, AlbumCard, AlbumReleasesPanel, Cover, EmptyState, Icon, ManageAlbum, PlayingBars],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './album-page.scss',
   templateUrl: './album-page.html',
@@ -36,6 +41,8 @@ export class AlbumPage {
   private readonly api = inject(Api);
   /** Hides what the server would refuse this user (see Session.can). */
   protected readonly can = inject(Session).can;
+  private readonly session = inject(Session);
+  protected readonly isAdmin = computed(() => this.session.user()?.role === 'admin');
   readonly mbid = input.required<string>();
   protected readonly player = inject(Player);
 
@@ -47,12 +54,12 @@ export class AlbumPage {
   protected readonly confirmAdd = signal('');
   protected readonly searchQueued = signal(false);
 
-  /** In Lidarr means Lidarr knows the album; otherwise the page offers Add Album. */
-  protected readonly inLidarr = computed(() => this.album()?.monitored !== null && this.album()?.monitored !== undefined);
+  /** Known to the library; otherwise the page offers Add Album. */
+  protected readonly inLibrary = computed(() => this.album()?.monitored !== null && this.album()?.monitored !== undefined);
 
   /** Track status only once the album is wanted: an album you have not added has nothing "missing". */
   /** Only missing tracks are marked, so a complete album gets a plain tracklist (no Status column). */
-  protected readonly showTrackStatus = computed(() => this.inLidarr() && !this.canAdd() && this.missing() > 0);
+  protected readonly showTrackStatus = computed(() => this.inLibrary() && !this.canAdd() && this.missing() > 0);
 
   protected readonly canAdd = computed(() => {
     const album = this.album();
@@ -66,7 +73,7 @@ export class AlbumPage {
     return Math.max(0, album.trackCount - album.trackFileCount);
   });
 
-  /** "Partial: 11 of 13 tracks in library", "Wanted", or nothing when complete or not in Lidarr. */
+  /** "Partial: 11 of 13 tracks in library", "Wanted", or nothing when complete or not in the library. */
   protected readonly statusLine = computed(() => {
     const album = this.album();
     if (!album || this.canAdd() || album.trackCount === null || album.trackFileCount === null) return '';
@@ -74,6 +81,15 @@ export class AlbumPage {
     if (this.missing() === 0) return '';
     return `Partial: ${album.trackFileCount} of ${album.trackCount} tracks in library`;
   });
+
+  /** Why the last search downloaded nothing. Not while something is happening, or once the album is complete. */
+  protected readonly searchResult = computed(() => {
+    const album = this.album();
+    if (!album || this.canAdd() || this.live() || this.searchQueued()) return '';
+    const complete = (album.trackCount ?? 0) > 0 && this.missing() === 0;
+    return complete ? '' : (album.searchNote ?? '');
+  });
+  protected readonly timeAgo = timeAgo;
 
   protected readonly meta = computed(() => {
     const album = this.album();
@@ -145,17 +161,23 @@ export class AlbumPage {
   protected readonly liveTone = computed(() => (this.live() ? stateTone(this.live()!.state) : 'progress'));
   protected readonly adding = computed(() => this.album()?.status.kind === 'adding' || this.busy() === 'add');
 
+  private searchCheck: ReturnType<typeof setTimeout> | undefined;
+
   constructor() {
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.searchCheck));
     effect(() => void this.load(this.mbid()));
-    // Imported, removed, or retried: reload to show the album as Lidarr now has it.
+    // Imported, removed, or retried: reload to show the album as the library now has it.
     effect(() => {
       const album = this.album();
       const item = album ? this.store.byAlbum().get(album.mbid) : undefined;
       const active = !!item && item.state !== 'adding';
-      if (this.wasActive && !active) void this.reload();
+      if (this.wasActive && !active) {
+        this.searchQueued.set(false);
+        void this.reload();
+      }
       this.wasActive = active;
     });
-    // A background add finished: reload to show the album as Lidarr now has it.
+    // A background add finished: reload to show the album as the library now has it.
     effect(() => {
       const album = this.album();
       const result = album ? this.store.addResults().get(album.mbid) : undefined;
@@ -170,7 +192,7 @@ export class AlbumPage {
   }
 
   /** Refreshes the album in place, without the loading state. */
-  private async reload() {
+  protected async reload() {
     try {
       this.album.set(await this.api.get<AlbumDetail>(`albums/${this.mbid()}`));
     } catch {
@@ -183,6 +205,7 @@ export class AlbumPage {
     this.loadError.set(null);
     this.actionError.set('');
     this.searchQueued.set(false);
+    clearTimeout(this.searchCheck);
     try {
       this.album.set(await this.api.get<AlbumDetail>(`albums/${mbid}`));
     } catch (error) {
@@ -228,6 +251,12 @@ export class AlbumPage {
     try {
       await this.api.post(`albums/${album.mbid}/search`);
       this.searchQueued.set(true);
+      clearTimeout(this.searchCheck);
+      this.searchCheck = setTimeout(() => {
+        if (this.live()) return;
+        this.searchQueued.set(false);
+        void this.reload();
+      }, SEARCH_CHECK_MS);
     } catch (error) {
       this.actionError.set(error instanceof ApiError ? error.message : 'Could not start a search');
     } finally {

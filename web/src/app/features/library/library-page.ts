@@ -9,12 +9,15 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import type { LibraryArtist, LibraryResponse } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
+import { LibraryScan, scanProgress } from '../../core/library-scan';
+import { Session } from '../../core/session';
 import { EmptyState } from '../../shared/empty-state/empty-state';
-import { timeAgo } from '../../shared/format';
 import { Icon } from '../../shared/icon/icon';
 import { ArtistCard } from './artist-card';
+import { LibraryEditBar } from './library-edit-bar';
 
 type Filter = 'all' | 'monitored' | 'missing' | 'recent';
 type Sort = 'name-asc' | 'name-desc' | 'added-desc';
@@ -34,31 +37,40 @@ const SORTS: { id: Sort; label: string }[] = [
 const RECENT_DAYS = 30;
 /** Cards rendered per batch; more are added as the end of the list scrolls into view. */
 const BATCH = 140;
+/** While a scan runs, reload the list at most this often. */
+const SCAN_RELOAD_MS = 10_000;
 const VIEW_KEY = 'offbeat.library.view';
 
 const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /**
- * Library mockup. Everything below the fetch works on the cached list in
- * memory: filtering and sorting never go back to Lidarr.
+ * Library mockup. Everything below the fetch works on the list in memory:
+ * filtering and sorting never go back to the server.
  */
 @Component({
   selector: 'ob-library-page',
-  imports: [ArtistCard, EmptyState, Icon],
+  imports: [ArtistCard, EmptyState, Icon, LibraryEditBar, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './library-page.scss',
   templateUrl: './library-page.html',
 })
 export class LibraryPage {
   private readonly api = inject(Api);
+  private readonly session = inject(Session);
+  protected readonly scan = inject(LibraryScan);
+  /** Hides what the server would refuse this user (see Session.can). */
+  protected readonly can = this.session.can;
+  protected readonly isAdmin = computed(() => this.session.user()?.role === 'admin');
 
   protected readonly filters = FILTERS;
   protected readonly sorts = SORTS;
 
   protected readonly data = signal<LibraryResponse | null>(null);
   protected readonly loadError = signal('');
-  protected readonly refreshing = signal(false);
+  protected readonly starting = signal(false);
+  private readonly scanError = signal('');
+  private loadedAt = 0;
 
   protected readonly filter = signal<Filter>('all');
   protected readonly sort = signal<Sort>('name-asc');
@@ -66,10 +78,15 @@ export class LibraryPage {
   protected readonly view = signal<View>(readView());
   protected readonly visible = signal(BATCH);
 
+  /** Changing several artists at once: cards are checkboxes meanwhile. */
+  protected readonly editing = signal(false);
+  protected readonly none: ReadonlySet<string> = new Set();
+  protected readonly selected = signal(this.none);
+  protected readonly selectedMbids = computed(() => [...this.selected()]);
+
   private readonly sentinel = viewChild<ElementRef<HTMLElement>>('sentinel');
 
   protected readonly total = computed(() => this.data()?.artists.length ?? 0);
-  protected readonly syncing = computed(() => this.data()?.sync.state === 'syncing' || this.refreshing());
 
   protected readonly results = computed(() => {
     const artists = this.data()?.artists ?? [];
@@ -87,17 +104,14 @@ export class LibraryPage {
 
   protected readonly shown = computed(() => this.results().slice(0, this.visible()));
 
-  /** Stale data with a failed refresh: show it, with a quiet notice. */
-  protected readonly staleNotice = computed(() => {
-    const data = this.data();
-    if (!data || data.sync.state !== 'error' || !data.sync.lastSyncedAt) return '';
-    return `Could not reach Lidarr. Showing the library from ${timeAgo(data.sync.lastSyncedAt)}.`;
+  /** The library could not be brought up to date, or a scan would not start: quiet, above what is known. */
+  protected readonly notice = computed(() => {
+    const sync = this.data()?.sync;
+    return this.scanError() || (sync?.state === 'error' ? (sync.error ?? '') : '');
   });
-
-  /** Lidarr was never reached: nothing cached to show. */
-  protected readonly neverSynced = computed(() => {
-    const data = this.data();
-    return !!data && data.sync.state === 'error' && !data.sync.lastSyncedAt;
+  protected readonly progress = computed(() => {
+    const status = this.scan.status();
+    return status ? scanProgress(status) : '';
   });
 
   constructor() {
@@ -131,17 +145,44 @@ export class LibraryPage {
       if (el) observer?.observe(el);
     });
 
-    // While Lidarr is being synced (for example right after setup), check back.
     let poll: ReturnType<typeof setTimeout> | undefined;
     effect(() => {
       clearTimeout(poll);
       if (this.data()?.sync.state === 'syncing') poll = setTimeout(() => void this.load(), 2000);
     });
 
+    // A scan adds artists as it finds them: show them now and then, and once more when it ends.
+    const unwatch = this.scan.watch();
+    let scanning = false;
+    effect(() => {
+      const running = this.scan.status()?.state === 'running';
+      if (running ? scanning && Date.now() - this.loadedAt > SCAN_RELOAD_MS : scanning) void this.load();
+      scanning = running;
+    });
+
     inject(DestroyRef).onDestroy(() => {
       observer?.disconnect();
       clearTimeout(poll);
+      unwatch();
     });
+  }
+
+  protected toggle(mbid: string) {
+    this.selected.update((chosen) => {
+      const next = new Set(chosen);
+      if (!next.delete(mbid)) next.add(mbid);
+      return next;
+    });
+  }
+
+  /** Everything the filter lets through, also what is not scrolled to yet, on top of what was selected. */
+  protected selectAll() {
+    this.selected.update((chosen) => new Set([...chosen, ...this.results().map((artist) => artist.mbid)]));
+  }
+
+  protected stopEditing() {
+    this.editing.set(false);
+    this.selected.set(this.none);
   }
 
   protected setFilter(filter: Filter) {
@@ -164,19 +205,20 @@ export class LibraryPage {
     this.query.set('');
   }
 
-  protected async refresh() {
-    this.refreshing.set(true);
+  protected async startScan() {
+    this.starting.set(true);
+    this.scanError.set('');
     try {
-      this.data.set(await this.api.post<LibraryResponse>('library/refresh'));
-      this.loadError.set('');
+      await this.scan.start();
     } catch (error) {
-      this.loadError.set(error instanceof ApiError ? error.message : 'Could not refresh the library');
+      this.scanError.set(error instanceof ApiError ? error.message : 'Could not start a scan');
     } finally {
-      this.refreshing.set(false);
+      this.starting.set(false);
     }
   }
 
   protected async load() {
+    this.loadedAt = Date.now();
     try {
       this.data.set(await this.api.get<LibraryResponse>('library'));
       this.loadError.set('');

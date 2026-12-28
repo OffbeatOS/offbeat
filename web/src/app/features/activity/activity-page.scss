@@ -74,6 +74,7 @@ section {
 
 .card {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 18px;
   padding: 16px 18px;
@@ -121,7 +122,7 @@ section {
 }
 
 .why {
-  flex-grow: 1;
+  flex: 1 1 240px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -179,8 +180,50 @@ section {
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.dismiss {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--status-failed-border);
+
+  label {
+    flex: 1 1 260px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    max-width: 640px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.45;
+  }
+
+  input {
+    flex-shrink: 0;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+
+  .hint {
+    display: block;
+    margin-top: 2px;
+    font-weight: 400;
+    color: var(--text-3);
+  }
+
+  .actions {
+    margin-left: auto;
+  }
 }
 
 .outline,
@@ -197,7 +240,12 @@ section {
 
 .outline {
   border: 1px solid var(--border-button);
+  background: transparent;
   color: var(--text-soft);
+
+  &:disabled {
+    opacity: 0.6;
+  }
 }
 
 .solid {
@@ -321,7 +369,7 @@ section {
     flex-wrap: wrap;
   }
 
-  .actions {
+  .card > .actions {
     width: 100%;
     justify-content: flex-end;
   }

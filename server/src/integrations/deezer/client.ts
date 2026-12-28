@@ -10,7 +10,14 @@ const limiter = new Bottleneck({ maxConcurrent: 4, minTime: 150 });
 
 export class DeezerError extends Error {}
 
-const artistSchema = z.object({ id: z.number(), name: z.string() });
+const artistSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  nb_fan: z.number().nullish(),
+  picture_big: z.string().nullish(),
+  picture_xl: z.string().nullish(),
+});
+export type DeezerArtist = z.infer<typeof artistSchema>;
 const albumSchema = z.object({
   id: z.number(),
   title: z.string(),
@@ -32,8 +39,8 @@ const listOf = <T extends z.ZodType>(item: T) => z.object({ data: z.array(item).
 
 /**
  * Deezer's public API (no key): artist search, an artist's albums and top
- * tracks, and a track's 30-second preview address, for previews of artists
- * not in the library. Preview addresses expire after minutes, so they are
+ * tracks, and a track's 30-second preview address, for artist photos and for
+ * previews of artists not in the library. Preview addresses expire after minutes, so they are
  * asked for when played, never stored.
  */
 export class DeezerClient {
@@ -42,7 +49,7 @@ export class DeezerClient {
     private readonly timeoutMs = TIMEOUT_MS,
   ) {}
 
-  searchArtists(name: string): Promise<z.infer<typeof artistSchema>[]> {
+  searchArtists(name: string): Promise<DeezerArtist[]> {
     return this.list(`search/artist?q=${encodeURIComponent(name)}&limit=10`, artistSchema);
   }
 

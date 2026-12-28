@@ -1,14 +1,14 @@
 import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { LastfmSettingsView, LidarrSettingsView } from '@offbeat/shared';
+import type { DownloadClientsView, IndexersView, LastfmSettingsView, ProwlarrSettingsView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { Icon } from '../../shared/icon/icon';
 import { SettingsSection } from './settings-section';
 
 /**
- * Integrations list (settings mockup). Lidarr is required; Last.fm is optional;
- * ListenBrainz needs no setup. The others in the mockup arrive with the phases
- * that use them.
+ * Integrations list (settings mockup). Indexers or Prowlarr find
+ * music, and a download client gets it; Last.fm is optional; ListenBrainz needs no setup. The others in
+ * the mockup arrive with the phases that use them.
  */
 @Component({
   selector: 'ob-integrations-settings',
@@ -111,23 +111,49 @@ import { SettingsSection } from './settings-section';
   template: `
     <ob-settings-section
       heading="Integrations"
-      description="Lidarr is required. Everything else unlocks extra features."
+      description="An indexer or Prowlarr finds music, and a download client downloads it. Everything here is optional."
     >
+      @if (error()) {
+        <p class="error" role="alert">{{ error() }}</p>
+      }
       <div class="list">
         <div class="row">
-          <div class="mark" aria-hidden="true">L</div>
+          <div class="mark" aria-hidden="true">P</div>
           <div class="about">
-            <span class="name">Lidarr</span>
-            <span class="desc">Library management, adding artists and albums, download status</span>
-            @if (error()) {
-              <span class="error">{{ error() }}</span>
-            }
+            <span class="name">Prowlarr</span>
+            <span class="desc">Finds music: Offbeat searches the indexers you have there</span>
           </div>
-          @if (lidarr()) {
+          @if (prowlarr()?.configured) {
             <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
-            <a class="configure" routerLink="lidarr">Configure</a>
+            <a class="configure" routerLink="prowlarr">Configure</a>
           } @else if (loaded()) {
-            <a class="connect" routerLink="lidarr">Connect</a>
+            <a class="connect" routerLink="prowlarr">Connect</a>
+          }
+        </div>
+        <div class="row">
+          <div class="mark" aria-hidden="true">In</div>
+          <div class="about">
+            <span class="name">Indexers</span>
+            <span class="desc">Finds music: Usenet indexers and torrent sites added in Offbeat, with or without Prowlarr</span>
+          </div>
+          @if (indexers(); as count) {
+            <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />{{ count }} added</span>
+            <a class="configure" routerLink="indexers">Configure</a>
+          } @else if (loaded()) {
+            <a class="connect" routerLink="indexers">Add</a>
+          }
+        </div>
+        <div class="row">
+          <div class="mark" aria-hidden="true">D</div>
+          <div class="about">
+            <span class="name">Download clients</span>
+            <span class="desc">SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge. They download what Offbeat found, then Offbeat imports the files</span>
+          </div>
+          @if (clients()?.length) {
+            <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
+            <a class="configure" routerLink="download-clients">Configure</a>
+          } @else if (loaded()) {
+            <a class="connect" routerLink="download-clients">Connect</a>
           }
         </div>
         <div class="row">
@@ -160,19 +186,26 @@ import { SettingsSection } from './settings-section';
 })
 export class IntegrationsSettings implements OnInit {
   private readonly api = inject(Api);
-  protected readonly lidarr = signal<LidarrSettingsView | null>(null);
   protected readonly lastfm = signal<LastfmSettingsView | null>(null);
+  protected readonly prowlarr = signal<ProwlarrSettingsView | null>(null);
+  /** How many are added in Offbeat. */
+  protected readonly indexers = signal(0);
+  protected readonly clients = signal<DownloadClientsView['clients'] | null>(null);
   protected readonly loaded = signal(false);
   protected readonly error = signal('');
 
   async ngOnInit() {
     try {
-      const [{ settings }, lastfm] = await Promise.all([
-        this.api.get<{ settings: LidarrSettingsView | null }>('settings/lidarr'),
+      const [lastfm, prowlarr, downloads, indexers] = await Promise.all([
         this.api.get<LastfmSettingsView>('settings/lastfm'),
+        this.api.get<ProwlarrSettingsView>('settings/prowlarr'),
+        this.api.get<DownloadClientsView>('settings/download-clients'),
+        this.api.get<IndexersView>('settings/indexers'),
       ]);
-      this.lidarr.set(settings);
       this.lastfm.set(lastfm);
+      this.prowlarr.set(prowlarr);
+      this.clients.set(downloads.clients);
+      this.indexers.set(indexers.indexers.length);
     } catch (error) {
       this.error.set(error instanceof ApiError ? error.message : 'Could not load integrations');
     } finally {

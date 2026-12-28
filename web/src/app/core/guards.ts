@@ -2,14 +2,14 @@ import { inject } from '@angular/core';
 import { type CanActivateFn, Router } from '@angular/router';
 import { Session } from './session';
 
-/** True for an admin who still has setup steps to finish (Lidarr is required). */
+/** True for an admin who still has setup steps to finish (a music folder is required). */
 function adminNeedsSetup(session: Session): boolean {
-  return session.user()?.role === 'admin' && !session.lidarrConfigured();
+  return session.user()?.role === 'admin' && !session.libraryConfigured();
 }
 
 /**
  * The app shell: first run goes to onboarding, signed-out visitors sign in,
- * and an admin without Lidarr finishes setup first.
+ * and an admin without a music folder finishes setup first.
  */
 export const signedInGuard: CanActivateFn = async (_route, state) => {
   const session = inject(Session);

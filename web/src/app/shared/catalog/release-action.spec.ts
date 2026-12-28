@@ -20,7 +20,7 @@ const release = (status: ReleaseSummary['status']): ReleaseSummary => ({
 });
 
 const importing: ActivityItem = {
-  id: 'queue:1',
+  id: 'download:1',
   state: 'importing',
   albumMbid: MBID,
   albumTitle: 'Life in General',
@@ -31,10 +31,10 @@ const importing: ActivityItem = {
   detail: 'Importing into your library',
   reason: null,
   messages: [],
-  source: 'Added in Lidarr',
+  source: 'Found automatically',
   canRetry: false,
   canCancel: false,
-  lidarrLink: null,
+  canImport: false,
 };
 
 const snapshot = (inProgress: ActivityItem[]): ActivitySnapshot => ({
@@ -68,7 +68,7 @@ describe('ReleaseAction', () => {
     const text = () => (fixture.nativeElement as HTMLElement).textContent?.replace(/\s+/g, ' ').trim();
     expect(text()).toContain('Importing');
 
-    // Lidarr finished: the item leaves the stream. The page's own data still says Wanted.
+    // The import finished: the item leaves the stream. The page's own data still says Wanted.
     store.snapshot.set(snapshot([]));
     await settle(fixture);
     http.expectOne(`api/v1/albums/${MBID}`).flush({ status: { kind: 'in-library' } });
@@ -125,7 +125,7 @@ describe('ReleaseAction', () => {
     el.querySelector<HTMLButtonElement>('.add')!.click();
     const first = http.expectOne(`api/v1/albums/${MBID}`);
     expect(first.request.body).toMatchObject({ resumeMonitoring: false });
-    const message = 'This will also resume monitoring 1 other album by this artist in Lidarr: Teenage Politics.';
+    const message = 'This will also resume monitoring 1 other album by this artist: Teenage Politics.';
     first.flush({ statusCode: 409, error: 'Conflict', message }, { status: 409, statusText: 'Conflict' });
     await settle(fixture);
     expect(el.querySelector('.confirm')?.textContent).toContain(message);

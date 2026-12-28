@@ -1,5 +1,4 @@
 import type { ReleaseStatus, ReleaseType } from '@offbeat/shared';
-import type { LidarrAlbum } from '../integrations/lidarr/client.js';
 
 /** Secondary types that make a release something other than a regular album or EP. */
 const OTHER_SECONDARY = new Set([
@@ -16,16 +15,8 @@ const OTHER_SECONDARY = new Set([
   'soundtrack',
 ]);
 
-/** Accepts MusicBrainz (strings) and Lidarr (strings or {name}) secondary type lists. */
-function secondaryNames(secondaryTypes: readonly unknown[] | null | undefined): string[] {
-  return (secondaryTypes ?? [])
-    .map((s) => (typeof s === 'string' ? s : typeof s === 'object' && s && 'name' in s ? String(s.name) : ''))
-    .map((s) => s.toLowerCase())
-    .filter(Boolean);
-}
-
-export function releaseType(primary: string | null | undefined, secondaryTypes: readonly unknown[] | null | undefined): ReleaseType {
-  const secondary = secondaryNames(secondaryTypes);
+export function releaseType(primary: string | null | undefined, secondaryTypes: readonly string[] | null | undefined): ReleaseType {
+  const secondary = (secondaryTypes ?? []).map((s) => s.toLowerCase());
   if (secondary.includes('compilation')) return 'Compilation';
   if (secondary.some((s) => OTHER_SECONDARY.has(s))) return 'Other';
   switch ((primary ?? '').toLowerCase()) {
@@ -48,18 +39,10 @@ export function yearOf(date: string | null | undefined): number | null {
   return Number.isFinite(year) && year > 0 ? year : null;
 }
 
-/** The album's real track count (see the note on totalTrackCount). */
-export function albumTrackTotal(album: LidarrAlbum): number {
-  const stats = album.statistics;
-  return stats?.totalTrackCount || stats?.trackCount || 0;
-}
-
-/** Status chip rules (docs/design), applied to a Lidarr album. */
-export function lidarrStatus(album: LidarrAlbum): ReleaseStatus {
-  const files = album.statistics?.trackFileCount ?? 0;
-  const total = albumTrackTotal(album);
-  if (total > 0 && files >= total) return { kind: 'in-library' };
-  if (files > 0) return { kind: 'partial', missingTracks: Math.max(0, total - files) };
+/** Status chip rules (docs/design). `total` is 0 while the track list is not known yet. */
+export function albumStatus(album: { monitored: boolean; files: number; total: number }): ReleaseStatus {
+  if (album.files > 0 && album.files >= album.total) return { kind: 'in-library' };
+  if (album.files > 0) return { kind: 'partial', missingTracks: album.total - album.files };
   return album.monitored ? { kind: 'requested' } : { kind: 'available' };
 }
 

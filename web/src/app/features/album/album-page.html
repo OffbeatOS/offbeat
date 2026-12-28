@@ -28,6 +28,14 @@
       } @else if (statusLine()) {
         <span class="status" [class.wanted]="statusLine() === 'Wanted'">{{ statusLine() }}</span>
       }
+      @if (searchResult(); as text) {
+        <p class="search-note" role="status">
+          {{ text }}
+          @if (a.searchedAt) {
+            <span class="when">Last searched {{ timeAgo(a.searchedAt) }}.</span>
+          }
+        </p>
+      }
       <div class="actions" [class.playable]="playable()">
         @if (playable()) {
           <button class="accent play" type="button" (click)="playPause()">
@@ -135,6 +143,14 @@
     </section>
   } @else {
     <ob-empty-state icon="library" heading="No track list yet" message="MusicBrainz has no official release with tracks for this album." />
+  }
+
+  @if (inLibrary()) {
+    <ob-manage-album [mbid]="a.mbid" (changed)="reload()" />
+  }
+
+  @if (isAdmin()) {
+    <ob-album-releases [mbid]="a.mbid" />
   }
 
   @if (a.more.length) {

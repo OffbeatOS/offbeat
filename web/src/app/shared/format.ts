@@ -14,6 +14,16 @@ export function timeAgo(iso: string, now = Date.now()): string {
   return '1 minute ago';
 }
 
+/** "a few minutes", "about 25 minutes", "about 3 hours", "about 2 days": how long until then. */
+export function timeUntil(iso: string, now = Date.now()): string {
+  const minutes = Math.max(0, (Date.parse(iso) - now) / 60_000);
+  if (minutes < 8) return 'a few minutes';
+  if (minutes < 55) return `about ${Math.round(minutes / 5) * 5} minutes`;
+  const hours = Math.max(1, Math.round(minutes / 60));
+  if (hours < 36) return `about ${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+  return `about ${Math.round(hours / 24)} days`;
+}
+
 /** "850 MB", "1.2 GB", "3.4 TB". */
 export function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 MB';
@@ -35,3 +45,6 @@ export function formatDuration(seconds: number): string {
   const s = String(total % 60).padStart(2, '0');
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
+
+/** A score with its sign: +10, 0, or -5. */
+export const signed = (value: number): string => (value > 0 ? `+${value}` : String(value));

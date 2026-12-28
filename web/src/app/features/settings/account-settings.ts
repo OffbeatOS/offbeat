@@ -126,7 +126,7 @@ import { ListenBrainzSubmit } from './listenbrainz-submit';
     </ob-settings-section>
 
     @if (session.via() === 'password') {
-      <ob-settings-section heading="Password" description="Changing it signs you out on your other devices.">
+      <ob-settings-section heading="Password" description="Changing it signs you out on your other devices, and your calendar gets a new address.">
         <div class="password"><ob-change-password-form /></div>
       </ob-settings-section>
     }

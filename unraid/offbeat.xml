@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>offbeat</Name>
+  <Repository>ghcr.io/offbeatos/offbeat:0.5.0-beta.1</Repository>
+  <Registry>https://github.com/OffbeatOS/offbeat/pkgs/container/offbeat</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/OffbeatOS/offbeat/issues</Support>
+  <Project>https://github.com/OffbeatOS/offbeat</Project>
+  <Overview>Offbeat finds, downloads, organizes, and streams your music. It scans the music you have, suggests artists you may like, and gets new albums through your own indexers and download client (SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge). After installing, open the WebUI and follow the setup. Enter /music when it asks for your music folder.</Overview>
+  <Category>MediaApp:Music MediaServer:Music Downloaders:</Category>
+  <WebUI>http://[IP]:[PORT:3001]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/OffbeatOS/offbeat/main/unraid/offbeat.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/OffbeatOS/offbeat/main/unraid/offbeat.png</Icon>
+  <Config Name="WebUI port" Target="3001" Default="3001" Mode="tcp" Description="The port to open Offbeat on." Type="Port" Display="always" Required="true" Mask="false">3001</Config>
+  <Config Name="Config" Target="/app/config" Default="/mnt/user/appdata/offbeat" Mode="rw" Description="Offbeat's database, encryption key, and images. Back this folder up." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/offbeat</Config>
+  <Config Name="Music" Target="/music" Default="" Mode="rw" Description="Your music share, for example /mnt/user/data/media/music. Offbeat adds downloads here, so it needs Read/Write." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Downloads" Target="/downloads" Default="" Mode="rw" Description="Where your download client puts finished downloads, separate from your music. Easiest is to give that client the same folder as /downloads too. Leave empty if you have no download client." Type="Path" Display="always" Required="false" Mask="false"/>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="The user Offbeat runs as. 99 is Unraid's nobody. It needs to be able to write to your music and downloads." Type="Variable" Display="advanced" Required="true" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="The group Offbeat runs as. 100 is Unraid's users." Type="Variable" Display="advanced" Required="true" Mask="false">100</Config>
+  <Config Name="Trust proxy" Target="TRUST_PROXY" Default="false|true" Mode="" Description="Set to true only when Offbeat is behind one reverse proxy." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="Base URL" Target="BASE_URL" Default="" Mode="" Description="Only when a reverse proxy serves Offbeat from a subpath, for example /offbeat. Add it to the WebUI address above too." Type="Variable" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Log level" Target="LOG_LEVEL" Default="info|debug|warn|error" Mode="" Description="How much Offbeat writes to its log." Type="Variable" Display="advanced" Required="false" Mask="false">info</Config>
+</Container>

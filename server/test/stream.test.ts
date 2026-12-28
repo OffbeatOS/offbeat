@@ -9,7 +9,7 @@ import { parseRange } from '../src/api/stream.js';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
 import { users } from '../src/db/schema.js';
-import { MusicFileError } from '../src/library/music-files.js';
+import { MusicFileError, mimeTypeFor } from '../src/library/music-files.js';
 import { Transcoder, TranscoderUnavailable } from '../src/streaming/transcoder.js';
 import { tmpImageDir } from './helpers.js';
 
@@ -42,8 +42,8 @@ async function setup(filePath: string) {
   });
   cleanup.push(() => app.close());
   const files = vi.spyOn(app.musicFiles, 'file').mockImplementation(async (id: number) => {
-    if (id !== 7) throw new MusicFileError('Lidarr has no such file. It may have been upgraded or removed.');
-    return { trackFileId: 7, path: filePath, size: 1000, file: { id: 7, path: `/music/NOFX/${path.basename(filePath)}` } };
+    if (id !== 7) throw new MusicFileError('Offbeat has no such file.');
+    return { trackFileId: 7, path: filePath, size: 1000, mimeType: mimeTypeFor({ path: filePath }) };
   });
   const setupRes = await app.inject({ method: 'POST', url: '/api/v1/setup/admin', payload: { username: 'boss', password: password() } });
   const admin = cookieOf(setupRes);
@@ -148,6 +148,26 @@ describe('GET /stream/:trackFileId', () => {
     expect((await get(admin, '/stream/7?transcode=wav')).statusCode).toBe(400);
   });
 
+  it('converts only so many tracks at once for one person, and counts down when they end', async () => {
+    const { app, get, admin } = await setup(audioFile('track.ape'));
+    const children: ReturnType<typeof spawn>[] = [];
+    vi.spyOn(app.transcoder, 'start').mockImplementation(async () => {
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      children.push(child);
+      await new Promise((resolve) => child.once('spawn', resolve));
+      return child;
+    });
+    const going = Array.from({ length: 6 }, () => get(admin, '/stream/7?transcode=mp3'));
+    await vi.waitFor(() => expect(children).toHaveLength(6));
+    expect((await get(admin, '/stream/7?transcode=mp3')).statusCode).toBe(429);
+    for (const child of children.slice()) child.kill();
+    await Promise.allSettled(going);
+    const again = get(admin, '/stream/7?transcode=mp3');
+    await vi.waitFor(() => expect(children).toHaveLength(7));
+    children[6]!.kill();
+    await again;
+  });
+
   it('says plainly when ffmpeg is missing', async () => {
     const { app, get, admin } = await setup(audioFile('track.ape'));
     vi.spyOn(app.transcoder, 'start').mockRejectedValue(new TranscoderUnavailable('ffmpeg could not start: spawn ffmpeg ENOENT'));
@@ -235,7 +255,7 @@ describe('Transcoder with a real ffmpeg', () => {
 describe('POST /plays and GET /plays', () => {
   it('records plays for users who may stream, and lists only your own', async () => {
     const { app, admin, member } = await setup(audioFile());
-    const record = vi.spyOn(app.plays, 'record').mockResolvedValue();
+    const record = vi.spyOn(app.plays, 'record').mockReturnValue();
     const post = (cookie: string, payload: object) => app.inject({ method: 'POST', url: '/api/v1/plays', headers: { cookie }, payload });
     const playedAt = new Date().toISOString();
 
