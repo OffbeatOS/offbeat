@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { LastfmSettingsView, LidarrSettingsView } from '@offbeat/shared';
+import type { LastfmSettingsView, LidarrSettingsView, ProwlarrSettingsView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { Icon } from '../../shared/icon/icon';
 import { SettingsSection } from './settings-section';
@@ -131,6 +131,19 @@ import { SettingsSection } from './settings-section';
           }
         </div>
         <div class="row">
+          <div class="mark" aria-hidden="true">P</div>
+          <div class="about">
+            <span class="name">Prowlarr</span>
+            <span class="desc">Optional. See what your indexers have for an album, from its page</span>
+          </div>
+          @if (prowlarr()?.configured) {
+            <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
+            <a class="configure" routerLink="prowlarr">Configure</a>
+          } @else if (loaded()) {
+            <a class="connect" routerLink="prowlarr">Connect</a>
+          }
+        </div>
+        <div class="row">
           <div class="mark" aria-hidden="true">fm</div>
           <div class="about">
             <span class="name">Last.fm</span>
@@ -162,17 +175,20 @@ export class IntegrationsSettings implements OnInit {
   private readonly api = inject(Api);
   protected readonly lidarr = signal<LidarrSettingsView | null>(null);
   protected readonly lastfm = signal<LastfmSettingsView | null>(null);
+  protected readonly prowlarr = signal<ProwlarrSettingsView | null>(null);
   protected readonly loaded = signal(false);
   protected readonly error = signal('');
 
   async ngOnInit() {
     try {
-      const [{ settings }, lastfm] = await Promise.all([
+      const [{ settings }, lastfm, prowlarr] = await Promise.all([
         this.api.get<{ settings: LidarrSettingsView | null }>('settings/lidarr'),
         this.api.get<LastfmSettingsView>('settings/lastfm'),
+        this.api.get<ProwlarrSettingsView>('settings/prowlarr'),
       ]);
       this.lidarr.set(settings);
       this.lastfm.set(lastfm);
+      this.prowlarr.set(prowlarr);
     } catch (error) {
       this.error.set(error instanceof ApiError ? error.message : 'Could not load integrations');
     } finally {

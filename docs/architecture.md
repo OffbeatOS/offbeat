@@ -124,6 +124,8 @@ The MusicBrainz ID (MBID) is the join key across every service. Pages are routed
 
 **Last.fm (optional, preferred when present).** An admin adds an API key in onboarding or Settings, Integrations; it is checked with Last.fm, stored encrypted, and only its last four characters reach the browser. When connected, Last.fm is the preferred source for similar artists and tags, alongside ListenBrainz. Users can add a Last.fm username in Settings, Account (checked with `user.getInfo`). Methods: `artist.getSimilar`, `artist.getTopTags`, `artist.getInfo`, `tag.getTopArtists`, `user.getTopArtists`. Paced at five requests per second.
 
+**Prowlarr (optional).** One search across the user's indexers (`GET /api/v1/search`, Audio category), with the key in the `X-Api-Key` header. An admin connects it in Settings, Integrations; the key is stored encrypted, and is only reused for the address it was saved with. Release addresses can hold indexer keys, so the browser gets only names, sizes, and a hash as the id.
+
 **Navidrome (later).** Subsonic API for publishing flow libraries and smart playlists.
 
 **slskd (later, if there is demand).** External Soulseek client, used through its REST API. Offbeat does not embed a Soulseek client.
@@ -142,6 +144,14 @@ One server-side poller reads Lidarr's queue, commands, and history, and pushes a
 - **Lidarr webhook** (`server/src/api/webhook.ts`). Lidarr calls `POST /api/v1/webhooks/lidarr` on grab, import, upgrade, and download or import failure. It is a public route that checks only Basic auth (user `offbeat`, a random token as password, compared in constant time), never a token in the URL. The body is not trusted: any event just makes Activity poll Lidarr now, then quickly for a few minutes. Polling on a timer (30 seconds with a browser watching and nothing moving) stays as the fallback. Set Up Automatically asks Lidarr to send its Test event to the callback address first and saves only if Lidarr succeeded and the event reached this Offbeat; it then updates Offbeat's existing webhook in Lidarr (found by id, name, or receiver path) rather than adding another. Lidarr requires unique names even when testing, so a test of the existing webhook carries its id.
 - **Notifications** (`server/src/notifications`). Discord and generic webhook channels, configured by admins, each with its own events. Sources: Lidarr's history, read during Activity polls (album imported and download failed, one message per album download however many history entries it has); Activity's Needs Attention (an import newly blocked or stuck); and Lidarr's calendar every 15 minutes (an album appearing for a monitored artist, skipping artists in their first day). The first look at each source only records where things stand. Sending runs in the background, one message at a time per channel: a 429 from Discord waits as long as Discord says, other failures retry after 30 seconds, 2 minutes, and 10 minutes, and every attempt is logged in `deliveries` (the latest 200). Discord messages disable all mentions. URLs are checked when saved and again before each send: http or https only, never a link-local address (cloud metadata), and redirects are not followed. The Discord token and the webhook secret are stored encrypted and never sent to the browser.
 - **Stuck imports.** Lidarr can leave a finished download in "importing" for good when it will not import it on its own (for example a match below 80%), without saying why on the queue item. After an hour in that state (counted from when Offbeat first saw it, since the queue has no completion time), the item moves to Needs Attention as Import stuck. Offbeat asks Lidarr's Manual Import preview for the rejections once, in the background, and explains them in plain words, with a link to Lidarr's queue, where Manual Import is.
+
+## Finding releases
+
+`GET /albums/:mbid/releases` (`server/src/finder`) looks for an album across Prowlarr's indexers. It downloads nothing.
+
+- **Searches.** Up to five spellings, plain ones first: without accents and punctuation, without parentheses or a subtitle, as written, then under the artist's other names (MusicBrainz aliases). It stops at the first sure match, since every search spends indexer quota. A self-titled album is searched by year.
+- **Matching** (`match.ts`, pure functions). The release name must hold the artist and the title as whole phrases, and every word left over must be explained by a year, an edition, or a format, so "Blue Motel Room" is not "Blue". Live, remix, karaoke, and single releases are rejected unless the title says so. Size is checked against the album's length only when MusicBrainz knows it: missing details never reject anything.
+- **Order.** Accepted first, then sure matches, then lossless before lossy. Every rejection carries its reason in plain words.
 
 ## Music files
 
@@ -220,6 +230,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /account`, `PUT /account/listening` (each user's Last.fm and ListenBrainz usernames, checked with each service), `PUT /account/password`
 - `GET`, `PUT`, and `DELETE /settings/lidarr/webhook`, `POST /settings/lidarr/webhook/test`, `POST /settings/lidarr/webhook/token` (admins only); `POST /webhooks/lidarr` (Lidarr, Basic auth)
 - `GET` and `PUT /settings/music-files` (where Offbeat reads each root folder, and whether ffmpeg was found), `POST /settings/music-files/check` (admins only)
+- `GET`, `PUT`, and `DELETE /settings/prowlarr`, `GET /albums/:mbid/releases` (admins only)
 - `GET /artists/:mbid/preview?name=` and `GET /previews/:deezerTrackId/audio` (Stream permission)
 - `POST /plays` (Stream permission), `GET /plays` (the signed-in user's own)
 - `PUT` and `DELETE /account/listenbrainz-token`

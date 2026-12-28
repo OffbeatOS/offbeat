@@ -13,6 +13,7 @@ import { Player, albumQueue } from '../../core/player';
 import { Session } from '../../core/session';
 import { formatDuration } from '../../shared/format';
 import { PlayingBars } from '../../shared/player/playing-bars';
+import { AlbumReleasesPanel } from './album-releases';
 
 /**
  * Album mockup. The layout is shared by every state:
@@ -27,7 +28,7 @@ import { PlayingBars } from '../../shared/player/playing-bars';
  */
 @Component({
   selector: 'ob-album-page',
-  imports: [RouterLink, CdkMenuTrigger, CdkMenu, CdkMenuItem, AlbumCard, Cover, EmptyState, Icon, PlayingBars],
+  imports: [RouterLink, CdkMenuTrigger, CdkMenu, CdkMenuItem, AlbumCard, AlbumReleasesPanel, Cover, EmptyState, Icon, PlayingBars],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './album-page.scss',
   templateUrl: './album-page.html',
@@ -36,6 +37,8 @@ export class AlbumPage {
   private readonly api = inject(Api);
   /** Hides what the server would refuse this user (see Session.can). */
   protected readonly can = inject(Session).can;
+  private readonly session = inject(Session);
+  protected readonly isAdmin = computed(() => this.session.user()?.role === 'admin');
   readonly mbid = input.required<string>();
   protected readonly player = inject(Player);
 

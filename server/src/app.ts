@@ -3,6 +3,8 @@ import { Activity, type ActivityOptions } from './activity/activity.js';
 import { type ApiRouteInfo, api } from './api/index.js';
 import { findDockerStandIns } from './auth/sign-in.js';
 import { Catalog, type CatalogOptions } from './catalog/catalog.js';
+import { Finder } from './finder/finder.js';
+import { prowlarrClientFor } from './integrations/prowlarr/settings.js';
 import { Discovery, type DiscoveryOptions } from './discovery/discovery.js';
 import type { LoginLimiter } from './auth/login-limiter.js';
 import type { Config } from './config.js';
@@ -40,6 +42,7 @@ declare module 'fastify' {
     transcoder: Transcoder;
     plays: Plays;
     previews: Previews;
+    finder: Finder;
     /** Listening and similarity sources. Last.fm is null until an admin connects it. */
     sources: { lastfm: () => LastfmClient | null; listenbrainz: ListenBrainzClient };
   }
@@ -134,6 +137,9 @@ export async function buildApp({
       { timeoutMs: upstreamTimeoutMs, ...catalog },
     ),
   );
+
+  // Downloads for an album, from the indexers set up in Prowlarr.
+  app.decorate('finder', new Finder(() => prowlarrClientFor(settings, upstreamTimeoutMs), musicbrainzClient, app.log));
 
   app.decorate(
     'activity',

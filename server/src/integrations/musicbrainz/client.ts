@@ -22,6 +22,10 @@ const artistGenresSchema = z.object({
   genres: z.array(z.object({ name: z.string(), count: z.number() })).nullish(),
 });
 
+const artistAliasesSchema = z.object({
+  aliases: z.array(z.object({ name: z.string(), type: z.string().nullish() })).nullish(),
+});
+
 const releaseGroupSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -143,6 +147,12 @@ export class MusicBrainzClient {
       if (error instanceof MusicBrainzNotFound) return [];
       throw error;
     }
+  }
+
+  /** Other names an artist goes by. Search hints (misspellings) are left out. */
+  async artistAliases(mbid: string): Promise<string[]> {
+    const { aliases } = await this.get(`artist/${encodeURIComponent(mbid)}?inc=aliases&fmt=json`, artistAliasesSchema);
+    return [...new Set((aliases ?? []).filter((a) => a.type !== 'Search hint' && a.type !== 'Legal name').map((a) => a.name))];
   }
 
   /**

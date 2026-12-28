@@ -1,6 +1,6 @@
 # Roadmap
 
-Offbeat is an open-source, self-hosted music discovery and (eventually) streaming suite. The first phases cover discovery: find new artists, add them to Lidarr, track downloads, and build scheduled discovery playlists. Later phases add native streaming so Offbeat becomes an all-in-one music app.
+Offbeat is an open-source, self-hosted music discovery and (eventually) streaming suite. The first phases cover discovery: find new artists, add them to Lidarr, track downloads, and build scheduled discovery playlists. Later phases add native streaming, then take over what Lidarr does, so Offbeat becomes an all-in-one music app.
 
 - **Distribution:** Docker (primary) or a bare-metal Node install.
 - **No website.** The README is the landing page.
@@ -64,7 +64,22 @@ How it is built is in [docs/architecture.md](docs/architecture.md); how it looks
 - [x] Listening history: plays recorded locally and used as Discover seeds, with optional ListenBrainz submission
 - [x] Short previews for artists not yet in the library (from Deezer)
 
-## Phase 5: Subsonic
+## Phase 5: Standing alone
+
+Offbeat takes over Lidarr's job, one step at a time. Lidarr keeps working until the last step.
+
+- [x] Prowlarr connection, and Find Releases on the album page: what the indexers have, matched and ranked, with the reason for each rejection
+- [ ] Download clients, added in Settings the way Lidarr does it: SABnzbd and NZBGet first, torrent clients after
+- [ ] Offbeat's own library: artists, albums, tracks, and files imported from Lidarr, then kept up to date by scanning the music folders. Ids stay stable, so plays and history survive
+- [ ] Artist lookup, images, and biographies without Lidarr
+- [ ] Quality profiles, naming, and root folders
+- [ ] Grab, track, and import: identify what was downloaded, rename, tag, and move it into the library. Nothing is overwritten or deleted without a recycle folder
+- [ ] Automatic searches for new releases and missing albums, retries after a failure, and quality upgrades
+- [ ] Setup without Lidarr, with a one-time import for people coming from it
+
+The music folder becomes writable when importing arrives. Until then Offbeat only reads it.
+
+## Phase 6: Subsonic
 
 - [ ] Subsonic API (OpenSubsonic), so existing third-party clients (mobile and desktop) can stream from Offbeat too
 - [ ] Per-user app passwords in Settings, Account, stored encrypted and revocable; a user's main password is never accepted over Subsonic
@@ -84,7 +99,7 @@ How it is built is in [docs/architecture.md](docs/architecture.md); how it looks
 
 ## Later
 
-Ideas for after Phase 5, roughly grouped. Not scheduled or committed.
+Ideas for after Phase 6, roughly grouped. Not scheduled or committed.
 
 - **Inbox:** a per-user feed of new and upcoming releases from library artists, nearby shows, and personalized discoveries, with read, saved and dismissed states
 - **Artist news:** optional RSS feeds matched against library and recommended artists, shown in the Inbox
@@ -106,7 +121,7 @@ Ideas for after Phase 5, roughly grouped. Not scheduled or committed.
 
 ## Non-goals
 
-- **Replacing Lidarr.** Offbeat is built on top of Lidarr. Library management, monitoring, indexers and download clients stay in Lidarr.
+- **Replacing Prowlarr or download clients.** Indexers stay in Prowlarr, and downloading stays in clients such as SABnzbd.
 - **Downloading from streaming services.** No integrations that pull audio from streaming platforms against their terms.
 
 Have an opinion? Start a thread in [Discussions](https://github.com/OffbeatOS/offbeat/discussions).

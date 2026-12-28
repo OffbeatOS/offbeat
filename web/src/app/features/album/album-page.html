@@ -137,6 +137,10 @@
     <ob-empty-state icon="library" heading="No track list yet" message="MusicBrainz has no official release with tracks for this album." />
   }
 
+  @if (isAdmin()) {
+    <ob-album-releases [mbid]="a.mbid" />
+  }
+
   @if (a.more.length) {
     <section class="more">
       <h2>More by {{ a.artistName }}</h2>
