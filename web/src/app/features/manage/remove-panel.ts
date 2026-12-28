@@ -30,7 +30,7 @@ import { count, manageStyles, worker } from './manage-parts';
               Also remove {{ files() }} ({{ size() }})
               <span class="note">
                 @if (withFiles()) {
-                  They move to the recycle folder: <span class="path">{{ p.recycleFolders.join(', ') }}</span>. Nothing is deleted.
+                  They move to the recycle folder, and nothing is deleted. <span class="path">{{ p.recycleFolders.join(', ') }}</span>
                 } @else {
                   The files stay where they are. Offbeat does not add them back by itself.
                 }

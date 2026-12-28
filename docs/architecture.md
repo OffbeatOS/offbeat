@@ -156,8 +156,19 @@ Offbeat is its own library manager. Database rows are the truth; the parts read 
 
 - When a download client finishes a download, Offbeat finds its folder (through that client's path mapping when it sees it at another path), matches the files to the album's tracks, names them by the template, and moves them into the artist's folder.
 - When the match is not good enough, nothing is changed: the download is blocked, with reasons in plain words. An admin can import it anyway from Activity.
-- Files are named only on import. The template takes `{artist}`, `{album}`, `{year}`, `{disc}`, `{track}`, `{track:00}`, `{title}`, and `{quality}`, with `/` between folders.
-- A file is never overwritten or deleted without the old one moving to the recycle folder first (`.offbeat-recycle` in the root folder unless one is chosen).
+- Files are named on import, and when an admin asks for it (see Managing files). The template takes `{artist}`, `{album}`, `{year}`, `{disc}`, `{track}`, `{track:00}`, `{title}`, and `{quality}`, with `/` between folders.
+- A file is never overwritten or deleted without the old one moving to the recycle folder first (`.offbeat-recycle` in the root folder, or in the folder chosen in Settings).
+
+### Managing files
+Removing, renaming, importing by hand, and recycling all go through `music/changes.ts`, like imports do.
+
+- **All or nothing.** One change runs at a time. Its steps are saved in the database before the first file moves, and removed in the same transaction that saves the result. When a step fails, the steps are undone at once. When Offbeat is killed, they are undone at the next start, before any scan or other change. If a disk is away then, nothing else changes files until it is back.
+- **Removing** (`removing.ts`, delete permission). An artist leaves the library with their albums. An album keeps its row and is no longer monitored, since a refresh would add it again. Files either go to the recycle folder, with the covers beside them, or stay and belong to no album. Scans leave files that stayed alone until someone adds the artist or album again (`removed.ts`). Active downloads are stopped first. It is refused while one is being imported or the album is being searched.
+- **Renaming** (`renaming.ts`, admins). The preview lists old and new names and conflicts, and has a token. Renaming with that token is refused when anything changed since. File ids stay, so plays and queues do too. Two files can trade names.
+- **Importing by hand** (`manual-import.ts`, admins). For a blocked download, or a folder in the root folders or finished downloads folders. Nothing outside those can be listed or read, also not through links (`places.ts`). Files in a root folder stay where they are and only change album. Others are moved in like any import.
+- **Recycle folder** (admins). Emptying it is the only thing that deletes music. It is refused when the folder holds more or less than the person was shown.
+- **Edition and root folder** (`editing.ts`, admins). Another edition changes the track list and matches the files to it again. Another root folder is for new albums only; files that are there stay.
+- Offbeat does not write tags into files.
 
 ### Acquisition
 
@@ -281,6 +292,9 @@ All routes live under `/api/v1`. Implemented:
 - `GET /setup/state`, `POST /setup/admin`
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`
 - `GET` and `PUT /settings/library`, `POST /settings/library/folders`, `DELETE /settings/library/folders/:id` (admins only; all answer with the library settings)
+- `GET /manage/{artists,albums}/:mbid/removal` (what would happen), `POST /manage/{artists,albums}/:mbid/remove`, `GET /manage/albums/:mbid/files`, `POST /manage/files/remove` (delete permission)
+- `GET` (preview) and `POST /manage/{artists,albums}/:mbid/rename`, `GET /manage/albums/:mbid/editions`, `PUT /manage/albums/:mbid/edition`, `GET` and `PUT /manage/artists/:mbid/folder` (admins only)
+- `GET /manage/import/folders`, `POST /manage/import/look`, `POST /manage/import/match`, `POST /manage/import`, `GET /manage/recycle`, `POST /manage/recycle/empty` (admins only)
 - `POST /library/scan` and `GET /library/unmatched` (admins only), `GET /library/scan` (progress, any signed-in user)
 - `GET /settings/lastfm`, `PUT /settings/lastfm` (checked with Last.fm), `DELETE /settings/lastfm` (admin)
 - `GET /discover?mode=safer|balanced|deeper` (Top Picks, Albums to Start With, Explore by Tag; no mode means the user's default), `POST /discover/refresh`, `GET /discover/status`, `GET` and `PUT /discover/preferences`, `POST /discover/feedback`
@@ -313,4 +327,4 @@ Planned later: `/flows` and `/playlists`. An OpenAPI spec generated from the Zod
 - Every upstream request has one deadline that covers the whole exchange, body included (`server/src/integrations/http.ts`). `AbortSignal.timeout()` alone can be garbage collected mid-body and never fire.
 - Background loops start themselves (Activity polling starts in the app's `onReady` hook) and a stuck iteration is abandoned, never left to stop the loop.
 - Render from cache first, refresh in the background. Pages should never wait on upstream APIs they do not need.
-- Offbeat writes to the music folders only when it imports a download, and never overwrites or deletes a file without moving the old one to the recycle folder. Generated flow files will go in Offbeat's own folder.
+- Offbeat writes to the music folders only when it imports, or when someone removes, renames, or sorts files, and never overwrites or deletes a file without moving the old one to the recycle folder. Generated flow files will go in Offbeat's own folder.
