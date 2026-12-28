@@ -71,6 +71,8 @@ export async function acquisitionApp(
   const download = (releaseId: string) => call('POST', `/albums/${GEOGADDI}/download`, { releaseId });
   /** One poll, with every import and search it set off, and what Activity then shows. */
   const poll = async (): Promise<ActivitySnapshot> => {
+    // One already under way may have asked the download client before the test changed it.
+    await (app.activity as unknown as { running: Promise<void> | null }).running;
     await app.activity.refresh();
     await app.importer.run();
     await app.acquisition.idle();
