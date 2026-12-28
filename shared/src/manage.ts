@@ -240,3 +240,37 @@ export interface FileJob {
   error: string | null;
 }
 // `POST /manage/job/stop` (admins) ends it after the file or album it is on. Answers with FileJobView.
+
+/** `GET /manage/artists/:mbid/tags?cover=&clear=` and `GET /manage/albums/:mbid/tags` (admins): what writing tags to the files would change. */
+export interface TagPlan extends TagChoices {
+  /** Says which preview is meant when writing; another one is needed once files change. */
+  token: string;
+  /** Files that would change, and ones that are left alone. */
+  files: TagPlanFile[];
+  /** Files that say the right things already. */
+  unchanged: number;
+  /** Size of the files that would change. The old ones go to the recycle folder, so this much room is needed. */
+  bytes: number;
+  recycleFolders: string[];
+}
+
+export interface TagChoices {
+  /** Add a cover to files that have no picture. */
+  cover: boolean;
+  /** Remove every tag that Offbeat does not write. Pictures stay. */
+  clear: boolean;
+}
+
+export interface TagPlanFile {
+  id: number;
+  /** Below its music folder. */
+  path: string;
+  changes: { name: string; from: string | null; to: string | null }[];
+  /** Why it is left alone, or null when it will be written. */
+  problem: string | null;
+}
+
+/** `POST` to the same addresses: writes as previewed, file by file, and answers with a FileJobView at once. */
+export interface WriteTagsRequest extends TagChoices {
+  token: string;
+}

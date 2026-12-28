@@ -5,13 +5,14 @@ import { FilesPanel } from './files-panel';
 import { manageStyles } from './manage-parts';
 import { RemovePanel } from './remove-panel';
 import { RenamePanel } from './rename-panel';
+import { TagsPanel } from './tags-panel';
 
-type Panel = 'files' | 'rename' | 'edition' | 'remove';
+type Panel = 'files' | 'rename' | 'tags' | 'edition' | 'remove';
 
-/** On the album page: its files, their names, the edition, and removing it. Shows only what this person may do. */
+/** On the album page: its files, their names and tags, the edition, and removing it. Shows only what this person may do. */
 @Component({
   selector: 'ob-manage-album',
-  imports: [EditionPanel, FilesPanel, RemovePanel, RenamePanel],
+  imports: [EditionPanel, FilesPanel, RemovePanel, RenamePanel, TagsPanel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: manageStyles,
   template: `
@@ -28,6 +29,9 @@ type Panel = 'files' | 'rename' | 'edition' | 'remove';
         }
         @case ('rename') {
           <ob-rename-panel kind="albums" [mbid]="mbid()" (closed)="open.set(null)" (renamed)="changed.emit()" />
+        }
+        @case ('tags') {
+          <ob-tags-panel kind="albums" [mbid]="mbid()" (closed)="open.set(null)" (written)="changed.emit()" />
         }
         @case ('edition') {
           <ob-edition-panel [mbid]="mbid()" (closed)="open.set(null)" (changed)="changed.emit()" />
@@ -52,7 +56,7 @@ export class ManageAlbum {
     const mayDelete = this.session.can('delete');
     return [
       ...(mayDelete ? [{ id: 'files' as const, label: 'Files' }] : []),
-      ...(admin ? [{ id: 'rename' as const, label: 'Rename Files' }, { id: 'edition' as const, label: 'Edition' }] : []),
+      ...(admin ? [{ id: 'rename' as const, label: 'Rename Files' }, { id: 'tags' as const, label: 'Write Tags' }, { id: 'edition' as const, label: 'Edition' }] : []),
       ...(mayDelete ? [{ id: 'remove' as const, label: 'Remove Album' }] : []),
     ];
   });

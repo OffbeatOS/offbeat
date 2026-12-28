@@ -114,7 +114,10 @@ export class FileChanges {
           await copyToTemp(step.source, folder, step.size, path.basename(step.temp));
         });
       }
-      await make?.();
+      if (make) {
+        for (const step of steps) await this.attempt(step, () => this.open(step));
+        await make();
+      }
       const chained = isChained(steps);
       for (const [i, step] of steps.entries()) {
         if (chained) this.writeDown(steps, i + 1);

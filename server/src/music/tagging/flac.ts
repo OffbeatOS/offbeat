@@ -101,7 +101,7 @@ export function valuesOf({ list }: Comments): Values {
   return values;
 }
 
-export const othersOf = ({ list }: Comments): Kept[] => list.filter((comment) => !FIELD_OF.has(comment.name)).map(({ name, raw }) => ({ name, digest: digest(raw) }));
+export const othersOf = ({ list }: Comments): Kept[] => list.filter((comment) => !FIELD_OF.has(comment.name)).map((comment) => ({ name: comment.name, digest: digest(comment.raw), value: valueOf(comment).slice(0, 200) }));
 
 /** The comments with the change made. What is not touched keeps its bytes and its place. */
 export function changeComments(comments: Comments, { set, clear }: Pick<Edit, 'set' | 'clear'>): Buffer {

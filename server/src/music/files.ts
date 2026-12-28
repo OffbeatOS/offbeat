@@ -16,6 +16,8 @@ import { Remover } from './removing.js';
 import { Renamer } from './renaming.js';
 import { type RootFolder, RootFolders } from './root-folders.js';
 import { Scanner } from './scanner.js';
+import type { FetchCover } from './tagging/cover.js';
+import { Tagger } from './tagging/tagger.js';
 
 const KEY = 'library-scan';
 const SCAN_EVERY_MS = 6 * 60 * 60_000;
@@ -35,6 +37,8 @@ export interface FileStoreOptions {
   /** How often to look for changes on disk; null never does by itself (tests). */
   scanEveryMs?: number | null;
   editions?: Editions;
+  /** Where covers to put into files come from when there is none beside them. Without it, only those are used. */
+  fetchCover?: FetchCover;
 }
 
 /** The files on disk: scanning root folders, importing downloads, and recycling what they replace. */
@@ -47,6 +51,7 @@ export class FileStore implements MusicFileStore {
   readonly renamer: Renamer;
   readonly editor: LibraryEditor;
   readonly mover: ArtistMover;
+  readonly tagger: Tagger;
   /** Changes that take longer than a request. */
   readonly jobs: FileJobs;
   private readonly scanner: Scanner;
@@ -70,6 +75,8 @@ export class FileStore implements MusicFileStore {
     this.renamer = new Renamer(db, settings, this.folders, this.changes);
     this.editor = new LibraryEditor(db, settings, metadata, this.folders, this.changes);
     this.mover = new ArtistMover(db, this.folders, this.changes);
+    const fetchCover = options.fetchCover ?? (async () => null);
+    this.tagger = new Tagger(db, this.folders, this.changes, this.recycleFolder, fetchCover);
     this.jobs = new FileJobs(log);
     this.scanner = new Scanner(db, settings, metadata, this.folders, this.changes, removed, log, options.editions);
     this.importer = new Importer(db, settings, metadata, this.folders, this.changes, this.recycleFolder, log, options.editions);

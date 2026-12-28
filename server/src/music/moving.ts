@@ -8,7 +8,7 @@ import { musicArtists, musicFiles } from '../db/schema.js';
 import { artistFolder } from './artist-folder.js';
 import { Blocked, type FileChanges, type Move } from './changes.js';
 import type { MusicArtist, MusicFile } from './contracts.js';
-import type { Progress } from './file-job.js';
+import { type Progress, aboutOneFile } from './file-job.js';
 import { albumFolder } from './groups.js';
 import { asOnDisk, exists, nameKey } from './moves.js';
 import { safeName } from './naming.js';
@@ -75,23 +75,35 @@ export class ArtistMover {
     for (const group of plan.groups) {
       if (progress.stopping()) return;
       for (const item of group.items) if (item.problem) progress.leave(item.file.path, item.problem);
-      await this.changes.exclusive(() => this.moveGroup(plan, group, progress));
+      const left = new Set(group.items.filter((item) => item.problem));
+      const leave = (item: Item, problem: string) => {
+        left.add(item);
+        progress.leave(item.file.path, problem);
+      };
+      try {
+        progress.done(await this.changes.exclusive(() => this.moveGroup(plan, group, leave)));
+      } catch (error) {
+        const reason = aboutOneFile(error);
+        if (reason === null) throw error;
+        for (const item of group.items) if (!left.has(item)) leave(item, reason);
+      }
     }
   }
 
   // Internals -----------------------------------------------------------------
 
-  private async moveGroup(plan: Plan, group: Group, progress: Progress): Promise<void> {
+  /** Answers with how many files moved. */
+  private async moveGroup(plan: Plan, group: Group, leave: (item: Item, problem: string) => void): Promise<number> {
     const { root } = plan;
     const items: Item[] = [];
     // Time has passed since the plan was made: imports, scans, and people go on in between.
     for (const item of group.items.filter((i) => !i.problem)) {
       const row = this.db.select({ path: musicFiles.path }).from(musicFiles).where(eq(musicFiles.id, item.file.id)).get();
-      if (row?.path !== item.file.path || !(await exists(item.file.path))) progress.leave(item.file.path, 'It changed while files were being moved.');
-      else if (await exists(item.to)) progress.leave(item.file.path, 'Another file already has this name.');
+      if (row?.path !== item.file.path || !(await exists(item.file.path))) leave(item, 'It changed while files were being moved.');
+      else if (await exists(item.to)) leave(item, 'Another file already has this name.');
       else items.push(item);
     }
-    if (!items.length) return;
+    if (!items.length) return 0;
     const beside = [];
     // A cover stays with music that stays.
     const isWhole = items.length === group.items.length;
@@ -116,8 +128,8 @@ export class ArtistMover {
         }
       };
     });
-    progress.done(items.length);
     await this.changes.tidy(steps.map((step) => path.dirname(step.from)));
+    return items.length;
   }
 
   private async plan(given: MusicArtist, rootFolderId: number): Promise<Plan> {

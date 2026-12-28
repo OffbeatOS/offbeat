@@ -1,4 +1,4 @@
-import type { AlbumEditionView, AlbumFile, ArtistFolderView, FileJobView, ImportAlbum, ImportFolders, ImportLook, ManualImportResult, MovePlan, RecycleView, RemovalPreview, RenamePlan, RenameResult } from '@offbeat/shared';
+import type { AlbumEditionView, AlbumFile, ArtistFolderView, FileJobView, ImportAlbum, ImportFolders, ImportLook, ManualImportResult, MovePlan, RecycleView, RemovalPreview, RenamePlan, RenameResult, TagPlan } from '@offbeat/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import path from 'node:path';
@@ -50,6 +50,9 @@ const importBody = z.object({
 const emptyBody = z.object({ files: z.number().int(), bytes: z.number().int() });
 const editionBody = z.object({ releaseMbid: mbid });
 const folderBody = z.object({ rootFolderId: z.number().int().positive() });
+const choice = z.enum(['true', 'false']).default('false').transform((value) => value === 'true');
+const tagsQuery = z.object({ cover: choice, clear: choice });
+const tagsBody = z.object({ token, cover: z.boolean(), clear: z.boolean() });
 const moveQuery = z.object({ to: z.coerce.number().int().positive() });
 const moveBody = z.object({ rootFolderId: z.number().int().positive(), token });
 /** Some albums have hundreds of editions. */
@@ -147,6 +150,17 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
     app.post(`/manage/${kind}/:mbid/rename`, admin, async (request): Promise<RenameResult> => {
       const { token } = parse(renameBody, request.body);
       return changing(() => store.renamer.rename(targetOf(request.params), token));
+    });
+  }
+
+  // Tags ----------------------------------------------------------------------
+
+  for (const [kind, targetOf] of [['artists', artistTarget], ['albums', albumTarget]] as const) {
+    app.get(`/manage/${kind}/:mbid/tags`, admin, async (request): Promise<TagPlan> => store.tagger.preview(targetOf(request.params), parse(tagsQuery, request.query)));
+    app.post(`/manage/${kind}/:mbid/tags`, admin, async (request): Promise<FileJobView> => {
+      const target = targetOf(request.params);
+      const { token, ...choices } = parse(tagsBody, request.body);
+      return changing(async () => ({ job: store.jobs.start('tags', (target.album ?? target.artist).mbid, (progress) => store.tagger.write(target, token, choices, progress)) }));
     });
   }
 

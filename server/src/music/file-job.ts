@@ -2,9 +2,19 @@ import type { FileJob } from '@offbeat/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import { Blocked, StepFailed } from './changes.js';
 import { plainReason } from './importer.js';
+import { errorCode, reasonFor } from './paths.js';
 
 /** Files named in the answer. A whole library can be left out for one reason. */
 const MAX_NAMED = 100;
+
+/** Trouble that is about the file at hand, like one another program holds open. Others can go on. */
+const ONE_FILE = new Set(['EPERM', 'EACCES', 'EBUSY', 'ENOENT', 'ETXTBSY', 'ENAMETOOLONG']);
+
+/** Why this file has to stay as it is, or null when the trouble is with the disk, so there is no point in going on. */
+export function aboutOneFile(error: unknown): string | null {
+  if (error instanceof StepFailed) return ONE_FILE.has(errorCode(error.cause) ?? '') ? plainReason(error) : null;
+  return ONE_FILE.has(errorCode(error) ?? '') ? reasonFor(error) : null;
+}
 
 /** How a long change says how far it is. */
 export interface Progress {

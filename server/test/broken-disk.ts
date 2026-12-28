@@ -10,7 +10,7 @@ afterEach(() => {
   disk.after = null;
 });
 
-const OPS = ['copyFile', 'link', 'rename', 'unlink', 'mkdir', 'access', 'statfs'] as const;
+const OPS = ['copyFile', 'link', 'rename', 'unlink', 'rm', 'mkdir', 'access', 'statfs'] as const;
 
 /** `node:fs/promises`, with every operation that changes the disk going past `disk` first. */
 export function breakable(real: typeof Fs) {

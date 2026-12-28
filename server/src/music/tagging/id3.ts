@@ -130,6 +130,12 @@ function splitUser(body: Buffer): { about: string; value: Buffer } {
   return { about: decode(encoding, body.subarray(1, end)).replace(/^[\ufeff\ufffe]/, ''), value: Buffer.concat([body.subarray(0, 1), body.subarray(end + (wide ? 2 : 1))]) };
 }
 
+/** What a frame that is not ours says, to show a person. */
+function sayOf({ id, body }: Frame): string | null {
+  if (!body?.length || !id.startsWith('T')) return null;
+  return texts(id === 'TXXX' ? splitUser(body).value : body).join('; ').slice(0, 200) || null;
+}
+
 function groupOf(frame: Frame): Group | null {
   return GROUPS.find((group) => group.frames.some(({ id, about }) => id === frame.id && (about === undefined || about.toLowerCase() === aboutOf(frame).toLowerCase()))) ?? null;
 }
@@ -324,7 +330,7 @@ export async function readMp3(file: FileHandle, size: number): Promise<Layout> {
 
   const managed = new Map(frames.map((frame) => [frame, groupOf(frame)]));
   if (frames.some((frame) => managed.get(frame) && !frame.body)) throw new Unusual('Its ID3 tag is compressed or encrypted, so it was left alone.');
-  const others: Kept[] = frames.filter((frame) => !managed.get(frame) && frame.id !== 'APIC').map((frame) => ({ name: frame.id === 'TXXX' ? aboutOf(frame) || 'TXXX' : frame.id, digest: digest(frame.raw) }));
+  const others: Kept[] = frames.filter((frame) => !managed.get(frame) && frame.id !== 'APIC').map((frame) => ({ name: frame.id === 'TXXX' ? aboutOf(frame) || 'TXXX' : frame.id, digest: digest(frame.raw), value: sayOf(frame) }));
   for (const { kind, bytes } of trailers) if (kind !== 'ID3v1') others.push({ name: `${kind} tag`, digest: digest(bytes) });
   const old = trailers.find((trailer) => trailer.kind === 'ID3v1');
   const ape = trailers.filter((trailer) => trailer.kind === 'APE').map((trailer) => apeValues(trailer.bytes));

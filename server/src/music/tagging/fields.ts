@@ -45,6 +45,8 @@ export interface Edit {
 export interface Kept {
   name: string;
   digest: string;
+  /** What it says, when it is text. */
+  value?: string | null;
 }
 
 /** Where things are in one file. */
