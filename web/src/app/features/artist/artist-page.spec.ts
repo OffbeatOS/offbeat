@@ -36,6 +36,10 @@ async function render(detail: ArtistDetail, user = ADMIN, profiles: QualityProfi
     fixture.detectChanges();
   };
   fixture.detectChanges();
+  http.expectOne('api/v1/artists/burial?quick=true').flush({ ...detail, releases: [], partial: true });
+  await settle();
+  expect(el.querySelector('h1')?.textContent).toBe(detail.name);
+  expect(el.querySelector('.skeleton')).not.toBeNull();
   http.expectOne('api/v1/artists/burial').flush(detail);
   await settle();
   http.match('api/v1/profiles').forEach((request) => request.flush(profiles));

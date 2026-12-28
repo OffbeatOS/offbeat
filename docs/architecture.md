@@ -111,7 +111,7 @@ The shell has three regions: sidebar, main content, and a bottom bar (88px). The
 
 The MusicBrainz ID (MBID) is the join key across every service. Pages are routed by MBID, so the same page works before and after an artist is added.
 
-**MusicBrainz (built in, no key).** Artists, release groups, track lists, and the links to an artist's Wikipedia page. Hard limit of 1 request per second, shared by everything that asks, with a descriptive `User-Agent` (`Offbeat/<version> ( https://github.com/OffbeatOS/offbeat )`). Responses are cached in SQLite and served stale if MusicBrainz is unavailable. A saved answer is shown at once even when it is older than a week, and a new one is fetched behind it, so a slow MusicBrainz only holds up what nobody opened before. Background work waits for the new answer.
+**MusicBrainz (built in, no key).** Artists, release groups, track lists, and the links to an artist's Wikipedia page. Hard limit of 1 request per second, shared by everything that asks, with a descriptive `User-Agent` (`Offbeat/<version> ( https://github.com/OffbeatOS/offbeat )`). Responses are cached in SQLite and served stale if MusicBrainz is unavailable. A saved answer is shown at once even when it is older than a week, and a new one is fetched behind it, so a slow MusicBrainz only holds up what nobody opened before. Background work waits for the new answer. When MusicBrainz is too busy it says to come back after a second, so a question somebody waits for gets up to six turns; background work asks three times and leaves longer pauses.
 
 **Cover Art Archive (built in, no key).** Album art by release group MBID, proxied and cached. It hands requests on to archive.org, which can take many seconds, so after 0.8 s Deezer is asked for an album of exactly this artist and title as well, and the archive's own cover replaces that one if it still arrives. Only a clear "there is none" is remembered for an hour; trouble is forgotten after 30 seconds, and pages ask again for covers that were not there yet. When nobody has one, a flat placeholder shows.
 
@@ -348,7 +348,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET` and `PUT /settings/notifications` (the link address), `PUT` and `DELETE /settings/notifications/:channel`, `POST /settings/notifications/:channel/test` (admins only)
 - `GET /users`, `POST /users` (answers with a temporary password), `PATCH /users/:id` (role and permissions), `POST /users/:id/password` (a new temporary password), `DELETE /users/:id`: admins only
 - `GET /library`, `POST /library/refresh`
-- `GET /search?q=`
+- `GET /search?q=` and `GET /artists/:mbid`. With `quick=true` they answer with what is known first, marked `partial`; a page asks for both at once, which costs MusicBrainz no extra question. A search nobody waits for any more is dropped, and the top artist of a finished one is loaded ahead
 - `GET /artists/:mbid`, `POST /artists/:mbid` (add), `PATCH /artists/:mbid` (monitoring), `PATCH /artists` (monitoring for several; nothing is searched at once, the schedule gets to it)
 - `GET /albums/:mbid`, `POST /albums/:mbid` (add), `PATCH /albums/:mbid` (monitoring), `POST /albums/:mbid/search`
 - `GET /wanted?kind=missing|upgrade&q=&sort=&offset=&limit=`, `POST /wanted/search` (some albums, or all that match) and `DELETE /wanted/search` (add albums permission), `POST /wanted/unmonitor` (change monitoring permission)

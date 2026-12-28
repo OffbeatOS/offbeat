@@ -13,7 +13,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import type { ApiErrorBody, ArtistDetail, SearchResponse } from '@offbeat/shared';
-import { Subject, catchError, debounceTime, distinctUntilChanged, map, of, startWith, switchMap } from 'rxjs';
+import { EMPTY, Subject, catchError, debounceTime, distinctUntilChanged, filter, map, merge, of, share, startWith, switchMap, takeUntil } from 'rxjs';
 import { ApiError, Api } from '../../core/api';
 import { ArtistCircle } from '../../shared/catalog/artist-circle';
 import { releaseMeta } from '../../shared/catalog/album-card';
@@ -27,6 +27,8 @@ import { Session } from '../../core/session';
 type SearchState =
   | { kind: 'idle' }
   | { kind: 'loading' }
+  /** The first results, while the rest is on its way. */
+  | { kind: 'partial'; result: SearchResponse }
   | { kind: 'done'; result: SearchResponse }
   | { kind: 'error'; message: string };
 
@@ -64,7 +66,7 @@ export class SearchPage implements OnInit {
 
   protected readonly result = computed(() => {
     const state = this.state();
-    return state.kind === 'done' ? state.result : this.last();
+    return state.kind === 'done' || state.kind === 'partial' ? state.result : this.last();
   });
   protected readonly errorMessage = computed(() => {
     const state = this.state();
@@ -87,16 +89,24 @@ export class SearchPage implements OnInit {
           void this.router.navigate([], { queryParams: { q: q || null }, replaceUrl: true });
           if (q.length < 2) return of<SearchState>({ kind: 'idle' });
           this.state.set({ kind: 'loading' });
-          return this.http.get<SearchResponse>('api/v1/search', { params: { q } }).pipe(
+          const all = this.http.get<SearchResponse>('api/v1/search', { params: { q } }).pipe(
             map((result): SearchState => ({ kind: 'done', result })),
             catchError((error: unknown) => of<SearchState>({ kind: 'error', message: messageOf(error) })),
+            share(),
           );
+          const first = this.http.get<SearchResponse>('api/v1/search', { params: { q, quick: true } }).pipe(
+            filter((result) => result.artists.length > 0 || !!result.top),
+            map((result): SearchState => ({ kind: 'partial', result })),
+            catchError(() => EMPTY),
+            takeUntil(all),
+          );
+          return merge(first, all);
         }),
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((state) => {
         this.state.set(state);
-        if (state.kind === 'done') this.last.set(state.result);
+        if (state.kind === 'done' || state.kind === 'partial') this.last.set(state.result);
         if (state.kind === 'idle') this.last.set(null);
       });
   }

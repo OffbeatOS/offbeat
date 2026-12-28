@@ -51,6 +51,8 @@ export interface SearchResponse {
   /** The top artist's albums, or albums matching the query when the top result is an album. */
   albums: ReleaseSummary[];
   artists: ArtistSummary[];
+  /** With `quick=true`: only the artists so far, the rest is on its way. */
+  partial?: boolean;
 }
 
 /** Where a text comes from, to be shown with it. */
@@ -74,6 +76,8 @@ export interface ArtistDetail extends ArtistSummary {
   /** Their quality profile; null when they use the qualities in Settings, Library, or are not in the library. */
   profileId: number | null;
   releases: ReleaseSummary[];
+  /** With `quick=true`: no releases, banner, or biography yet. */
+  partial?: boolean;
 }
 
 export interface Track {

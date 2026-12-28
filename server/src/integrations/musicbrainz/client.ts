@@ -13,13 +13,16 @@ const FRESH_FOR_MS = 7 * 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 10_000;
 /** MusicBrainz turns requests away when it is busy, so a new one is worth asking for again. */
 const ATTEMPTS = 3;
+/** It says to come back after a second, which is when the next turn is. Somebody waiting gets that many turns. */
+const ATTEMPTS_WAITING = 6;
 /** Most release groups loaded for one artist: classical composers have tens of thousands. */
 const MAX_RELEASE_GROUPS = 5000;
-/** Bottleneck priorities, 0 first. */
+/** Lower goes first. */
 const INTERACTIVE = 3;
 const BACKGROUND = 7;
 
 export class MusicBrainzError extends Error {}
+class MusicBrainzBusy extends MusicBrainzError {}
 /** MusicBrainz has no such entity. Any other MusicBrainzError is worth trying again later. */
 export class MusicBrainzNotFound extends MusicBrainzError {}
 /** MusicBrainz has it, but it is nothing Offbeat can use. */
@@ -194,6 +197,16 @@ const loose = (text: string) => `(${text.toLowerCase().replace(/[+\-&|!(){}[\]^"
 export const trackLabel = (track: { medium: number; number: string }, severalDiscs: boolean) =>
   severalDiscs ? `${track.medium}-${track.number}` : track.number;
 
+/** A question on its way, with everybody who asked it. */
+interface Question {
+  path: string;
+  /** Of whoever is in the most hurry. */
+  priority: number;
+  /** One for each who asked: null for those who wait whatever happens. */
+  signals: (AbortSignal | null)[];
+  answer: Promise<unknown>;
+}
+
 /**
  * MusicBrainz, within its rules: one request per second (shared by every
  * caller), a descriptive User-Agent, and an aggressive cache. A failed
@@ -202,8 +215,11 @@ export const trackLabel = (track: { medium: number; number: string }, severalDis
  */
 export class MusicBrainzClient {
   private readonly limiter: Bottleneck;
-  private readonly inFlight = new Map<string, Promise<unknown>>();
+  private readonly inFlight = new Map<string, Question>();
+  /** Questions that wait for a turn. Turns are not tied to one, so one that is given up holds up nobody. */
+  private readonly waiting: { question: Question; run: () => Promise<void>; drop: (error: Error) => void }[] = [];
   private priority = INTERACTIVE;
+  private signal: AbortSignal | null = null;
 
   constructor(
     private readonly db: Db,
@@ -221,6 +237,13 @@ export class MusicBrainzClient {
   get background(): MusicBrainzClient {
     const view = Object.create(this) as MusicBrainzClient;
     view.priority = BACKGROUND;
+    return view;
+  }
+
+  /** The same client for somebody who may leave: what only they asked for is not asked any more then. */
+  until(signal: AbortSignal | undefined): MusicBrainzClient {
+    const view = Object.create(this) as MusicBrainzClient;
+    view.signal = signal ?? null;
     return view;
   }
 
@@ -473,13 +496,18 @@ export class MusicBrainzClient {
     }
 
     // Callers asking for the same thing at once share one request.
-    let pending = this.inFlight.get(path);
-    if (!pending) {
-      pending = this.fetch(path, cached?.success ? 1 : ATTEMPTS).finally(() => this.inFlight.delete(path));
-      this.inFlight.set(path, pending);
+    let question = this.inFlight.get(path);
+    if (question) {
+      question.priority = Math.min(question.priority, this.priority);
+      question.signals.push(this.signal);
+    } else {
+      const asked: Question = { path, priority: this.priority, signals: [this.signal], answer: Promise.resolve() };
+      this.inFlight.set(path, asked);
+      asked.answer = this.fetch(asked, !!cached?.success).finally(() => this.forget(asked));
+      question = asked;
     }
     try {
-      return schema.parse(await pending);
+      return schema.parse(await question.answer);
     } catch (error) {
       if (error instanceof MusicBrainzNotFound) throw error;
       if (cached?.success) {
@@ -492,18 +520,47 @@ export class MusicBrainzClient {
     }
   }
 
-  private async fetch(path: string, attempts: number): Promise<unknown> {
+  private forget(question: Question) {
+    if (this.inFlight.get(question.path) === question) this.inFlight.delete(question.path);
+  }
+
+  /** Runs `ask` when it is this question's turn: a second after the last, the most urgent first. */
+  private inTurn<T>(question: Question, ask: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.waiting.push({ question, run: () => ask().then(resolve, reject), drop: reject });
+      void this.limiter.schedule(async () => {
+        this.dropAbandoned();
+        const next = this.waiting.reduce<number>((best, w, i) => (best < 0 || w.question.priority < this.waiting[best]!.question.priority ? i : best), -1);
+        if (next >= 0) await this.waiting.splice(next, 1)[0]!.run();
+      });
+    });
+  }
+
+  private dropAbandoned() {
+    for (const waiting of [...this.waiting]) {
+      if (!waiting.question.signals.every((s) => s?.aborted)) continue;
+      this.waiting.splice(this.waiting.indexOf(waiting), 1);
+      // Whoever asks from here on asks anew.
+      this.forget(waiting.question);
+      waiting.drop(new MusicBrainzError('Nobody is waiting for this any more'));
+    }
+  }
+
+  private async fetch(question: Question, hasOld: boolean): Promise<unknown> {
+    const { path } = question;
     for (let attempt = 1; ; attempt++) {
       try {
         // Each attempt waits its turn, so asking again stays within the rate limit.
-        const body = await this.limiter.schedule({ priority: this.priority }, () => this.fetchJson(path));
+        const body = await this.inTurn(question, () => this.fetchJson(path));
         const row = { body: JSON.stringify(body), fetchedAt: new Date() };
         this.db.insert(musicbrainzCache).values({ path, ...row }).onConflictDoUpdate({ target: musicbrainzCache.path, set: row }).run();
         return body;
       } catch (error) {
-        if (attempt >= attempts || error instanceof MusicBrainzNotFound) throw error;
-        // Asking a busy server again at once mostly gets the same answer.
-        await new Promise((resolve) => setTimeout(resolve, this.minTimeMs * 2 * attempt));
+        const isWaitedFor = question.priority < BACKGROUND;
+        const attempts = hasOld ? 1 : isWaitedFor && error instanceof MusicBrainzBusy ? ATTEMPTS_WAITING : ATTEMPTS;
+        if (attempt >= attempts || error instanceof MusicBrainzNotFound || question.signals.every((s) => s?.aborted)) throw error;
+        // Nobody minds when background work leaves a busy server alone for a while.
+        if (!isWaitedFor) await new Promise((resolve) => setTimeout(resolve, this.minTimeMs * 2 * attempt));
       }
     }
   }
@@ -516,7 +573,7 @@ export class MusicBrainzClient {
     // 400 is how it answers a lookup of something that is not an MBID, as tags can hold.
     const missing = response.status === 404 || (response.status === 400 && !path.includes('?query='));
     if (missing) throw new MusicBrainzNotFound('MusicBrainz has no record of that');
-    if (response.status === 503) throw new MusicBrainzError('MusicBrainz is busy. Try again shortly.');
+    if (response.status === 503) throw new MusicBrainzBusy('MusicBrainz is busy. Try again shortly.');
     if (!response.ok) throw new MusicBrainzError(`MusicBrainz returned HTTP ${response.status}`);
     return response.json();
   }
