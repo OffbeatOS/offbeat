@@ -198,22 +198,27 @@ export class MusicMetadata implements Metadata {
 
   // Identifying --------------------------------------------------------------
 
-  /** Scores are 0 to 100 (see matchScore); 90 and up is as good as certain. */
+  /**
+   * Scores are 0 to 100 (see matchScore). From about 85 the names are right,
+   * but an artist can have several albums of one name: when the first two are
+   * close, only the year or track count tells them apart. Without either, the
+   * one with the most editions comes first.
+   */
   async identify(hint: AlbumHint): Promise<{ releaseGroupMbid: string; score: number }[]> {
     const artist = /^(va|various( artists?)?)$/i.test(hint.artist.trim()) ? 'Various Artists' : hint.artist.trim();
     const title = plainTitle(hint.album);
     if (!artist || !title) return [];
     const musicbrainz = this.musicbrainz.background;
-    const found = new Map<string, { releaseGroupMbid: string; score: number }>();
+    const found = new Map<string, { releaseGroupMbid: string; score: number; editions: number }>();
     for (const exact of [true, false]) {
       for (const group of await musicbrainz.findReleaseGroups(artist, title, { exact })) {
         const score = matchScore({ ...hint, artist }, group);
-        if (score > 0) found.set(group.id, { releaseGroupMbid: group.id, score });
+        if (score > 0) found.set(group.id, { releaseGroupMbid: group.id, score, editions: group.count ?? 0 });
       }
       // The words in any order only help when the names as written found nothing good.
       if ([...found.values()].some((f) => f.score >= 80)) break;
     }
-    const best = () => [...found.values()].sort((a, b) => b.score - a.score);
+    const best = () => [...found.values()].sort((a, b) => b.score - a.score || b.editions - a.editions);
 
     // Same names more than once (an album and its single, self-titled albums): the number of tracks tells.
     const close = best().filter((f, _i, all) => f.score >= all[0]!.score - CLOSE_SCORE).slice(0, COMPARED);
@@ -223,7 +228,7 @@ export class MusicMetadata implements Metadata {
         if (editions.length && !editions.some((e) => editionTrackCount(e) === hint.trackCount)) candidate.score = Math.max(1, candidate.score - 15);
       }
     }
-    return best();
+    return best().map(({ releaseGroupMbid, score }) => ({ releaseGroupMbid, score }));
   }
 
   // Refreshing ---------------------------------------------------------------
