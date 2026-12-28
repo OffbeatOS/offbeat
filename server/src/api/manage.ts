@@ -1,4 +1,4 @@
-import type { RemovalPreview } from '@offbeat/shared';
+import type { RemovalPreview, RenamePlan, RenameResult } from '@offbeat/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
@@ -13,11 +13,13 @@ import { HttpError, parse } from './errors.js';
 
 const mbidParams = z.object({ mbid: z.string().regex(MBID).transform((m) => m.toLowerCase()) });
 const removeBody = z.object({ withFiles: z.boolean() });
+const renameBody = z.object({ token: z.string().length(64) });
 const filesBody = z.object({ ids: z.array(z.number().int().positive()).min(1).max(1000) });
 
 /** Changing what is in the library already: removing, renaming, and sorting files by hand. */
 export const manageRoutes: FastifyPluginAsync = async (app) => {
   const mayDelete = { config: { permission: 'delete' as const } };
+  const admin = { config: { role: 'admin' as const } };
   const store = app.fileStore;
 
   const artistTarget = (params: unknown): Target => {
@@ -93,6 +95,16 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
     await changing(() => store.recycle([...new Set(ids)]));
     return reply.code(204).send();
   });
+
+  // Renaming ------------------------------------------------------------------
+
+  for (const [kind, targetOf] of [['artists', artistTarget], ['albums', albumTarget]] as const) {
+    app.get(`/manage/${kind}/:mbid/rename`, admin, async (request): Promise<RenamePlan> => store.renamer.preview(targetOf(request.params)));
+    app.post(`/manage/${kind}/:mbid/rename`, admin, async (request): Promise<RenameResult> => {
+      const { token } = parse(renameBody, request.body);
+      return changing(() => store.renamer.rename(targetOf(request.params), token));
+    });
+  }
 
   /** Disk trouble in plain words. The library is as it was by the time this answers. */
   async function changing<T>(work: () => Promise<T>): Promise<T> {

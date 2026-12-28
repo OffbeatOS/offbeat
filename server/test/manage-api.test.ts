@@ -1,4 +1,4 @@
-import type { CreatedUser, RemovalPreview } from '@offbeat/shared';
+import type { CreatedUser, RemovalPreview, RenamePlan } from '@offbeat/shared';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -114,5 +114,19 @@ describe('removing', () => {
     }
     expect((await call('POST', `/manage/artists/${NOFX.mbid}/remove`)).statusCode).toBe(400);
     expect(tree(music)).toHaveLength(3);
+  });
+});
+
+describe('renaming', () => {
+  it('previews, renames, and wants a new preview after a change', async () => {
+    const { call, member, music } = await setup();
+    const url = `/manage/artists/${NOFX.mbid}/rename`;
+    const plan = (await call('GET', url)).json<RenamePlan>();
+    expect(plan.files[0]).toMatchObject({ from: 'NOFX/Drublic/1.flac', to: 'NOFX/Punk in Drublic (1994)/01 - Linoleum.flac', problem: null });
+    expect((await call('POST', url, { token: plan.token }, await member(['stream', 'delete']))).statusCode).toBe(403);
+    expect((await call('POST', url, { token: plan.token })).json()).toEqual({ renamed: 3 });
+    expect(tree(music)[0]).toBe('NOFX/Punk in Drublic (1994)/01 - Linoleum.flac');
+    const again = await call('POST', url, { token: plan.token });
+    expect([again.statusCode, again.json().message]).toEqual([422, expect.stringContaining('changed since this preview')]);
   });
 });

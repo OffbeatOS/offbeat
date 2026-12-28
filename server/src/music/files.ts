@@ -10,6 +10,7 @@ import { type ImportInput, Importer } from './importer.js';
 import { RecycleFolder } from './recycle-folder.js';
 import { Removed } from './removed.js';
 import { Remover } from './removing.js';
+import { Renamer } from './renaming.js';
 import { type RootFolder, RootFolders } from './root-folders.js';
 import { Scanner } from './scanner.js';
 
@@ -40,6 +41,7 @@ export class FileStore implements MusicFileStore {
   readonly changes: FileChanges;
   readonly recycleFolder: RecycleFolder;
   readonly remover: Remover;
+  readonly renamer: Renamer;
   private readonly scanner: Scanner;
   readonly importer: Importer;
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -58,6 +60,7 @@ export class FileStore implements MusicFileStore {
     this.recycleFolder = new RecycleFolder(settings, this.folders);
     const removed = new Removed(db, settings);
     this.remover = new Remover(db, this.folders, this.changes, this.recycleFolder, removed);
+    this.renamer = new Renamer(db, settings, this.folders, this.changes);
     this.scanner = new Scanner(db, settings, metadata, this.folders, this.changes, removed, log, options.editions);
     this.importer = new Importer(db, settings, metadata, this.folders, this.changes, this.recycleFolder, log, options.editions);
   }
