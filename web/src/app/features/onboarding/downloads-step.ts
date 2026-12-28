@@ -7,7 +7,7 @@ import { IndexerList } from '../indexers/indexer-list';
 import { ProwlarrForm } from '../prowlarr/prowlarr-form';
 import { stepStyles } from './step-styles';
 
-/** Optional step: Prowlarr or indexers find music, SABnzbd or NZBGet downloads it. */
+/** Optional step: Prowlarr or indexers find music, a download client gets it. */
 @Component({
   selector: 'ob-downloads-step',
   imports: [DownloadClientForm, Icon, IndexerList, ProwlarrForm],
@@ -75,7 +75,7 @@ import { stepStyles } from './step-styles';
     <section>
       <div>
         <h2>Download client</h2>
-        <p class="about">SABnzbd or NZBGet. It downloads from Usenet, and Offbeat imports the finished files.</p>
+        <p class="about">SABnzbd or NZBGet for Usenet, or qBittorrent, Transmission, or Deluge for torrents. Offbeat imports the finished files.</p>
       </div>
       @if (downloads(); as v) {
         @if (v.clients.length) {

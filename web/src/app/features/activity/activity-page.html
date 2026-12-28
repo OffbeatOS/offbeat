@@ -76,7 +76,7 @@
                   <span>
                     Also delete the downloaded files
                     <span class="hint">
-                      They move from the downloads folder to the recycle folder, and the download leaves its client's history. Without
+                      They move from the downloads folder to the recycle folder, and the download leaves its client. A torrent is not shared any more then. Without
                       this, both stay where they are.
                     </span>
                   </span>
@@ -138,7 +138,7 @@
                 <span class="state" [class.muted]="tone(item.state) === 'muted'">{{ label[item.state] }}</span>
                 <span class="detail">{{ item.detail }}</span>
               </span>
-              @if (item.state === 'downloading' || item.state === 'importing' || item.state === 'paused') {
+              @if (item.state === 'downloading' || item.state === 'importing' || item.state === 'paused' || (item.state === 'stalled' && item.progress)) {
                 <span class="track"><span class="fill" [style.width.%]="(item.progress ?? 0) * 100"></span></span>
               }
               @if (errors().get(item.id); as error) {
