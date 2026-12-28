@@ -158,6 +158,7 @@ Offbeat is its own library manager. Database rows are the truth; the parts read 
 - Searches the indexers for wanted albums: when something is added (unless turned off), on Search Missing, and on a schedule for monitored albums that are missing and for new releases.
 - It picks the best release that matches the album and has an accepted quality, in the order set in Settings, Library, and sends it to SABnzbd.
 - **Pace.** The schedule searches one album every 15 minutes, 60 a day at most. Albums somebody asked for in bulk (Wanted) wait in a list kept in the settings and take turns two minutes apart, under the same daily limit, since one search can cost several requests at every indexer. New releases go first. Wanted says how long the list takes.
+- **Quality profiles.** An artist can have a profile with its own accepted qualities and limit; without one, the qualities in Settings, Library hold. `music/profiles.ts` gives the options for an artist, and everything that judges a release or a file asks it: searching, picking, upgrades, Wanted, importing, and linking files.
 - **Never silent.** A search that downloads nothing leaves the reason on the album (`music_albums.search_note`, written by `music/search-note.ts`), judged by the releases that came closest: "Found only in MP3 320, which you do not accept." The album page and Wanted show it. Asking for a search that would do nothing (not out yet, already downloading, nothing connected) answers 409 with the reason.
 - **Upgrades.** An album below the upgrade limit is searched for something better, and an import then replaces its files.
 - **Failures.** A failed release goes on a blocklist so it is never picked again, and an automatic download is followed by another search.
@@ -283,6 +284,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /artists/:mbid`, `POST /artists/:mbid` (add), `PATCH /artists/:mbid` (monitoring)
 - `GET /albums/:mbid`, `POST /albums/:mbid` (add), `PATCH /albums/:mbid` (monitoring), `POST /albums/:mbid/search`
 - `GET /wanted?kind=missing|upgrade&q=&sort=&offset=&limit=`, `POST /wanted/search` (some albums, or all that match) and `DELETE /wanted/search` (add albums permission), `POST /wanted/unmonitor` (change monitoring permission)
+- `GET /profiles` (change monitoring permission), `POST /profiles`, `PUT` and `DELETE /profiles/:id` (admins); `PATCH /artists/:mbid` and `PATCH /artists` (several) take `profileId`
 - `GET /activity`, `POST /activity/:id/retry`, `DELETE /activity/:id` (cancel a download), `POST /activity/:id/import` (import a blocked download anyway, admins only)
 - `GET /events` (Server-Sent Events: `activity` snapshots and `add-result`)
 - `GET /images/artist/:id`, `GET /images/album/:mbid`, `GET /images/remote` (signed)

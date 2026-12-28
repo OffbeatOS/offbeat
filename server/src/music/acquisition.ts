@@ -15,6 +15,7 @@ import { judgedBy, onDisk } from './album-files.js';
 import type { Acquisition, MusicAlbum } from './contracts.js';
 import { loadLibraryOptions } from './options.js';
 import { type AlbumFiles, type PickRules, nextSearchAt, picker, releaseTime, wanted } from './pick.js';
+import { optionsByProfile, optionsForArtist } from './profiles.js';
 import { searchNote } from './search-note.js';
 
 const MINUTE_MS = 60_000;
@@ -185,7 +186,7 @@ export class AlbumSearches implements Acquisition {
     if (!album) return 'That album is not in your library.';
     if ((releaseTime(album.releaseDate) ?? 0) > Date.now()) return `This album comes out on ${album.releaseDate}. Offbeat looks for it from then on.`;
     if (this.downloads.has(album.mbid, ['active', 'completed'])) return 'This album is already downloading.';
-    if (!wanted(this.files(albumId), loadLibraryOptions(this.settings))) return 'You already have this album in the quality you want.';
+    if (!wanted(this.files(album), this.optionsFor(album))) return 'You already have this album in the quality you want.';
     return null;
   }
 
@@ -256,15 +257,14 @@ export class AlbumSearches implements Acquisition {
 
   /** Monitored, released albums whose next search is due, most pressing first. */
   due(now = Date.now()): Wanted[] {
-    const options = loadLibraryOptions(this.settings);
+    const optionsOf = optionsByProfile(this.db, this.settings);
     const albums = this.db
-      .select({ album: musicAlbums })
+      .select({ album: musicAlbums, profileId: musicArtists.profileId })
       .from(musicAlbums)
       // An artist that is not monitored pauses all of its albums.
       .innerJoin(musicArtists, and(eq(musicAlbums.artistId, musicArtists.id), eq(musicArtists.monitored, true)))
       .where(eq(musicAlbums.monitored, true))
-      .all()
-      .map((r) => r.album);
+      .all();
     const files = onDisk(this.db);
     const busy = new Set(
       this.db
@@ -276,10 +276,11 @@ export class AlbumSearches implements Acquisition {
         .map((r) => r.mbid),
     );
     const found: Wanted[] = [];
-    for (const album of albums) {
+    for (const { album, profileId } of albums) {
       const released = releaseTime(album.releaseDate);
       if ((released ?? 0) > now || busy.has(album.mbid) || (this.skipUntil.get(album.id) ?? 0) > now) continue;
       const disk = files.get(album.id);
+      const options = optionsOf(profileId);
       const kind = wanted(judgedBy(disk, options), options);
       if (!kind) continue;
       const since = kind === 'upgrade' ? disk!.newest : Math.max(album.addedAt.getTime(), released ?? 0);
@@ -292,8 +293,13 @@ export class AlbumSearches implements Acquisition {
     );
   }
 
-  private files(albumId: number): AlbumFiles {
-    return judgedBy(onDisk(this.db, albumId).get(albumId), loadLibraryOptions(this.settings));
+  private files(album: MusicAlbum): AlbumFiles {
+    return judgedBy(onDisk(this.db, album.id).get(album.id), this.optionsFor(album));
+  }
+
+  /** The library options with the artist's quality profile. */
+  private optionsFor(album: MusicAlbum) {
+    return optionsForArtist(this.db, this.settings, album.artistId);
   }
 
   // Searching ---------------------------------------------------------------------
@@ -360,8 +366,7 @@ export class AlbumSearches implements Acquisition {
     if (!album || !this.connected()) return false;
     if ((releaseTime(album.releaseDate) ?? 0) > Date.now()) return false; // the schedule gets it once it is out
     if (this.downloads.has(album.mbid, ['active', 'completed'])) return false;
-    const options = loadLibraryOptions(this.settings);
-    if (!wanted(this.files(id), options)) return false;
+    if (!wanted(this.files(album), this.optionsFor(album))) return false;
 
     const { releases } = await this.finder.releases(album.mbid);
     this.failure = null;
@@ -382,8 +387,8 @@ export class AlbumSearches implements Acquisition {
 
   /** Sends the best release that is accepted, moving on when one is refused. Answers with why nothing was sent, or null. */
   private async download(album: MusicAlbum, releases: FoundRelease[], reason: Reason): Promise<string | null> {
-    const options = loadLibraryOptions(this.settings);
-    const have = this.files(album.id);
+    const options = this.optionsFor(album);
+    const have = this.files(album);
     const { ids, titles } = this.notAgain(album.mbid, have, reason);
     const rules: PickRules = {
       qualities: options.qualities,

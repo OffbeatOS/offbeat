@@ -8,6 +8,7 @@ import { judgedBy, onDisk } from '../music/album-files.js';
 import type { MusicAlbum, MusicArtist } from '../music/contracts.js';
 import { loadLibraryOptions } from '../music/options.js';
 import { nextSearchAt, releaseTime, wanted } from '../music/pick.js';
+import { optionsByProfile } from '../music/profiles.js';
 import type { SettingsStore } from '../settings/store.js';
 import type { ImageUrls } from './image-urls.js';
 import { albumType } from './library.js';
@@ -80,7 +81,7 @@ export class WantedAlbums {
   }
 
   private rows(now = Date.now()): Row[] {
-    const options = loadLibraryOptions(this.settings);
+    const optionsOf = optionsByProfile(this.db, this.settings);
     const files = onDisk(this.db);
     const rows: Row[] = [];
     for (const { album, artist } of this.db
@@ -92,6 +93,7 @@ export class WantedAlbums {
       .all()) {
       const released = releaseTime(album.releaseDate) ?? 0;
       if (released > now) continue;
+      const options = optionsOf(artist.profileId);
       const disk = files.get(album.id);
       const have = judgedBy(disk, options);
       const kind = wanted(have, options);

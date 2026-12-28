@@ -1,3 +1,5 @@
+import type { MonitorChoice } from './music.js';
+
 /**
  * Where a release stands in the library. Drives the status chip everywhere:
  * - `available`: not in the library, or there but unmonitored with no files (Add)
@@ -58,6 +60,8 @@ export interface ArtistDetail extends ArtistSummary {
   bannerUrl: string | null;
   /** Null when the artist is not in the library. */
   monitored: boolean | null;
+  /** Their quality profile; null when they use the qualities in Settings, Library, or are not in the library. */
+  profileId: number | null;
   releases: ReleaseSummary[];
 }
 
@@ -110,9 +114,27 @@ export interface AddAlbumRequest {
   resumeMonitoring?: boolean;
 }
 
-/** `PATCH /artists/:mbid` */
+/** `PATCH /artists/:mbid`. Only what is given changes. */
 export interface UpdateArtistRequest {
-  monitored: boolean;
+  monitored?: boolean;
+  /** A quality profile, or null for the qualities in Settings, Library. */
+  profileId?: number | null;
+}
+
+/** `PATCH /artists`: the same change to several artists of the library. Answers with UpdatedArtists. */
+export interface UpdateArtistsRequest {
+  mbids: string[];
+  /**
+   * Which of their albums to monitor, on top of the ones monitored already: `all`, the `latest`,
+   * or only what they release from now on (`future`). `none` stops looking for anything of theirs.
+   */
+  monitor?: MonitorChoice | 'none';
+  profileId?: number | null;
+}
+
+export interface UpdatedArtists {
+  /** How many of them were in the library, and changed. */
+  updated: number;
 }
 
 /** One 30-second preview of an artist not in the library, from Deezer. */

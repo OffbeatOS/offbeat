@@ -18,6 +18,7 @@ import { IncompleteCopy, clearTemps, copyToTemp, exists, findCopy, makeFolder, m
 import { renderName } from './naming.js';
 import { loadDownloadPath, loadLibraryOptions } from './options.js';
 import { errorCode, isInside, isSame, mapPath, overlaps, reasonFor } from './paths.js';
+import { optionsForArtist } from './profiles.js';
 import { QUALITY_NAMES, asQuality, qualityRank } from './quality.js';
 import { type RootFolder, type RootFolders, freeBytes, isSystemFolder, resolved } from './root-folders.js';
 import { type AudioInfo, type FileFacts, factsOf, isAudio, readAudio } from './tags.js';
@@ -201,7 +202,7 @@ export class Importer {
         artist,
         tracks,
         pairs: force ? fillInOrder(incoming, tracks, matched) : matched,
-        options: loadLibraryOptions(this.settings),
+        options: optionsForArtist(this.db, this.settings, artist.id),
         promised: quality,
         force,
       };

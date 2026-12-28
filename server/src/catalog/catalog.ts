@@ -7,6 +7,8 @@ import type {
   SearchResponse,
   SearchTop,
   Track,
+  UpdateArtistRequest,
+  UpdateArtistsRequest,
 } from '@offbeat/shared';
 import { and, eq, ne } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
@@ -27,6 +29,7 @@ import { mimeTypeFor } from '../library/music-files.js';
 import type { MusicArtist, MusicTrack } from '../music/contracts.js';
 import type { MusicMetadata } from '../music/metadata.js';
 import { loadLibraryOptions } from '../music/options.js';
+import { hasProfile } from '../music/profiles.js';
 import type { SettingsStore } from '../settings/store.js';
 import { SHOWN_TYPES, albumStatus, normalize, releaseType, yearOf } from './releases.js';
 
@@ -125,6 +128,7 @@ export class Catalog {
         overview: row.overview,
         bannerUrl: this.images.remote(row.bannerUrl),
         monitored: row.monitored,
+        profileId: row.profileId,
         releases: shownReleases(this.libraryDiscography(row)),
       };
     }
@@ -143,6 +147,7 @@ export class Catalog {
       overview,
       bannerUrl: this.images.remote(photo?.bannerUrl),
       monitored: null,
+      profileId: null,
       releases: shownReleases(newestFirst(this.fromGroups(groups, details))),
     };
   }
@@ -279,15 +284,32 @@ export class Catalog {
   // Monitoring and searching --------------------------------------------------
 
   /** Monitoring an artist includes what they release from now on. Their albums keep their own setting. */
-  setMonitored(mbid: string, monitored: boolean): Promise<ArtistDetail> {
+  updateArtist(mbid: string, { monitored, profileId }: UpdateArtistRequest): Promise<ArtistDetail> {
     const row = this.library.byMbid(mbid);
     if (!row) throw new HttpError(404, 'That artist is not in your library');
-    this.db
-      .update(musicArtists)
-      .set(monitored ? { monitored, monitorNew: true } : { monitored })
-      .where(eq(musicArtists.id, row.id))
-      .run();
+    this.checkProfile(profileId);
+    this.set(row.id, {
+      ...(monitored === undefined ? {} : monitored ? { monitored, monitorNew: true } : { monitored }),
+      ...(profileId === undefined ? {} : { profileId }),
+    });
     return this.artist(mbid);
+  }
+
+  /** The same change to several artists, all or none. Nothing is searched at once: the schedule gets to what is now wanted. */
+  updateArtists(mbids: string[], { monitor, profileId }: Omit<UpdateArtistsRequest, 'mbids'>): number {
+    this.checkProfile(profileId);
+    return this.db.transaction(() => {
+      let updated = 0;
+      for (const mbid of new Set(mbids)) {
+        const row = this.library.byMbid(mbid);
+        if (!row) continue;
+        if (monitor === 'none') this.set(row.id, { monitored: false });
+        else if (monitor) this.metadata.monitor(row.id, monitor);
+        if (profileId !== undefined) this.set(row.id, { profileId });
+        updated++;
+      }
+      return updated;
+    });
   }
 
   setAlbumMonitored(releaseGroupMbid: string, monitored: boolean): Promise<AlbumDetail> {
@@ -316,6 +338,14 @@ export class Catalog {
   }
 
   // Internals ----------------------------------------------------------------
+
+  private set(artistId: number, change: Partial<Pick<MusicArtist, 'monitored' | 'monitorNew' | 'profileId'>>) {
+    if (Object.keys(change).length) this.db.update(musicArtists).set(change).where(eq(musicArtists.id, artistId)).run();
+  }
+
+  private checkProfile(profileId: number | null | undefined) {
+    if (profileId && !hasProfile(this.db, profileId)) throw new HttpError(404, 'That quality profile no longer exists.');
+  }
 
   private requireAlbum(releaseGroupMbid: string): LibraryAlbum {
     const album = this.library.album(releaseGroupMbid);

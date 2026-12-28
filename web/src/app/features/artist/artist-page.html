@@ -34,6 +34,17 @@
             <ob-icon name="plus" [size]="16" [strokeWidth]="2.4" />{{ busy() ? 'Adding' : 'Add Artist' }}
           </button>
         }
+        @if (a.inLibrary && can('change-monitoring') && profiles().length) {
+          <label class="select quality">
+            <span class="visually-hidden">Quality</span>
+            <select class="input" [disabled]="busy()" (change)="setProfile($any($event.target).value)">
+              <option value="" [selected]="a.profileId === null">Usual qualities</option>
+              @for (profile of profiles(); track profile.id) {
+                <option [value]="profile.id" [selected]="a.profileId === profile.id">{{ profile.name }}</option>
+              }
+            </select>
+          </label>
+        }
         @if (!a.inLibrary) {
           <ob-preview-button look="pill" [mbid]="a.mbid" [name]="a.name" />
         }

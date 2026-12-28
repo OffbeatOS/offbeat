@@ -1,0 +1,66 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import type { ArtistDetail, QualityProfile } from '@offbeat/shared';
+import { ADMIN, MEMBER, signIn } from '../../testing/users';
+import { ArtistPage } from './artist-page';
+
+const artist = (extra: Partial<ArtistDetail> = {}): ArtistDetail => ({
+  mbid: 'burial',
+  name: 'Burial',
+  disambiguation: null,
+  overview: null,
+  genres: [],
+  imageUrl: null,
+  bannerUrl: null,
+  inLibrary: true,
+  monitored: true,
+  profileId: null,
+  releases: [],
+  ...extra,
+});
+const small: QualityProfile = { id: 4, name: 'Small files', qualities: ['mp3-v0'], upgradeUntil: null, artists: 0 };
+
+async function render(detail: ArtistDetail, user = ADMIN, profiles: QualityProfile[] = [small]) {
+  TestBed.configureTestingModule({ imports: [ArtistPage], providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });
+  signIn(user);
+  const fixture = TestBed.createComponent(ArtistPage);
+  fixture.componentRef.setInput('mbid', 'burial');
+  const http = TestBed.inject(HttpTestingController);
+  const el = fixture.nativeElement as HTMLElement;
+  const settle = async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    await fixture.whenStable();
+    fixture.detectChanges();
+  };
+  fixture.detectChanges();
+  http.expectOne('api/v1/artists/burial').flush(detail);
+  await settle();
+  http.match('api/v1/profiles').forEach((request) => request.flush(profiles));
+  await settle();
+  return { el, http, settle };
+}
+
+describe('ArtistPage', () => {
+  it('lets the quality profile of an artist be chosen', async () => {
+    const { el, http, settle } = await render(artist());
+    const select = el.querySelector<HTMLSelectElement>('.quality select')!;
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Usual qualities', 'Small files']);
+    select.value = '4';
+    select.dispatchEvent(new Event('change'));
+    const request = http.expectOne({ method: 'PATCH', url: 'api/v1/artists/burial' });
+    expect(request.request.body).toEqual({ profileId: 4 });
+    request.flush(artist({ profileId: 4 }));
+    await settle();
+    expect(select.value).toBe('4');
+  });
+
+  it('offers no profile without permission, outside the library, or when there are none', async () => {
+    expect((await render(artist(), MEMBER)).el.querySelector('.quality')).toBeNull();
+    TestBed.resetTestingModule();
+    expect((await render(artist({ inLibrary: false, monitored: null }))).el.querySelector('.quality')).toBeNull();
+    TestBed.resetTestingModule();
+    expect((await render(artist(), ADMIN, [])).el.querySelector('.quality')).toBeNull();
+  });
+});
