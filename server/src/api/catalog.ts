@@ -18,7 +18,7 @@ const updateAlbumBody = z.object({ monitored: z.boolean() });
 const profileId = z.number().int().positive().nullable().optional();
 const updateArtistBody = z.object({ monitored: z.boolean().optional(), profileId });
 const updateArtistsBody = z.object({
-  mbids: z.array(z.string().regex(MBID, 'not a MusicBrainz id').transform((m) => m.toLowerCase())).min(1, 'choose at least one artist').max(5000),
+  mbids: z.array(z.string().regex(MBID, 'not a MusicBrainz id').transform((m) => m.toLowerCase())).min(1, 'choose at least one artist').max(20_000),
   monitor: z.enum(['all', 'latest', 'future', 'none']).optional(),
   profileId,
 });
