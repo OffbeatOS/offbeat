@@ -129,14 +129,14 @@ describe('moving an artist', () => {
       await page.click('Music Folder');
       await page.answer('GET', 'manage/artists/ar/folder', folders(1, [4, 0]));
       await page.answer('GET', 'manage/job', { job: null });
-      expect(page.buttons()).not.toContain('Move 4 files There');
+      expect(page.buttons()).not.toContain('Move 4 Files There');
       page.el.querySelectorAll<HTMLInputElement>('input[type=radio]')[1]!.click();
       expect(await page.answer('PUT', 'manage/artists/ar/folder', folders(2, [4, 0]))).toEqual({ rootFolderId: 2 });
-      await page.click('Move 4 files There');
+      await page.click('Move 4 Files There');
       await page.answer('GET', 'manage/artists/ar/move?to=2', plan({ staying: [{ path: '/music/a.flac', problem: 'Another file already has this name there.' }] }));
       expect(page.el.textContent).toContain('4 files and 1 other file beside them, like covers, (1.9 GB) will move to /big, which has 466 GB free. It is another disk');
       expect(page.el.textContent).toContain('Stays where it is. Another file already has this name there.');
-      await page.click('Move 4 files');
+      await page.click('Move 4 Files');
       expect(await page.answer('POST', 'manage/artists/ar/move', { job: job() })).toEqual({ rootFolderId: 2, token: 't' });
       expect(page.el.textContent).toContain('Checking the files');
       await vi.advanceTimersByTimeAsync(1000);
@@ -148,7 +148,7 @@ describe('moving an artist', () => {
       await page.answer('GET', 'manage/job', { job: job({ state: 'stopped', done: 3, total: 4 }) });
       expect(page.el.textContent).toContain('3 files were moved. It was stopped before the rest (1 file).');
       await page.answer('GET', 'manage/artists/ar/folder', folders(2, [1, 3]));
-      expect(page.buttons()).toContain('Move 1 file There');
+      expect(page.buttons()).toContain('Move 1 File There');
     } finally {
       vi.useRealTimers();
     }
@@ -159,10 +159,10 @@ describe('moving an artist', () => {
     await page.click('Music Folder');
     await page.answer('GET', 'manage/artists/ar/folder', folders(2, [4, 0]));
     await page.answer('GET', 'manage/job', { job: null });
-    await page.click('Move 4 files There');
+    await page.click('Move 4 Files There');
     await page.answer('GET', 'manage/artists/ar/move?to=2', plan({ problem: 'There is not enough room in /big for these files.' }));
     expect(page.el.querySelector('[role=alert]')!.textContent).toContain('not enough room');
-    expect(page.buttons()).not.toContain('Move 4 files');
+    expect(page.buttons()).not.toContain('Move 4 Files');
 
     TestBed.resetTestingModule();
     const later = render(ManageArtist, { mbid: 'ar' });
@@ -170,7 +170,7 @@ describe('moving an artist', () => {
     await later.answer('GET', 'manage/artists/ar/folder', folders(2, [4, 0]));
     await later.answer('GET', 'manage/job', { job: job({ done: 1, total: 4 }) });
     expect(later.el.textContent).toContain('Moving, 1 of 4 files');
-    expect(later.buttons()).not.toContain('Move 4 files There');
+    expect(later.buttons()).not.toContain('Move 4 Files There');
   });
 });
 

@@ -83,10 +83,10 @@ import { count, manageStyles, worker } from './manage-parts';
         @if (!jobs.running()) {
           @if (plan(); as p) {
             @if (p.files && !p.problem) {
-              <button class="btn btn-primary btn-sm" type="button" [disabled]="work.busy()" (click)="move(p)">Move {{ files(p.files) }}</button>
+              <button class="btn btn-primary btn-sm" type="button" [disabled]="work.busy()" (click)="move(p)">Move {{ p.files }} {{ p.files === 1 ? 'File' : 'Files' }}</button>
             }
           } @else if (elsewhere()) {
-            <button class="btn btn-outline btn-sm" type="button" [disabled]="work.busy()" (click)="look()">{{ work.busy() ? 'Working it out' : 'Move ' + files(elsewhere()) + ' There' }}</button>
+            <button class="btn btn-outline btn-sm" type="button" [disabled]="work.busy()" (click)="look()">{{ work.busy() ? 'Working it out' : 'Move ' + elsewhere() + (elsewhere() === 1 ? ' File' : ' Files') + ' There' }}</button>
           }
         }
       </div>
