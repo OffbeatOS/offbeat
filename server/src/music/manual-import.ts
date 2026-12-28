@@ -1,10 +1,11 @@
-import type { ImportAlbum, ImportChoice, ImportFolders, ImportGroup, ImportLook, ImportSource, ReleaseQuality } from '@offbeat/shared';
+import type { ImportAlbum, ImportChoice, ImportFolders, ImportGroup, ImportLook, ImportSource, PathMap, ReleaseQuality } from '@offbeat/shared';
 import { eq, inArray, isNull } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Db } from '../db/index.js';
 import { type downloads, musicAlbums, musicArtists, musicFiles, musicTracks } from '../db/schema.js';
+import { isOwnFolder } from '../downloads/discard.js';
 import { Blocked } from './changes.js';
 import type { Metadata } from './contracts.js';
 import { albumFolder, groupAlbums, hintFor } from './groups.js';
@@ -27,6 +28,8 @@ const READ_AT_ONCE = 4;
 
 export interface BlockedDownloads {
   get(id: number): Download | undefined;
+  /** Where the client's folder is for Offbeat. */
+  pathMap(clientId: string): PathMap | null;
 }
 
 /** Sorting files by hand: what is there, what each one seems to be, and putting it where a person says. */
@@ -125,11 +128,11 @@ export class ManualImport {
   async import(source: ImportSource, choices: ImportChoice[]): Promise<{ files: number; upgraded: boolean }> {
     return this.importer.assign(async () => {
       const row = 'downloadId' in source ? this.download(source.downloadId) : null;
-      const from = row ? await this.importer.find(row.path!) : null;
+      const from = row ? await this.locate(row) : null;
       const files = await this.reread(choices, source);
       return {
         assignments: choices.map(({ albumMbid, releaseMbid, track }, i) => ({ file: files[i]!, inPlace: this.isInLibrary(files[i]!.path), albumMbid, releaseMbid, track })),
-        download: row && from ? { source: from, remote: row.path!, albumMbid: row.albumMbid, quality: row.quality as ReleaseQuality } : null,
+        download: row && from ? { source: from, remote: row.path!, albumMbid: row.albumMbid, quality: row.quality as ReleaseQuality, isOwnFolder: isOwnFolder(from.path, from.isFile, row.releaseTitle) } : null,
       };
     });
   }
@@ -146,10 +149,14 @@ export class ManualImport {
     return row;
   }
 
+  private locate(row: Download): Promise<Source> {
+    return this.importer.find(row.path!, this.blocked.pathMap(row.clientId));
+  }
+
   private async find(source: ImportSource): Promise<{ base: string; files: FoundFile[]; download: Download | null }> {
     const download = 'downloadId' in source ? this.download(source.downloadId) : null;
     const from: Source = download
-      ? await this.importer.find(download.path!)
+      ? await this.locate(download)
       : await this.places.of((source as { path: string }).path).then(({ path: folder }) => ({ path: folder, folder, isFile: false }));
     if (from.isFile) {
       const info = await lstat(from.path);
@@ -163,7 +170,7 @@ export class ManualImport {
 
   /** Files as they are now, once each is known to be in a place it may be read from, and to be the one that was shown. */
   private async reread(wanted: { path: string; size?: number; modifiedAt?: number }[], source: ImportSource): Promise<Incoming[]> {
-    const from = 'downloadId' in source ? await this.importer.find(this.download(source.downloadId).path!) : null;
+    const from = 'downloadId' in source ? await this.locate(this.download(source.downloadId)) : null;
     const found: FoundFile[] = [];
     for (const { path: given, size, modifiedAt } of wanted) {
       const file = path.resolve(given);

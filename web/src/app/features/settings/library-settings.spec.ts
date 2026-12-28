@@ -197,22 +197,4 @@ describe('LibrarySettings', () => {
     await page.settle();
     expect(page.part('naming').querySelector<HTMLInputElement>('[formControlName=recycleFolder]')?.value).toBe('/bin');
   });
-
-  it('wants both SABnzbd paths or neither', async () => {
-    const page = await render();
-    const paths = page.part('download-path');
-    await page.type(paths, 'remote', '/config/complete');
-    await page.click(paths, 'Save');
-    expect(paths.querySelector('.error')?.textContent).toBe('Enter both paths, or leave both empty.');
-    await page.type(paths, 'local', '/downloads');
-    await page.click(paths, 'Save');
-    const request = page.put();
-    expect(request.request.body).toEqual({ downloadPath: { remote: '/config/complete', local: '/downloads' } });
-    request.flush(librarySettings());
-    await page.settle();
-    await page.type(paths, 'remote', '');
-    await page.type(paths, 'local', '');
-    await page.click(paths, 'Save');
-    expect(page.put().request.body).toEqual({ downloadPath: null });
-  });
 });

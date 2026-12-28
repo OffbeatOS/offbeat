@@ -11,3 +11,4 @@ export * from './finder.js';
 export * from './downloads.js';
 export * from './music.js';
 export * from './manage.js';
+export * from './indexers.js';

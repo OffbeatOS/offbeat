@@ -6,8 +6,10 @@ import { HttpError } from '../api/errors.js';
 import type { Db } from '../db/index.js';
 import { downloads, musicAlbums, musicHistory, releaseBlocklist, requests, users } from '../db/schema.js';
 import type { Finder } from '../finder/finder.js';
-import { type SabnzbdClient, SabnzbdError, type SabnzbdJob } from '../integrations/sabnzbd/client.js';
 import type { ImageUrls } from '../library/image-urls.js';
+import { DownloadClientError, type DownloadJob, DownloadRefused } from './client.js';
+import type { ConnectedClient, DownloadClients } from './clients.js';
+import type { Discard } from './discard.js';
 
 export type Download = typeof downloads.$inferSelect;
 type Status = Download['status'];
@@ -19,31 +21,34 @@ export type DownloadEvent =
   | { type: 'failed'; download: Download; reason: string | null }
   | { type: 'blocked'; download: Download; reasons: string[] };
 
-/** SABnzbd can lose sight of a job for a moment as it moves to the history; only believe it after this many polls. */
+/** A client can lose sight of a job for a moment as it moves to the history; only believe it after this many polls. */
 const MISSES_UNTIL_GONE = 3;
 
 /**
- * The downloads Offbeat started: sends a release to SABnzbd, follows it, and records what
- * became of it. Every step is a row, so all of it survives a restart. Files are
+ * The downloads Offbeat started: sends a release to a download client, follows it, and records
+ * what became of it. Every step is a row, so all of it survives a restart. Files are
  * brought into the library by the Importer.
  */
 export class Downloads {
-  /** What SABnzbd last said about each job. */
-  private readonly live = new Map<string, SabnzbdJob>();
+  /** What its client last said about each download. */
+  private readonly live = new Map<number, DownloadJob>();
   private readonly misses = new Map<number, number>();
   /** Albums being sent right now, so a double click cannot download twice. */
   private readonly sending = new Set<string>();
+  /** Downloads whose files are being taken away right now, so nothing imports them meanwhile. */
+  private readonly discarding = new Set<number>();
   private readonly listeners = new Set<(event: DownloadEvent) => void>();
   /** What a finished download is waiting for, when it cannot be imported yet. */
   readonly waitingFor = new Map<number, string>();
-  /** Set when SABnzbd could not be asked on the last refresh. */
+  /** Set when a client could not be asked on the last refresh. */
   error: string | null = null;
 
   constructor(
     private readonly db: Db,
-    private readonly sabnzbd: () => { client: SabnzbdClient; category: string } | null,
+    private readonly clients: DownloadClients,
     private readonly finder: Finder,
     private readonly images: ImageUrls,
+    private readonly discard: (what: Discard) => Promise<void>,
     private readonly log: FastifyBaseLogger,
   ) {}
 
@@ -51,22 +56,21 @@ export class Downloads {
     this.listeners.add(listener);
   }
 
-  /** Sends one of the releases a recent search found for this album to SABnzbd. */
+  /** Sends one of the releases a recent search found for this album to the first client that takes it. */
   async start(
     albumMbid: string,
     releaseId: string,
     user: { id: number; username: string } | null,
     { automatic = false } = {},
   ): Promise<void> {
-    const sabnzbd = this.sabnzbd();
-    if (!sabnzbd) throw new HttpError(409, 'Connect SABnzbd in Settings, Integrations first');
+    if (!this.clients.ready().length) throw new HttpError(409, 'Connect a download client in Settings, Integrations first');
     if (this.has(albumMbid, ['active', 'completed']) || this.sending.has(albumMbid)) {
       throw new HttpError(409, 'This album is already downloading. Cancel that in Activity first to choose another release.');
     }
     this.sending.add(albumMbid);
     try {
       const { album, release, nzb } = await this.finder.nzb(albumMbid, releaseId);
-      const jobId = await sabnzbd.client.add(nzb, release.title, sabnzbd.category);
+      const { jobId, client } = await this.send(nzb, release.title);
       this.db.transaction((tx) => {
         // A new try replaces the ones it answers.
         for (const old of this.ofAlbum(albumMbid, ['failed', 'blocked'])) {
@@ -77,6 +81,7 @@ export class Downloads {
           .insert(downloads)
           .values({
             jobId,
+            clientId: client.id,
             albumMbid,
             albumTitle: album.title,
             artistMbid: album.artistMbid,
@@ -95,40 +100,77 @@ export class Downloads {
           .values({ event: 'grabbed', albumMbid, albumTitle: album.title, artistMbid: album.artistMbid, artistName: album.artistName, downloadId: id, detail: release.title })
           .run();
       });
-      this.log.info({ albumMbid, jobId, indexer: release.indexer, automatic }, 'Sent a release to SABnzbd');
+      this.log.info({ albumMbid, jobId, client: client.name, indexer: release.indexer, automatic }, 'Sent a release to a download client');
     } finally {
       this.sending.delete(albumMbid);
     }
     this.emit({ type: 'changed' });
   }
 
-  /** Asks SABnzbd about everything still going. Never throws: trouble ends up in `error`. */
+  /** Hands a release to the first client that takes it. */
+  private async send(nzb: Uint8Array<ArrayBuffer>, title: string): Promise<{ jobId: string; client: ConnectedClient }> {
+    const clients = this.clients.ready();
+    let failure: DownloadClientError | null = null;
+    for (const [i, client] of clients.entries()) {
+      try {
+        // A client that is down shows here, before it could have taken anything.
+        if (i < clients.length - 1) await client.client.categories();
+        return { jobId: await client.client.add(nzb, title, client.category), client };
+      } catch (error) {
+        // It may be downloading it after all, and two clients should not both do so.
+        if (!(error instanceof DownloadClientError) || error.maybeTaken) throw error;
+        this.log.warn({ client: client.name, reason: error.message }, 'A download client did not take a release');
+        // A client that looked at the release and refused it says more about it than one that is down.
+        if (!failure || (error instanceof DownloadRefused && !(failure instanceof DownloadRefused))) failure = error;
+      }
+    }
+    throw failure ?? new HttpError(409, 'Connect a download client in Settings, Integrations first');
+  }
+
+  /** Asks the clients about everything still going. Never throws: trouble ends up in `error`. */
   async refresh(): Promise<void> {
     try {
-      const sabnzbd = this.sabnzbd();
       const active = this.db.select().from(downloads).where(eq(downloads.status, 'active')).all();
-      if (!sabnzbd || !active.length) {
+      if (!active.length) {
         this.error = null;
         return;
       }
-      const jobs = new Map((await sabnzbd.client.jobs(active.map((d) => d.jobId))).map((job) => [job.id, job]));
-      this.error = null;
-      for (const row of active) {
-        const job = jobs.get(row.jobId);
-        if (!job) {
-          const misses = (this.misses.get(row.id) ?? 0) + 1;
-          this.misses.set(row.id, misses);
-          if (misses >= MISSES_UNTIL_GONE) this.finish(row, { status: 'removed' });
-          continue;
-        }
-        this.misses.delete(row.id);
-        this.live.set(row.jobId, job);
-        if (job.state === 'completed') this.finish(row, { status: 'completed', path: job.path });
-        else if (job.state === 'failed') this.failed(row, job.error);
-      }
+      const clients = [...this.clients.all().values()];
+      const trouble = await Promise.all(
+        clients.map(async (client) => {
+          const rows = active.filter((row) => row.clientId === client.id);
+          try {
+            if (rows.length) await this.follow(client, rows);
+            return null;
+          } catch (error) {
+            // One client being down says nothing about the others.
+            this.log.warn({ err: error, client: client.name }, 'Could not refresh downloads');
+            const message = error instanceof DownloadClientError ? error.message : `Could not load downloads from ${client.name}.`;
+            return clients.length > 1 ? `${client.name}: ${message}` : message;
+          }
+        }),
+      );
+      this.error = trouble.filter((message) => message !== null).join(' ') || null;
     } catch (error) {
-      this.error = error instanceof SabnzbdError ? error.message : 'Could not load downloads from SABnzbd';
+      this.error = 'Could not load downloads';
       this.log.warn({ err: error }, 'Could not refresh downloads');
+    }
+  }
+
+  private async follow({ client }: ConnectedClient, rows: Download[]) {
+    const jobs = new Map((await client.jobs(rows.map((row) => row.jobId))).map((job) => [job.id, job]));
+    for (const row of rows) {
+      const job = jobs.get(row.jobId);
+      if (!job) {
+        const misses = (this.misses.get(row.id) ?? 0) + 1;
+        this.misses.set(row.id, misses);
+        if (misses >= MISSES_UNTIL_GONE) this.finish(row, { status: 'removed' });
+        continue;
+      }
+      this.misses.delete(row.id);
+      this.live.set(row.id, job);
+      if (job.state === 'completed') this.finish(row, { status: 'completed', path: job.path });
+      else if (job.state === 'failed') this.failed(row, job.error);
     }
   }
 
@@ -154,19 +196,47 @@ export class Downloads {
     return this.db.select().from(downloads).where(eq(downloads.status, 'completed')).orderBy(downloads.finishedAt, downloads.id).all();
   }
 
-  /** Stops a download that is still going, or clears one that needed attention. */
-  async remove(id: number): Promise<boolean> {
+  /**
+   * Stops a download that is still going, or clears one that needed attention. With `deleteFiles`,
+   * what that one downloaded goes too: its files, and its place in the client's history.
+   */
+  async remove(id: number, { deleteFiles = false } = {}): Promise<boolean> {
     const row = this.get(id);
     if (row?.status === 'failed' || row?.status === 'blocked') {
+      if (deleteFiles) await this.clearOut(row);
       if (row.status === 'blocked') this.blocklist(row, 'It could not be imported');
       return this.move(row, row.status, { status: 'dismissed' });
     }
     if (row?.status !== 'active') return false;
-    const sabnzbd = this.sabnzbd();
-    if (!sabnzbd) throw new HttpError(409, 'Connect SABnzbd in Settings, Integrations first');
-    await sabnzbd.client.remove(row.jobId);
+    await this.clientOf(row).client.cancel(row.jobId);
     this.finish(row, { status: 'removed' });
     return true;
+  }
+
+  private async clearOut(row: Download) {
+    if (!row.path) return;
+    if (this.discarding.has(row.id)) throw new HttpError(409, 'These files are being deleted already');
+    this.discarding.add(row.id);
+    try {
+      const client = this.clientOf(row);
+      await this.discard({ path: row.path, title: row.releaseTitle, client });
+      await client.client.forget(row.jobId);
+      this.log.info({ downloadId: row.id, client: client.name }, 'Moved the files of a dismissed download to the recycle folder');
+    } finally {
+      this.discarding.delete(row.id);
+    }
+  }
+
+  private clientOf(row: Download): ConnectedClient {
+    const client = this.clients.all().get(row.clientId);
+    if (!client) throw new HttpError(409, 'The download client that had this is no longer connected');
+    return client;
+  }
+
+  /** Stops following what a client had, because Offbeat is about to forget the client. */
+  clientForgotten(clientId: string) {
+    const rows = this.db.select().from(downloads).where(and(eq(downloads.clientId, clientId), eq(downloads.status, 'active'))).all();
+    for (const row of rows) this.finish(row, { status: 'removed' });
   }
 
   /**
@@ -181,6 +251,7 @@ export class Downloads {
 
   /** Puts a blocked download back in line to be imported. */
   unblock(id: number): boolean {
+    if (this.discarding.has(id)) return false;
     const row = this.get(id);
     return row?.status === 'blocked' && this.move(row, 'blocked', { status: 'completed', error: null });
   }
@@ -192,10 +263,7 @@ export class Downloads {
     this.waitingFor.delete(row.id);
     this.log.info({ downloadId: row.id, albumMbid: row.albumMbid, upgraded }, 'Imported a download');
     this.emit({ type: 'imported', download: row, upgraded });
-    // Only tidying up: the import stands either way.
-    void this.sabnzbd()
-      ?.client.forget(row.jobId)
-      .catch((error: unknown) => this.log.warn({ err: error }, 'Could not clear an imported download from SABnzbd'));
+    this.tidy(row);
   }
 
   blocked(row: Download, reasons: string[], { quiet = false } = {}) {
@@ -229,7 +297,7 @@ export class Downloads {
 
   /** What Activity shows. A failure is left out while its album is being searched for again. */
   activity(searching: ReadonlySet<string>): { attention: ActivityItem[]; inProgress: ActivityItem[] } {
-    const connected = !!this.sabnzbd();
+    const clients = this.clients.all();
     const rows = this.db
       .select()
       .from(downloads)
@@ -240,11 +308,12 @@ export class Downloads {
     const items = (statuses: Status[]) =>
       rows
         .filter((row) => statuses.includes(row.status) && !(row.status === 'failed' && searching.has(row.albumMbid)))
-        .map((row) => this.item(row, sources.get(row.id)!));
+        // With its client forgotten there is nobody to ask, so nothing to say about an active one.
+        .filter((row) => row.status !== 'active' || clients.has(row.clientId))
+        .map((row) => this.item(row, sources.get(row.id)!, clients.get(row.clientId)?.name));
     return {
       attention: items(['blocked', 'failed']),
-      // With SABnzbd disconnected there is nobody to ask, so nothing to say about active ones.
-      inProgress: items(connected ? ['active', 'completed'] : ['completed']),
+      inProgress: items(['active', 'completed']),
     };
   }
 
@@ -281,7 +350,7 @@ export class Downloads {
     );
   }
 
-  private item(row: Download, source: string): ActivityItem {
+  private item(row: Download, source: string, client?: string): ActivityItem {
     const base = {
       id: `download:${row.id}`,
       albumMbid: row.albumMbid,
@@ -296,6 +365,7 @@ export class Downloads {
       canRetry: false,
       canCancel: true,
       canImport: false,
+      canDeleteFiles: client !== undefined && !!row.path && (row.status === 'blocked' || row.status === 'failed'),
     };
     const reasons = (row.error ?? '').split('\n').filter(Boolean);
     if (row.status === 'blocked') {
@@ -311,7 +381,7 @@ export class Downloads {
     }
     if (row.status === 'failed') {
       // Only a finished download has a path: that one failed at the import.
-      const what = row.path ? 'This download could not be imported' : 'SABnzbd could not finish this download';
+      const what = row.path ? 'This download could not be imported' : `${client ?? 'The download client'} could not finish this download`;
       const why = reasons.length ? `${what}: ${sentences(reasons)}` : `${what}.`;
       const next = this.searchedSince(row)
         ? 'Offbeat looked for another release and found none that is good enough.'
@@ -321,7 +391,7 @@ export class Downloads {
     if (row.status === 'completed') {
       return { ...base, state: 'importing', detail: this.waitingFor.get(row.id) ?? 'Importing into your library', canCancel: false };
     }
-    const job = this.live.get(row.jobId);
+    const job = this.live.get(row.id);
     switch (job?.state) {
       case 'downloading': {
         const left = formatTimeLeft(job.timeLeft);
@@ -329,11 +399,11 @@ export class Downloads {
         return { ...base, state: 'downloading', progress: job.progress, detail: [pct, left].filter(Boolean).join(', ') };
       }
       case 'paused':
-        return { ...base, state: 'paused', progress: job.progress, detail: 'Paused in SABnzbd' };
+        return { ...base, state: 'paused', progress: job.progress, detail: `Paused in ${client}` };
       case 'processing':
-        return { ...base, state: 'processing', detail: 'Checking and unpacking in SABnzbd', canCancel: false };
+        return { ...base, state: 'processing', detail: `Checking and unpacking in ${client}`, canCancel: false };
       default:
-        return { ...base, state: 'queued', detail: 'Waiting in SABnzbd' };
+        return { ...base, state: 'queued', detail: `Waiting in ${client}` };
     }
   }
 
@@ -350,11 +420,21 @@ export class Downloads {
       this.record(row, 'failed', reason);
     })) return;
     this.emit({ type: 'failed', download: row, reason });
+    this.tidy(row);
+  }
+
+  /** Clears a download that is over from its client's history. What Offbeat recorded stands either way. */
+  private tidy(row: Download) {
+    void this.clients
+      .all()
+      .get(row.clientId)
+      ?.client.forget(row.jobId)
+      .catch((error: unknown) => this.log.warn({ err: error, downloadId: row.id }, "Could not clear a download from its client's history"));
   }
 
   private finish(row: Download, change: Partial<Download>, also?: () => void): boolean {
     const moved = this.move(row, 'active', { ...change, finishedAt: new Date() }, also);
-    this.live.delete(row.jobId);
+    this.live.delete(row.id);
     this.misses.delete(row.id);
     return moved;
   }

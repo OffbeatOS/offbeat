@@ -58,7 +58,7 @@ describe('OnboardingPage', () => {
 
     expect(page.heading()).toBe('Downloads');
     page.http.expectOne('api/v1/settings/prowlarr').flush(notConnected);
-    page.http.expectOne('api/v1/settings/sabnzbd').flush({ ...notConnected, category: null });
+    page.http.expectOne('api/v1/settings/download-clients').flush({ clients: [], suggestedPathMap: null });
     await page.settle();
     await page.click('Skip for now');
 
@@ -76,6 +76,18 @@ describe('OnboardingPage', () => {
     expect(page.heading()).toBe('Your music');
     expect(page.el.querySelector('ob-field .error')?.textContent).toBe(message);
     expect(TestBed.inject(Session).libraryConfigured()).toBe(false);
+  });
+
+  it('counts an indexer added in Offbeat in place of Prowlarr', async () => {
+    const page = await render();
+    (await page.addFolder('/music')).flush(librarySettings());
+    await page.settle();
+    page.http.expectOne('api/v1/settings/prowlarr').flush(notConnected);
+    page.http.expectOne('api/v1/settings/download-clients').flush({ clients: [{ id: 'sabnzbd', name: 'SABnzbd' }], suggestedPathMap: null });
+    const indexer = { id: 'a', kind: 'newznab', name: 'One', url: 'https://one.example', keyEnding: 'abcd', categories: [3000], enabled: true, priority: 25, paused: null };
+    page.http.expectOne('api/v1/settings/indexers').flush({ indexers: [indexer], newPosts: { checkedAt: null, error: null } });
+    await page.settle();
+    expect([...page.el.querySelectorAll('button')].map((b) => b.textContent?.trim())).toContain('Continue');
   });
 
   it('asks for a path before asking the server', async () => {
@@ -102,7 +114,7 @@ describe('OnboardingPage', () => {
     await page.settle();
     const connected = { configured: true, url: 'http://host', keyEnding: 'abcd' };
     page.http.expectOne('api/v1/settings/prowlarr').flush(connected);
-    page.http.expectOne('api/v1/settings/sabnzbd').flush({ ...connected, category: 'music' });
+    page.http.expectOne('api/v1/settings/download-clients').flush({ clients: [{ id: 'sabnzbd', name: 'SABnzbd' }], suggestedPathMap: null });
     await page.settle();
     const labels = [...page.el.querySelectorAll('button')].map((b) => b.textContent?.trim());
     expect(labels).toContain('Continue');

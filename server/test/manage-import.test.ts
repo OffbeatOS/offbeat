@@ -17,7 +17,7 @@ vi.mock('node:fs/promises', async (original) => (await import('./broken-disk.js'
 
 const row = (lib: Library, folder: string) => ({ id: 7, status: 'blocked', path: folder, albumMbid: DRUBLIC.mbid, quality: 'lossless', releaseTitle: 'NOFX-Punk', error: 'No' }) as unknown as ReturnType<BlockedDownloads['get']>;
 const manual = (lib: Library, store: FileStore = lib.store, folder = lib.downloads) =>
-  new ManualImport(lib.db, lib.metadata, store.importer, new Places(store.folders, () => [lib.downloads]), { get: () => row(lib, folder) }, lib.log as unknown as FastifyBaseLogger);
+  new ManualImport(lib.db, lib.metadata, store.importer, new Places(store.folders, () => [lib.downloads]), { get: () => row(lib, folder), pathMap: () => null }, lib.log as unknown as FastifyBaseLogger);
 
 /** What a person would send after agreeing with everything Offbeat thinks. */
 const agree = (look: ImportLook, album: ImportAlbum): ImportChoice[] =>

@@ -21,7 +21,7 @@ export function trimSlashes(p: string): string {
 }
 
 /**
- * Offbeat's path for something SABnzbd names, when the two see the same folder
+ * Offbeat's path for something a download client names, when the two see the same folder
  * at different places. Null when `file` is not below `remote`, or tries to climb out.
  * Either side may use Windows or POSIX paths.
  */

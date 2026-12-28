@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { SettingsStore } from '../settings/store.js';
 import { clearTemps, copyToTemp, exists, moveExact, nameKey, removeIfEmpty, renameNew, sameContent, sameEntry, syncFolder } from './moves.js';
+import { downloadFolders } from '../downloads/clients.js';
 import { loadLibraryOptions } from './options.js';
 import { isInside, isSame, reasonFor } from './paths.js';
 import type { RootFolders } from './root-folders.js';
@@ -215,6 +216,8 @@ export class FileChanges {
     }
     const [from, to] = [await exists(step.from), await exists(step.to)];
     if (to && !from) {
+      // Folders go only after everything went well, so this one is missing because its disk is.
+      if (!(await exists(path.dirname(step.from))) && (await this.isAway(step.from))) return false;
       await moveExact(step.to, step.from);
       return true;
     }
@@ -234,7 +237,7 @@ export class FileChanges {
   /** Whether a file cannot be seen because its disk is not there. A folder that is no longer used counts as gone for good. */
   private async isAway(file: string): Promise<boolean> {
     const recycle = loadLibraryOptions(this.settings).recycleFolder;
-    const base = [...(recycle ? [recycle] : []), ...this.folders.list().map((folder) => folder.path)].find((folder) => isInside(file, folder));
+    const base = [...(recycle ? [recycle] : []), ...downloadFolders(this.settings), ...this.folders.list().map((folder) => folder.path)].find((folder) => isInside(file, folder));
     // The mount point of a missing disk is an empty folder.
     return base !== undefined && !(await hasSomething(base));
   }

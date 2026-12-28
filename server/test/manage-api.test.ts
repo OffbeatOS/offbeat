@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
 import { downloads, musicArtists, musicFiles } from '../src/db/schema.js';
-import { saveDownloadPath } from '../src/music/options.js';
+import { saveClients } from '../src/downloads/clients.js';
 import { flac, put } from './audio-files.js';
 import { DRUBLIC, FakeMetadata, NOFX, WALL } from './fake-metadata.js';
 import { tmpImageDir } from './helpers.js';
@@ -154,12 +154,24 @@ describe('sorting files by hand', () => {
 
   it('lists only music folders and finished downloads, and only for admins', async () => {
     const { call, member, app, base, music, finished } = await setup();
-    saveDownloadPath(app.settings, { remote: '/complete', local: finished });
+    saveClients(app.settings, [{ kind: 'sabnzbd', id: 'sabnzbd', name: 'SABnzbd', url: 'http://127.0.0.1:9', apiKey: 'x', category: 'music', priority: 1, enabled: true, pathMap: { remote: '/complete', local: finished } }]);
     const start = (await call('GET', '/manage/import/folders')).json<ImportFolders>();
     expect(start.places).toEqual([{ path: music, kind: 'library' }, { path: finished, kind: 'downloads' }]);
     expect((await call('GET', `/manage/import/folders?path=${encodeURIComponent(base)}`)).statusCode).toBe(422);
     const cookie = await member(['stream', 'delete', 'add-artists', 'add-albums']);
     expect((await call('GET', '/manage/import/folders', undefined, cookie)).statusCode).toBe(403);
     expect((await call('POST', '/manage/import/look', { path: music }, cookie)).statusCode).toBe(403);
+  });
+
+  it('cleans up nothing but the chosen files when the download has no folder of its own', async () => {
+    const { call, app, finished, download } = await setup();
+    put(path.join(finished, 'a.flac'), flac(tagsFor(1), { fill: 30 }));
+    put(path.join(finished, 'other.nfo'), 'about another download');
+    const source = { downloadId: download('blocked', { path: finished }).id };
+    const file = (await call('POST', '/manage/import/look', source)).json<ImportLook>().groups[0]!.files[0]!;
+    const { releaseMbid } = app.library.album(DRUBLIC.mbid)!;
+    const choice = { path: file.path, size: file.size, modifiedAt: file.modifiedAt, albumMbid: DRUBLIC.mbid, releaseMbid, track: { medium: 1, position: 2 } };
+    expect((await call('POST', '/manage/import', { source, files: [choice] })).statusCode).toBe(200);
+    expect(tree(finished)).toEqual(['other.nfo']);
   });
 });

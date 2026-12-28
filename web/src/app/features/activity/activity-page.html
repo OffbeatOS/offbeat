@@ -69,27 +69,48 @@
                 <span class="error" role="alert">{{ error }}</span>
               }
             </div>
-            <div class="actions">
-              @if (item.canCancel && can('delete')) {
-                <button class="outline" type="button" [disabled]="busy() === item.id" (click)="dismiss(item)">Dismiss</button>
-              }
-              @if (item.canImport && isAdmin()) {
-                <button
-                  class="outline"
-                  type="button"
-                  title="Import these files as this album, even though they do not match well"
-                  [disabled]="busy() === item.id"
-                  (click)="importAnyway(item)"
-                >
-                  {{ running() === 'import' && busy() === item.id ? 'Importing' : 'Import Anyway' }}
-                </button>
-              }
-              @if (item.canRetry && can('add-albums')) {
-                <button class="solid" type="button" [title]="retryHint(item)" [disabled]="busy() === item.id" (click)="retry(item)">
-                  {{ running() === 'retry' && busy() === item.id ? 'Retrying' : 'Retry' }}
-                </button>
-              }
-            </div>
+            @if (dismissing() === item.id) {
+              <div class="dismiss" role="group" [attr.aria-label]="'Dismiss ' + item.albumTitle">
+                <label>
+                  <input type="checkbox" [checked]="deleteFiles()" (change)="deleteFiles.set(!deleteFiles())" />
+                  <span>
+                    Also delete the downloaded files
+                    <span class="hint">
+                      They move from the downloads folder to the recycle folder, and the download leaves its client's history. Without
+                      this, both stay where they are.
+                    </span>
+                  </span>
+                </label>
+                <div class="actions">
+                  <button class="outline" type="button" [disabled]="busy() === item.id" (click)="dismissing.set(null)">Keep</button>
+                  <button class="solid" type="button" [disabled]="busy() === item.id" (click)="dismiss(item)">
+                    {{ running() === 'remove' && busy() === item.id ? 'Dismissing' : deleteFiles() ? 'Dismiss and Delete Files' : 'Dismiss' }}
+                  </button>
+                </div>
+              </div>
+            } @else {
+              <div class="actions">
+                @if (item.canCancel && can('delete')) {
+                  <button class="outline" type="button" [disabled]="busy() === item.id" (click)="dismiss(item)">Dismiss</button>
+                }
+                @if (item.canImport && isAdmin()) {
+                  <button
+                    class="outline"
+                    type="button"
+                    title="Import these files as this album, even though they do not match well"
+                    [disabled]="busy() === item.id"
+                    (click)="importAnyway(item)"
+                  >
+                    {{ running() === 'import' && busy() === item.id ? 'Importing' : 'Import Anyway' }}
+                  </button>
+                }
+                @if (item.canRetry && can('add-albums')) {
+                  <button class="solid" type="button" [title]="retryHint(item)" [disabled]="busy() === item.id" (click)="retry(item)">
+                    {{ running() === 'retry' && busy() === item.id ? 'Retrying' : 'Retry' }}
+                  </button>
+                }
+              </div>
+            }
           </article>
         }
       </div>

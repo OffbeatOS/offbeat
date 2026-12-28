@@ -206,14 +206,6 @@ export async function exists(file: string): Promise<boolean> {
   }
 }
 
-/** Creates a folder and answers with the ones that were missing, deepest first, to undo it. */
-export async function makeFolder(folder: string): Promise<string[]> {
-  const missing: string[] = [];
-  for (let at = path.resolve(folder); !(await exists(at)); at = path.dirname(at)) missing.push(at);
-  await mkdir(folder, { recursive: true });
-  return missing;
-}
-
 /** Removes a folder only when nothing is in it. Answers whether it is gone. */
 export const removeIfEmpty = (folder: string): Promise<boolean> =>
   rmdir(folder).then(

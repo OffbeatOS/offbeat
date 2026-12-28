@@ -38,6 +38,11 @@ export class SettingsStore {
     this.db.delete(settings).where(eq(settings.key, key)).run();
   }
 
+  /** Makes several changes together, or none of them. */
+  transaction(work: () => void) {
+    this.db.transaction(work);
+  }
+
   has(key: string): boolean {
     return !!this.db.select({ key: settings.key }).from(settings).where(eq(settings.key, key)).get();
   }

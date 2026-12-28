@@ -1,4 +1,4 @@
-import type { LibraryOptions, ReleaseQuality } from '@offbeat/shared';
+import type { LibraryOptions, PathMap, ReleaseQuality } from '@offbeat/shared';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { constants } from 'node:fs';
@@ -7,6 +7,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import { musicArtists, musicFiles, musicTracks, plays } from '../db/schema.js';
+import { downloadFolders } from '../downloads/clients.js';
 import { mimeTypeFor } from '../library/music-files.js';
 import type { SettingsStore } from '../settings/store.js';
 import { type Editions, fitEdition } from './albums.js';
@@ -18,7 +19,7 @@ import { linkPlays } from './link-plays.js';
 import { type Pair, matchTracks } from './match.js';
 import { IncompleteCopy, asOnDisk, clearTemps, copyToTemp, exists, findCopy, freeName, nameKey, removeIfEmpty, renameFree, sameContent, tempName } from './moves.js';
 import { nameParts, renderName } from './naming.js';
-import { loadDownloadPath, loadLibraryOptions } from './options.js';
+import { loadLibraryOptions } from './options.js';
 import { errorCode, isInside, isSame, mapPath, overlaps, reasonFor } from './paths.js';
 import { QUALITY_NAMES, asQuality, qualityRank } from './quality.js';
 import type { RecycleFolder } from './recycle-folder.js';
@@ -116,6 +117,8 @@ type Done = z.infer<typeof doneSchema>[number];
 
 export interface ImportInput {
   path: string;
+  /** Where the download client's folder is for Offbeat, when the two see it at different paths. */
+  pathMap?: PathMap | null;
   albumMbid: string;
   quality: ReleaseQuality;
   force?: boolean;
@@ -131,6 +134,16 @@ export interface Assignment {
   releaseMbid: string | null;
   /** Null puts it on the album without a track. */
   track: { medium: number; position: number } | null;
+}
+
+/** The blocked download a person took the files from. */
+export interface AssignedDownload {
+  source: Source;
+  remote: string;
+  albumMbid: string;
+  quality: ReleaseQuality;
+  /** Whether its folder is surely its own, so what came along with the music can be cleaned up too. */
+  isOwnFolder: boolean;
 }
 
 /**
@@ -161,10 +174,10 @@ export class Importer {
       });
   }
 
-  private async run({ path: remote, albumMbid, quality, force = false }: ImportInput): Promise<ImportResult> {
-    const before = await this.finishEarlier(remote, albumMbid);
+  private async run({ path: remote, pathMap = null, albumMbid, quality, force = false }: ImportInput): Promise<ImportResult> {
+    const before = await this.finishEarlier(remote, albumMbid, pathMap);
     if (before) return before;
-    const source = await this.find(remote);
+    const source = await this.find(remote, pathMap);
     const incoming = await this.readDownload(source);
     const { album, artist, ...found } = await this.load(albumMbid);
 
@@ -215,7 +228,7 @@ export class Importer {
    * are. What a track had before goes to the recycle folder. `read` runs once
    * nothing else changes files, so what it answers stays true.
    */
-  assign(read: () => Promise<{ assignments: Assignment[]; download: { source: Source; remote: string; albumMbid: string; quality: ReleaseQuality } | null }>): Promise<{ files: number; upgraded: boolean }> {
+  assign(read: () => Promise<{ assignments: Assignment[]; download: AssignedDownload | null }>): Promise<{ files: number; upgraded: boolean }> {
     return this.changes.exclusive(async () => {
       const { assignments, download } = await read();
       const assigned = new Set(assignments.map(({ file }) => nameKey(file.path)));
@@ -229,7 +242,7 @@ export class Importer {
       const outside = assignments.filter((a) => !a.inPlace).map((a) => a.file);
       const done = await this.carryOut(plan, download ? { ...download, incoming: outside } : null);
       const replaced = replacedBy(plan);
-      if (download && done) await this.finish(download.source, done, replaced);
+      if (download?.isOwnFolder && done) await this.finish(download.source, done, replaced);
       else await this.finishAssigned(outside, replaced);
       return { files: plan.length, upgraded: replaced.length > 0 };
     });
@@ -283,16 +296,15 @@ export class Importer {
   }
 
   /** The answer for a download that is in the library already, after finishing what was left to do. Null for a new one. */
-  private async finishEarlier(remote: string, albumMbid: string): Promise<ImportResult | null> {
+  private async finishEarlier(remote: string, albumMbid: string, mapping: PathMap | null): Promise<ImportResult | null> {
     const done = (this.settings.get(DONE_KEY, doneSchema) ?? []).find((d) => d.path === remote && d.albumMbid === albumMbid);
     if (!done) return null;
     // Replaced or removed since: whatever this is, it is not that import.
     const files = this.db.select({ id: musicFiles.id }).from(musicFiles).where(inArray(musicFiles.id, done.fileIds)).all();
     if (files.length < done.fileIds.length) return null;
-    const mapping = loadDownloadPath(this.settings);
     const local = mapping ? mapPath(remote, mapping) : path.resolve(remote);
     if (local !== null && (await exists(local))) {
-      const source = await this.find(remote);
+      const source = await this.find(remote, mapping);
       const left = source.isFile ? [await foundFile(source.path)] : (await walk(source.path, { wanted: isAudio })).files;
       const known = new Set(done.source.map(fingerprint));
       if (!left.every((file) => known.has(fingerprint(file)))) return null;
@@ -304,12 +316,11 @@ export class Importer {
   // The download --------------------------------------------------------------
 
   /** Where Offbeat sees the download, once it is known to be a safe place to read and clean up. */
-  async find(remote: string): Promise<Source> {
-    const mapping = loadDownloadPath(this.settings);
-    if (!remote.trim()) throw new Blocked(['SABnzbd did not say where the finished download is.']);
+  async find(remote: string, mapping: PathMap | null): Promise<Source> {
+    if (!remote.trim()) throw new Blocked(['The download client did not say where the finished download is.']);
     const local = mapping ? mapPath(remote, mapping) : path.resolve(remote);
     if (local === null) {
-      throw new Blocked([`SABnzbd put this download in ${remote}, which is not inside ${mapping!.remote}. Check the download folder in Settings, Library.`]);
+      throw new Blocked([`The download client put this download in ${remote}, which is not inside ${mapping!.remote}. Check the finished downloads folder in Settings, Integrations.`]);
     }
     let real: string;
     let isFile: boolean;
@@ -319,7 +330,7 @@ export class Importer {
     } catch (error) {
       if (errorCode(error) === 'ENOENT') {
         throw new Blocked([
-          `Offbeat cannot find ${local}, where SABnzbd finished the download. If SABnzbd sees that folder at another path than Offbeat, set the download folder in Settings, Library.`,
+          `Offbeat cannot find ${local}, where the download client finished the download. If it sees that folder at another path than Offbeat, set both paths for it in Settings, Integrations.`,
         ]);
       }
       throw new Blocked([`${local}: ${reasonFor(error)}`]);
@@ -526,7 +537,9 @@ export class Importer {
     await attempt('Could not link earlier plays', () => linkPlays(this.db));
     if (!source.isFile) await attempt('Could not bring a cover image along', () => bringCover(source.folder, done.folder));
     await attempt('Could not tidy up after replaced files', () => this.changes.tidy(replaced.map((file) => path.dirname(file.path))));
-    await attempt('Could not clean up a finished download', () => cleanUp(source, done.source));
+    // Without a folder per job, this is the one with everybody's downloads.
+    const isShared = downloadFolders(this.settings).some((folder) => isSame(folder, source.folder) || isInside(folder, source.folder));
+    await attempt('Could not clean up a finished download', () => cleanUp({ ...source, isFile: source.isFile || isShared }, done.source));
   }
 
   /** After files from a folder a person pointed at: only those files are cleaned up, whatever else is there. */

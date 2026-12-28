@@ -5,12 +5,12 @@ import { z } from 'zod';
 import { MBID } from '../catalog/releases.js';
 import { downloads, musicAlbums } from '../db/schema.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
-import { SabnzbdError } from '../integrations/sabnzbd/client.js';
+import { DownloadClientError } from '../downloads/client.js';
+import { downloadFolders } from '../downloads/clients.js';
 import { Blocked, StepFailed } from '../music/changes.js';
 import { plainReason } from '../music/importer.js';
 import { isInside } from '../music/paths.js';
 import { ManualImport } from '../music/manual-import.js';
-import { loadDownloadPath } from '../music/options.js';
 import { Places } from '../music/places.js';
 import { type Target, filesOf } from '../music/removing.js';
 import { HttpError, parse } from './errors.js';
@@ -102,7 +102,7 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
       try {
         await app.downloads.remove(row.id);
       } catch (error) {
-        if (error instanceof SabnzbdError) throw new HttpError(422, `Its download could not be stopped, so nothing was removed. ${error.message}`);
+        if (error instanceof DownloadClientError) throw new HttpError(422, `Its download could not be stopped, so nothing was removed. ${error.message}`);
         throw error;
       }
     }
@@ -134,11 +134,8 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
 
   // Sorting files by hand -----------------------------------------------------
 
-  const places = new Places(store.folders, () => {
-    const mapping = loadDownloadPath(app.settings);
-    return mapping ? [mapping.local] : [];
-  });
-  const manual = new ManualImport(app.db, store.metadata, store.importer, places, app.downloads, app.log);
+  const places = new Places(store.folders, () => downloadFolders(app.settings));
+  const manual = new ManualImport(app.db, store.metadata, store.importer, places, { get: (id) => app.downloads.get(id), pathMap: (id) => app.downloadClients.pathMap(id) }, app.log);
 
   app.get('/manage/import/folders', admin, async (request): Promise<ImportFolders> => changing(() => manual.folders(parse(foldersQuery, request.query).path ?? null)));
   app.post('/manage/import/look', admin, async (request): Promise<ImportLook> => changing(() => manual.look(parse(importSource, request.body))));

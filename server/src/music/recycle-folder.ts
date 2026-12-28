@@ -41,6 +41,21 @@ export class RecycleFolder {
     return { do: 'move', from: file, to, within };
   }
 
+  /** The steps that throw away files of a download, which are in no music folder. Null when there is nowhere to put them. */
+  async discard(files: string[], base: string): Promise<Move[] | null> {
+    const [root] = this.folders.list();
+    if (!root) return null;
+    const within = this.of(root);
+    const taken = new Set<string>();
+    const moves: Move[] = [];
+    for (const file of files) {
+      const to = await freeName(path.join(within, new Date().toISOString().slice(0, 10), 'Downloads', path.relative(base, file)), taken);
+      taken.add(nameKey(to));
+      moves.push({ do: 'move', from: file, to, within });
+    }
+    return moves;
+  }
+
   /** What is in the recycle folders. */
   async look(): Promise<Recycled[]> {
     const out: Recycled[] = [];

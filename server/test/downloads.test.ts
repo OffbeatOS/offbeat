@@ -2,13 +2,11 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { downloads, musicAlbums, musicHistory, releaseBlocklist, settings } from '../src/db/schema.js';
-import { localPath } from '../src/downloads/importer.js';
+import { downloads, musicAlbums, musicHistory, releaseBlocklist } from '../src/db/schema.js';
+import { saveClients, loadClients } from '../src/downloads/clients.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../src/integrations/musicbrainz/client.js';
-import { saveDownloadPath } from '../src/music/options.js';
 import { GEOGADDI, acquisitionApp } from './acquisition-setup.js';
 import { seedAlbum } from './fake-music.js';
-import { SABNZBD_KEY, startFakeSabnzbd } from './fake-sabnzbd.js';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -17,34 +15,6 @@ afterEach(async () => {
 const setup = (options: Parameters<typeof acquisitionApp>[1] = {}) => acquisitionApp(cleanup, options);
 
 const message = (res: { json: <T>() => T }) => res.json<{ message: string }>().message;
-
-describe('SABnzbd connection', () => {
-  it('is checked, stored encrypted, and never shows the key or puts it in an address', async () => {
-    const { db, call, connectSab, sab } = await setup({ connect: false });
-    const saved = await connectSab({ category: 'Music' });
-    expect(saved.json()).toEqual({ configured: true, url: sab.url, keyEnding: 'bkey', category: 'music' });
-    expect((await call('GET', '/settings/sabnzbd')).body).not.toContain(SABNZBD_KEY);
-    const row = db.select().from(settings).all().find((r) => r.key === 'sabnzbd')!;
-    expect(row.encrypted).toBe(true);
-    expect(row.value).not.toContain(SABNZBD_KEY);
-    expect(sab.state.addresses.join()).not.toContain(SABNZBD_KEY);
-  });
-
-  it('refuses a wrong key, an unknown category, and reusing the key at another address', async () => {
-    const { call, connectSab, sab } = await setup({ connect: false });
-    const wrong = await connectSab({ apiKey: 'nope' });
-    expect(wrong.statusCode).toBe(422);
-    expect(message(wrong)).toContain('rejected the API key');
-    expect(message(await connectSab({ category: 'tunes' }))).toContain('It has: movies, music.');
-    expect((await call('GET', '/settings/sabnzbd')).json()).toMatchObject({ configured: false });
-    await connectSab();
-    const other = await startFakeSabnzbd();
-    cleanup.push(() => other.close());
-    expect((await connectSab({ url: other.url, apiKey: undefined })).statusCode).toBe(422);
-    expect(other.state.addresses).toEqual([]);
-    expect((await connectSab({ url: `${sab.url}/`, apiKey: undefined })).statusCode).toBe(200);
-  });
-});
 
 describe('downloading a release', () => {
   it('fetches the NZB through Prowlarr, sends it to SABnzbd, and follows it to the end', async () => {
@@ -66,7 +36,7 @@ describe('downloading a release', () => {
     expect(done.inProgress).toEqual([]);
     expect(done.completed).toMatchObject([{ albumTitle: 'Geogaddi', source: 'requested by sam' }]);
     // The album was not in the library; importing added it.
-    expect(fake.imports).toEqual([{ path: tmpdir(), albumMbid: GEOGADDI, quality: 'lossless', force: false }]);
+    expect(fake.imports).toEqual([{ path: tmpdir(), albumMbid: GEOGADDI, quality: 'lossless', force: false, pathMap: null }]);
     expect(db.select().from(musicAlbums).get()).toMatchObject({ mbid: GEOGADDI, monitored: false });
     expect(db.select().from(downloads).get()).toMatchObject({ status: 'imported', path: tmpdir() });
     expect(db.select().from(musicHistory).all().map((h) => h.event)).toEqual(['grabbed', 'imported']);
@@ -76,15 +46,15 @@ describe('downloading a release', () => {
     expect(sab.state.jobs).toEqual([]); // cleared from SABnzbd's history
   });
 
-  it('needs SABnzbd, a recent search, and a Usenet release', async () => {
+  it('needs a download client, a recent search, and a Usenet release', async () => {
     const { call, find, download, start } = await setup();
     expect((await download('A'.repeat(22))).statusCode).toBe(409);
     const { releases, canDownload } = await find();
     expect(canDownload).toBe(true);
     expect((await download(releases.find((r) => r.protocol === 'torrent')!.id)).statusCode).toBe(422);
-    await call('DELETE', '/settings/sabnzbd');
+    await call('DELETE', '/settings/download-clients/sabnzbd');
     expect((await find()).canDownload).toBe(false);
-    expect(message(await start())).toContain('Connect SABnzbd');
+    expect(message(await start())).toContain('Connect a download client');
   });
 
   it('starts one download per album, even when asked twice at once', async () => {
@@ -211,15 +181,13 @@ describe('importing', () => {
 
   it('looks for the files where Offbeat sees them, and hands on the path SABnzbd gave', async () => {
     const { app, start, finish, poll, fake } = await setup();
-    saveDownloadPath(app.settings, { remote: '/downloads', local: path.dirname(tmpdir()) });
+    const pathMap = { remote: '/downloads', local: path.dirname(tmpdir()) };
+    saveClients(app.settings, loadClients(app.settings).map((client) => ({ ...client, pathMap })));
     const storage = `/downloads/${path.basename(tmpdir())}`;
     await start();
     finish({ storage });
     await poll();
-    expect(fake.imports).toMatchObject([{ path: storage }]);
-    expect(localPath('D:\\done\\music\\X', { remote: 'D:\\done\\', local: '/data' })).toBe('/data/music/X');
-    expect(localPath('/downloads-old/X', { remote: '/downloads', local: '/data' })).toBe('/downloads-old/X');
-    expect(localPath('/x', { remote: '/', local: '/data' })).toBe('/data/x');
+    expect(fake.imports).toMatchObject([{ path: storage, pathMap }]);
   });
 
   it('picks up after a restart, and leaves it to the file store to say whether a vanished download was imported', async () => {

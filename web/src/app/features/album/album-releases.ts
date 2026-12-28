@@ -5,7 +5,7 @@ import { Api, ApiError } from '../../core/api';
 import { QUALITY_LABEL } from '../../shared/catalog/quality';
 import { formatBytes } from '../../shared/format';
 
-/** Admins: what the indexers in Prowlarr have for this album, and why each does or does not match. */
+/** Admins: what the indexers have for this album, and why each does or does not match. */
 @Component({
   selector: 'ob-album-releases',
   imports: [RouterLink],
@@ -112,11 +112,14 @@ import { formatBytes } from '../../shared/format';
       <p class="note" role="status">
         {{ summary() }}
         @if (sent()) {
-          Sent to SABnzbd. Follow it in <a routerLink="/activity">Activity</a>.
+          Sent to your download client. Follow it in <a routerLink="/activity">Activity</a>.
         } @else if (!r.canDownload && r.releases.length) {
-          To download from here, connect SABnzbd in <a routerLink="/settings/integrations/sabnzbd">Settings</a>.
+          To download from here, connect a download client in <a routerLink="/settings/integrations/download-clients">Settings</a>.
         }
       </p>
+      @if (r.problems?.length) {
+        <p class="note">Not searched everywhere. {{ r.problems!.join(' ') }}</p>
+      }
       @if (shown().length) {
         <ul>
           @for (release of shown(); track release.id) {
@@ -164,7 +167,7 @@ export class AlbumReleasesPanel {
   protected readonly error = signal('');
   protected readonly result = signal<AlbumReleases | null>(null);
   protected readonly showRejected = signal(false);
-  /** Release ids: the one being sent to SABnzbd, the last one sent, and the last one refused. */
+  /** Release ids: the one being sent, the last one sent, and the last one refused. */
   protected readonly sending = signal<string | null>(null);
   protected readonly sent = signal<string | null>(null);
   protected readonly failed = signal<{ id: string; message: string } | null>(null);
@@ -212,7 +215,7 @@ export class AlbumReleasesPanel {
       await this.api.post(`albums/${mbid}/download`, { releaseId: release.id });
       if (mbid === this.mbid()) this.sent.set(release.id);
     } catch (error) {
-      const message = error instanceof ApiError ? error.message : 'Could not send this to SABnzbd';
+      const message = error instanceof ApiError ? error.message : 'Could not send this to the download client';
       if (mbid === this.mbid()) this.failed.set({ id: release.id, message });
     } finally {
       this.sending.set(null);

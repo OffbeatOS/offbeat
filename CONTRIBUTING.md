@@ -57,7 +57,7 @@ npm test            # server (Vitest) and web (Angular with Vitest)
 npm run build
 ```
 
-Server tests talk to fake MusicBrainz, Prowlarr, and SABnzbd servers in `server/test/`, never the internet. If you change how Offbeat talks to a service, make the fake behave like the real thing first, so the test would have caught the bug.
+Server tests talk to fake MusicBrainz, Prowlarr, SABnzbd, and NZBGet servers in `server/test/`, never the internet. If you change how Offbeat talks to a service, make the fake behave like the real thing first, so the test would have caught the bug.
 
 After changing `server/src/db/schema.ts`, run `npm run db:generate` and commit the new migration. Migrations run on boot and must never be edited once released.
 

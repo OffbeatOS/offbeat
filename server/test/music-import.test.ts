@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } fr
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { musicAlbums, musicArtists, musicFiles, musicTracks, plays, users } from '../src/db/schema.js';
-import { saveDownloadPath, saveLibraryOptions, loadLibraryOptions } from '../src/music/options.js';
+import { saveLibraryOptions, loadLibraryOptions } from '../src/music/options.js';
 import { disk, fail, killedAt } from './broken-disk.js';
 import { type TestTags, flac, mp3, put } from './audio-files.js';
 import { DRUBLIC, WALL } from './fake-metadata.js';
@@ -65,15 +65,18 @@ describe('importing a download', () => {
   it('finds the download where SABnzbd says, through the mapping, and only inside it', async () => {
     const lib = await library();
     putDownload(lib, 'music/NOFX-Punk');
-    expect(await importIt(lib, '/complete/music/NOFX-Punk')).toMatchObject({ status: 'blocked', reasons: [expect.stringContaining('set the download folder in Settings, Library')] });
-    saveDownloadPath(lib.settings, { remote: '/complete', local: lib.downloads });
+    expect(await importIt(lib, '/complete/music/NOFX-Punk')).toMatchObject({ status: 'blocked', reasons: [expect.stringContaining('set both paths for it in Settings, Integrations')] });
+    const mapped = { pathMap: { remote: '/complete', local: lib.downloads } };
     for (const bad of ['/elsewhere/NOFX-Punk', '/complete/../music', '/complete']) {
-      expect(await importIt(lib, bad)).toMatchObject({ status: 'blocked', reasons: [expect.stringContaining('not inside /complete')] });
+      expect(await importIt(lib, bad, mapped)).toMatchObject({ status: 'blocked', reasons: [expect.stringContaining('not inside /complete')] });
     }
     const outside = tempFolder();
     put(path.join(outside, '1.flac'), flac(tagsFor(0)));
     symlinkSync(outside, path.join(lib.downloads, 'link'), 'junction');
-    expect(await importIt(lib, '/complete/link')).toMatchObject({ status: 'blocked', reasons: [expect.stringContaining('leads outside')] });
+    expect(await importIt(lib, '/complete/link', mapped)).toMatchObject({ status: 'blocked', reasons: [expect.stringContaining('leads outside')] });
+    expect(await importIt(lib, '/complete/music/NOFX-Punk', mapped)).toMatchObject({ status: 'imported', files: 3 });
+    // Asked again after a restart, the same path is known as done, whatever the mapping.
+    expect(await importIt(lib, '/complete/music/NOFX-Punk', mapped)).toMatchObject({ status: 'imported', files: 3 });
     expect(await importIt(lib, '/complete/music/NOFX-Punk')).toMatchObject({ status: 'imported', files: 3 });
     expect(tree(outside)).toEqual(['1.flac']);
   });

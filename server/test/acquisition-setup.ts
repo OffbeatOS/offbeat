@@ -34,6 +34,7 @@ export async function acquisitionApp(
     upstreamTimeoutMs: 2000,
     activity: { autoStart: false, ...activity },
     acquisition: { tickMs: null, gapMs: 0 },
+    indexers: { tickMs: null, minTimeMs: 0 },
     importer: { retryMs: 0 },
     discovery: { schedule: null },
     notifications: { releaseCheckMs: null },
@@ -53,8 +54,10 @@ export async function acquisitionApp(
   const cookie = `offbeat_session=${res.cookies.find((c) => c.name === 'offbeat_session')?.value}`;
   const call = (method: 'GET' | 'PUT' | 'POST' | 'DELETE', url: string, payload: object = {}) =>
     app.inject({ method, url: `/api/v1${url}`, headers: { cookie }, ...(method === 'GET' ? {} : { payload }) });
-  const connectSab = (over: object = {}) =>
-    call('PUT', '/settings/sabnzbd', { url: sab.url, apiKey: SABNZBD_KEY, category: 'music', ...over });
+  const sabnzbd = (over: object = {}) => ({
+    kind: 'sabnzbd', name: 'SABnzbd', url: sab.url, apiKey: SABNZBD_KEY, category: 'music', priority: 1, enabled: true, pathMap: null, ...over,
+  });
+  const connectSab = (over: object = {}) => call('POST', '/settings/download-clients', sabnzbd(over));
   const connectProwlarr = () => call('PUT', '/settings/prowlarr', { url: prowlarr.url, apiKey: PROWLARR_KEY });
   prowlarr.state.results = () => [
     offer('Boards of Canada - Geogaddi (2002) FLAC'),
@@ -83,5 +86,5 @@ export async function acquisitionApp(
   /** SABnzbd finished it, into a folder that exists. */
   const finish = (over: Partial<FakeJob> = {}) => Object.assign(job(), { finished: true, status: 'Completed', storage: tmpdir(), ...over });
   const fail = () => Object.assign(job(), { finished: true, status: 'Failed', fail_message: 'Aborted, cannot be completed' });
-  return { app, db, cookie, call, connectSab, connectProwlarr, find, download, start, poll, job, finish, fail, prowlarr, sab, catalog, fake: fake.state };
+  return { app, db, cookie, call, sabnzbd, connectSab, connectProwlarr, find, download, start, poll, job, finish, fail, prowlarr, sab, catalog, fake: fake.state };
 }
