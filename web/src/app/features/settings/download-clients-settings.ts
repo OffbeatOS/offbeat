@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, type OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { DOWNLOAD_CLIENT_NAMES, type DownloadClientView, type DownloadClientsView } from '@offbeat/shared';
+import { DOWNLOAD_CLIENT_NAMES, type DownloadClientView, type DownloadClientsView, type TorrentRules } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { Icon } from '../../shared/icon/icon';
 import { DownloadClientForm } from '../download-clients/download-client-form';
@@ -116,7 +116,7 @@ import { SettingsSection } from './settings-section';
     <a class="back" routerLink=".."><ob-icon name="chevron-left" [size]="16" />Integrations</a>
     <ob-settings-section
       heading="Download clients"
-      description="They download from Usenet. Offbeat sends the releases it finds to the first one that takes them, then imports the finished files into your library."
+      description="They download from Usenet, or torrents. Offbeat sends the releases it finds to the first one that takes them, then imports the finished files into your library."
     >
       @if (view(); as v) {
         @if (v.clients.length) {
@@ -200,9 +200,9 @@ export class DownloadClientsSettings implements OnInit {
     }
   }
 
-  protected describe({ kind, name, url, category, enabled }: DownloadClientView): string {
+  protected describe({ kind, name, url, category, enabled, torrents }: DownloadClientView): string {
     const program = DOWNLOAD_CLIENT_NAMES[kind];
-    return [name === program ? '' : program, url, `category ${category}`, enabled ? '' : 'off'].filter(Boolean).join(', ');
+    return [name === program ? '' : program, url, `category ${category}`, torrents?.seeding ? sharing(torrents.seeding) : '', enabled ? '' : 'off'].filter(Boolean).join(', ');
   }
 
   protected edit(id: string) {
@@ -228,4 +228,10 @@ export class DownloadClientsSettings implements OnInit {
       this.busy.set(false);
     }
   }
+}
+
+/** "shares to ratio 2 or for 48 hours" */
+function sharing({ ratio, hours }: NonNullable<TorrentRules['seeding']>): string {
+  const limits = [ratio === null ? '' : `to ratio ${ratio}`, hours === null ? '' : `for ${hours} ${hours === 1 ? 'hour' : 'hours'}`];
+  return `shares ${limits.filter(Boolean).join(' or ')}`;
 }

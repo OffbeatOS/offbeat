@@ -124,9 +124,9 @@ describe('torrents from search to download', () => {
     cleanup.push(() => site.close());
     const taken: ReleaseFile[] = [];
     const client: DownloadClient = {
-      protocol: 'torrent', finishedFiles: 'copy', categories: async () => ['music'], add: async (file) => `job-${taken.push(file)}`, jobs: async () => [], cancel: async () => undefined, forget: async () => undefined,
+      protocol: 'torrent', categories: async () => ['music'], ticket: () => 'ticket', sent: async () => [], add: async (file) => `job-${taken.push(file)}`, jobs: async () => [], cancel: async () => undefined, forget: async () => undefined,
     };
-    const connected: ConnectedClient = { id: 'torrents', name: 'Torrents', category: 'music', pathMap: null, client };
+    const connected: ConnectedClient = { id: 'torrents', name: 'Torrents', category: 'music', pathMap: null, torrents: null, client };
     const clients = app.app.downloadClients;
     const ready = clients.ready.bind(clients);
     const connectTorrents = () => (clients.ready = (protocol) => (protocol === 'torrent' ? [connected] : ready(protocol)));

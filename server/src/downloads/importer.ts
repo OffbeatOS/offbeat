@@ -119,6 +119,7 @@ export class Importer {
         albumMbid: row.albumMbid,
         quality: row.quality as ReleaseQuality,
         force,
+        ...(row.protocol === 'torrent' ? { shared: true } : {}),
       });
       if (result.status === 'blocked') return block(result.reasons);
       this.tries.delete(row.id);

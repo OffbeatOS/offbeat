@@ -20,7 +20,7 @@ export interface FakeJob {
 
 /** A stand-in for SABnzbd: takes NZB files and keeps them where the test puts them. */
 export async function startFakeSabnzbd(port = 0) {
-  const state = { jobs: [] as FakeJob[], /** Every NZB taken so far. */ added: 0, /** History deletes asked to take files along. */ filesDeleted: 0, addresses: [] as string[], paused: false, down: false, refuse: false, stall: false };
+  const state = { jobs: [] as FakeJob[], /** Every NZB taken so far. */ added: 0, /** History deletes asked to take files along. */ filesDeleted: 0, addresses: [] as string[], paused: false, down: false, refuse: false, stall: false, /** Never answers the next release: `take` keeps it all the same. */ stallAdd: null as 'take' | 'drop' | null };
   const server = createServer((req, res) => {
     void (async () => {
       const chunks: Buffer[] = [];
@@ -35,15 +35,17 @@ export async function startFakeSabnzbd(port = 0) {
       const get = (name: string) => String(form.get(name) ?? '');
       if (get('apikey') !== SABNZBD_KEY) return void send(403, 'API Key Incorrect');
       const ids = get('nzo_ids').split(',');
-      const mine = (finished: boolean) => state.jobs.filter((j) => !!j.finished === finished && ids.includes(j.id));
+      const mine = (finished: boolean) => state.jobs.filter((j) => !!j.finished === finished && (!get('nzo_ids') || ids.includes(j.id)));
       switch (get('mode')) {
         case 'get_cats':
           return void send(200, { categories: ['*', 'movies', 'music'] });
         case 'addfile': {
+          if (state.stallAdd === 'drop') return;
           if (state.refuse) return void send(200, { status: false, nzo_ids: [] });
           const id = `SABnzbd_nzo_${++state.added}`;
           const nzb = await (form.get('name') as File).text();
           state.jobs.push({ id, name: get('nzbname'), category: get('cat'), nzb, status: 'Downloading', mb: 400, mbleft: 400 });
+          if (state.stallAdd) return;
           return void send(200, { status: true, nzo_ids: [id] });
         }
         case 'queue':
@@ -58,6 +60,7 @@ export async function startFakeSabnzbd(port = 0) {
               slots: mine(false).map((j) => ({
                 nzo_id: j.id,
                 filename: j.name,
+                cat: j.category,
                 status: j.status,
                 mb: j.mb.toFixed(2),
                 mbleft: j.mbleft.toFixed(2),
@@ -76,6 +79,7 @@ export async function startFakeSabnzbd(port = 0) {
               slots: mine(true).map((j) => ({
                 nzo_id: j.id,
                 name: j.name,
+                category: j.category,
                 status: j.status,
                 fail_message: j.fail_message ?? '',
                 storage: j.storage ?? '',

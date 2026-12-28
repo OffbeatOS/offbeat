@@ -11,7 +11,8 @@ export class DownloadClientError extends Error {
 /** The client answered, but would not take this one release. Others may still work. */
 export class DownloadRefused extends DownloadClientError {}
 
-export type JobState = 'queued' | 'downloading' | 'paused' | 'processing' | 'completed' | 'failed';
+/** `stalled`: a torrent that gets nothing, because nobody shares it right now or the client stopped it (see `error`). */
+export type JobState = 'queued' | 'downloading' | 'stalled' | 'paused' | 'processing' | 'completed' | 'failed';
 
 export interface DownloadJob {
   id: string;
@@ -23,28 +24,48 @@ export interface DownloadJob {
   error: string | null;
   /** Where the finished files are, as the client sees the path. */
   path: string | null;
+  /** Torrents only: how much of it was given back so far. */
+  sharing?: {
+    ratio: number | null;
+    /** How long it has been complete and shared. */
+    seconds: number | null;
+    /** When it came into the client, in milliseconds. */
+    addedAt: number | null;
+  };
 }
 
 /** What Offbeat needs from a program that downloads. Every call can throw a DownloadClientError. */
 export interface DownloadClient {
-  /** The releases it can take. */
+  /**
+   * The releases it can take. A client for torrents goes on sharing what it downloaded, so an
+   * import leaves those files as they are; one for Usenet is done with them.
+   */
   readonly protocol: FoundRelease['protocol'];
   /**
-   * What an import may do with finished files. `copy` is for clients that go on sharing them
-   * (torrents): those files must stay where they are.
+   * The categories set up there, or null when it takes any. Needs full access, so it also proves
+   * the credentials work.
    */
-  readonly finishedFiles: 'move' | 'copy';
-  /** The categories set up there. Needs full access, so it also proves the credentials work. */
-  categories(): Promise<string[]>;
-  /** Hands over a release, and answers with the id to follow it by. */
-  add(file: ReleaseFile, name: string, category: string): Promise<string>;
+  categories(): Promise<string[] | null>;
+  /** What to look for a release by once it is sent, known beforehand. Throws DownloadRefused for a file it cannot use. */
+  ticket(file: ReleaseFile, name: string): string;
+  /** The jobs it has that fit a ticket. After a call that broke off, this tells whether it took the release. */
+  sent(ticket: string, category: string): Promise<string[]>;
+  /** Hands over a release, and answers with the id to follow it by. `ticket` is the one made for this file. */
+  add(file: ReleaseFile, name: string, category: string, ticket?: string): Promise<string>;
   /** The given jobs, wherever they are now. Ones the client no longer has are left out. */
   jobs(ids: string[]): Promise<DownloadJob[]>;
-  /** Stops a download that is still going, and deletes what it had so far. */
+  /** Takes out a job that is still there, a shared torrent too, and deletes what it downloaded. */
   cancel(id: string): Promise<void>;
-  /** Clears a finished or failed job from the history. Files of a finished one stay. Fine when it is gone already. */
+  /** Takes out a finished or failed job. Files of a finished one stay. Fine when it is gone already. */
   forget(id: string): Promise<void>;
 }
+
+/** Letters and digits only: clients replace other characters in names, each in its own way. */
+export const plainName = (text: string) =>
+  text
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
 
 const limiters = new Map<string, Bottleneck>();
 

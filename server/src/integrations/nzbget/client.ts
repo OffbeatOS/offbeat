@@ -43,7 +43,6 @@ export const normalizeNzbgetUrl = (raw: string) => normalizeClientUrl(raw, 'http
 /** NZBGet, over its JSON-RPC API. */
 export class NzbgetClient implements DownloadClient {
   readonly protocol = 'usenet';
-  readonly finishedFiles = 'move';
   readonly baseUrl: string;
 
   constructor(private readonly options: NzbgetClientOptions) {
@@ -59,9 +58,17 @@ export class NzbgetClient implements DownloadClient {
     return config.filter((option) => /^category\d+\.name$/i.test(option.Name) && option.Value).map((option) => option.Value);
   }
 
-  async add(release: ReleaseFile, name: string, category: string): Promise<string> {
+  ticket(): string {
+    return randomUUID();
+  }
+
+  async sent(ticket: string): Promise<string[]> {
+    const found = [...(await this.groups()), ...(await this.history())].some((item) => mark(item) === ticket);
+    return found ? [ticket] : [];
+  }
+
+  async add(release: ReleaseFile, name: string, category: string, id = this.ticket()): Promise<string> {
     if (release.kind !== 'nzb') throw new DownloadRefused('NZBGet only downloads from Usenet');
-    const id = randomUUID();
     const file = `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim()}.nzb`;
     // Priority, to the top, paused, duplicate key and score. Offbeat sees to duplicates itself, so NZBGet
     // is told not to. AutoCategory (25.2 and newer) is left out: older versions would misread it.

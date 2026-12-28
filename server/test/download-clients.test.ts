@@ -181,13 +181,13 @@ describe('several clients', () => {
   });
 
   it('does not send a release to the next one when the first may have taken it', async () => {
-    const { connectNzbget, start, sab, nzbget, put, sabnzbd } = await setup({ upstreamTimeoutMs: 400 });
+    const { db, connectNzbget, start, sab, nzbget, put, sabnzbd } = await setup({ upstreamTimeoutMs: 400 });
     await connectNzbget({ priority: 1, name: 'First' });
     await put('sabnzbd', sabnzbd({ priority: 2 }));
     nzbget.state.stallAppend = true;
-    const res = await start();
-    expect(res.statusCode).toBe(422);
-    expect(message(res)).toContain('did not respond');
+    // It did take it, as asking again shows.
+    expect((await start()).statusCode).toBe(202);
+    expect(db.select().from(downloads).all()).toMatchObject([{ status: 'active', clientId: expect.stringContaining('nzbget') }]);
     expect(nzbget.state.queue).toHaveLength(1);
     expect(sab.state.added).toBe(0);
   });

@@ -17,6 +17,17 @@ const SAB: DownloadClientView = {
   priority: 1,
   enabled: true,
   pathMap: { remote: '/complete', local: '/downloads' },
+  torrents: null,
+};
+const DELUGE: DownloadClientView = {
+  ...SAB,
+  id: 'deluge-1',
+  kind: 'deluge',
+  name: 'Deluge',
+  url: 'http://deluge:8112',
+  keyEnding: null,
+  pathMap: null,
+  torrents: { seeding: { ratio: 1.5, hours: null }, stalledHours: null },
 };
 
 async function render(view: DownloadClientsView) {
@@ -81,6 +92,46 @@ describe('DownloadClientsSettings', () => {
     request.flush({ error: 'Unprocessable', message: 'NZBGet refused the username or password.' }, { status: 422, statusText: 'Unprocessable' });
     await page.settle();
     expect(page.el.querySelector('.error')?.textContent).toContain('refused the username');
+  });
+
+  it('adds a torrent client with what to do with its torrents', async () => {
+    const page = await render({ clients: [], suggestedPathMap: null });
+    await page.click('Add Download Client');
+    const choose = async (name: string, index: number) => {
+      const select = page.el.querySelector<HTMLSelectElement>(`[formControlName=${name}]`)!;
+      select.selectedIndex = index;
+      select.dispatchEvent(new Event('change'));
+      await page.settle();
+    };
+    expect(page.input('stalledHours')).toBeNull();
+    await choose('kind', 2);
+    await page.type('url', 'http://qbittorrent:8080');
+    await page.type('username', 'admin');
+    await page.type('password', 'secret');
+    expect(page.input('ratio')).toBeNull();
+    await choose('seeding', 1);
+    expect(page.input('ratio').value).toBe('2');
+    await page.type('ratio', '');
+    await page.click('Connect');
+    expect(page.el.querySelector('.error')?.textContent).toContain('Enter a share ratio');
+    await page.type('hours', '48');
+    await page.type('stalledHours', '');
+    await page.click('Connect');
+    const { body } = page.http.expectOne({ method: 'POST', url: URL }).request;
+    expect(body).toMatchObject({ kind: 'qbittorrent', name: 'qBittorrent', username: 'admin', password: 'secret', torrents: { seeding: { ratio: null, hours: 48 }, stalledHours: null } });
+  });
+
+  it('shows and keeps the torrent rules of a client', async () => {
+    const page = await render({ clients: [DELUGE], suggestedPathMap: null });
+    expect(page.el.querySelector('li .desc')?.textContent).toContain('shares to ratio 1.5');
+    await page.click('Edit');
+    expect(page.input('username')).toBeNull();
+    expect(page.input('ratio').value).toBe('1.5');
+    await page.click('Save');
+    const { body } = page.http.expectOne({ method: 'PUT', url: `${URL}/deluge-1` }).request;
+    expect(body).toMatchObject({ torrents: DELUGE.torrents });
+    expect(body).not.toHaveProperty('username');
+    expect(body).not.toHaveProperty('password');
   });
 
   it('changes a client without sending back a key it does not have', async () => {

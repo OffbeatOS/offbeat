@@ -4,8 +4,9 @@ import { type ApiRouteInfo, api } from './api/index.js';
 import { findDockerStandIns } from './auth/sign-in.js';
 import { Catalog } from './catalog/catalog.js';
 import { DownloadClients } from './downloads/clients.js';
-import { discardFiles } from './downloads/discard.js';
-import { Downloads } from './downloads/downloads.js';
+import { discardFiles, isApart } from './downloads/discard.js';
+import { Downloads, type DownloadsOptions } from './downloads/downloads.js';
+import { Seeding } from './downloads/seeding.js';
 import { Importer, type ImporterOptions } from './downloads/importer.js';
 import { AlbumSearches, type AcquisitionOptions } from './music/acquisition.js';
 import type { Metadata, MusicFileStore } from './music/contracts.js';
@@ -66,6 +67,8 @@ declare module 'fastify' {
     finder: Finder;
     downloadClients: DownloadClients;
     downloads: Downloads;
+    /** Takes torrents out of their client once they were shared enough. */
+    seeding: Seeding;
     importer: Importer;
     acquisition: AlbumSearches;
     wanted: WantedAlbums;
@@ -111,6 +114,7 @@ export interface AppOptions {
   notifications?: NotifierOptions;
   acquisition?: AcquisitionOptions;
   importer?: ImporterOptions;
+  downloads?: DownloadsOptions;
   indexers?: IndexersOptions & NewPostsOptions;
   lists?: ListsOptions;
   /** Override in tests to stand in for MusicBrainz lookups and the disk. */
@@ -140,6 +144,7 @@ export async function buildApp({
   notifications = {},
   acquisition = {},
   importer = {},
+  downloads = {},
   indexers = {},
   lists = {},
   music = {},
@@ -189,8 +194,11 @@ export async function buildApp({
   app.decorate('finder', new Finder(app.indexers, downloadable, musicbrainzClient, () => loadReleaseOptions(settings)));
   app.decorate(
     'downloads',
-    new Downloads(db, clients, app.finder, imageUrls, (what) => discardFiles(what, app.fileStore), app.log),
+    new Downloads(db, clients, app.finder, imageUrls, (what) => discardFiles(what, app.fileStore), settings, app.log, downloads),
   );
+  app.decorate('seeding', new Seeding(db, clients, app.downloads, (remote, map) => isApart(remote, map, app.fileStore.folders), app.log));
+  app.addHook('onReady', async () => app.seeding.start());
+  app.addHook('onClose', async () => app.seeding.stop());
 
   // Audio comes from the root folders, by the ids the library gives its files.
   app.decorate('musicFiles', new MusicFiles(db));
