@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { IndexerError } from '../../indexers/source.js';
 import { ResponseTooLarge, fetchBuffered } from '../http.js';
 
 /** A Prowlarr call that failed, with a message written for the person configuring it. */
-export class ProwlarrError extends Error {}
+export class ProwlarrError extends IndexerError {}
 
 const DEFAULT_TIMEOUT_MS = 8000;
 /** A search waits for every indexer, and a slow one can take most of a minute. */
@@ -23,6 +24,7 @@ const releaseSchema = z.object({
   protocol: z.string(),
   size: z.number().nullish(),
   age: z.number().nullish(),
+  publishDate: z.string().nullish(),
   seeders: z.number().nullish(),
   /** Goes through Prowlarr, and holds its API key: never log it or send it to the browser. */
   downloadUrl: z.string().nullish(),
@@ -74,7 +76,7 @@ export class ProwlarrClient {
   }
 
   /** Fetches a release's NZB file through Prowlarr. */
-  async nzb(release: Pick<ProwlarrRelease, 'downloadUrl'>): Promise<Uint8Array<ArrayBuffer>> {
+  async nzb(release: { downloadUrl?: string | null }): Promise<Uint8Array<ArrayBuffer>> {
     let link: URL;
     try {
       link = new URL(release.downloadUrl ?? '');
