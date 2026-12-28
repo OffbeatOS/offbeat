@@ -1,4 +1,4 @@
-import type { FoundRelease, ReleaseQuality, ScanStatus } from '@offbeat/shared';
+import type { FoundRelease, PathMap, ReleaseQuality, ScanStatus } from '@offbeat/shared';
 import type { musicAlbums, musicArtists, musicFiles, musicTracks } from '../db/schema.js';
 
 export type MusicArtist = typeof musicArtists.$inferSelect;
@@ -38,8 +38,11 @@ export interface MusicFileStore {
   stop(): void;
   scan(): Promise<void>;
   scanStatus(): ScanStatus;
-  /** Moves a finished download into the library. `path` is as SABnzbd sees it. `force` accepts a poor match. */
-  importDownload(input: { path: string; albumMbid: string; quality: ReleaseQuality; force?: boolean }): Promise<ImportResult>;
+  /**
+   * Moves a finished download into the library. `path` is as the download client sees it, and `pathMap`
+   * says where that is for Offbeat (left out when it is the same). `force` accepts a poor match.
+   */
+  importDownload(input: { path: string; pathMap?: PathMap | null; albumMbid: string; quality: ReleaseQuality; force?: boolean }): Promise<ImportResult>;
 }
 
 /** Finding and fetching what is wanted (`acquisition.ts`). */

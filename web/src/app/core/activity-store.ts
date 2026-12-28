@@ -1,6 +1,6 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import type { ActivityItem, ActivitySnapshot, AddResult } from '@offbeat/shared';
+import type { ActivityItem, ActivitySnapshot, AddResult, RemoveActivityRequest } from '@offbeat/shared';
 import { Api } from './api';
 import { Session } from './session';
 
@@ -68,8 +68,9 @@ export class ActivityStore {
     await this.api.post(`activity/${encodeURIComponent(id)}/import`);
   }
 
-  async cancel(id: string): Promise<void> {
-    await this.api.delete(`activity/${encodeURIComponent(id)}`);
+  /** Stops a download, or dismisses one that needed attention. `deleteFiles` takes what it downloaded along. */
+  async cancel(id: string, body: RemoveActivityRequest = {}): Promise<void> {
+    await this.api.delete(`activity/${encodeURIComponent(id)}`, body);
   }
 
   private open() {

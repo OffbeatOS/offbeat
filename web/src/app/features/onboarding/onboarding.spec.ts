@@ -58,7 +58,7 @@ describe('OnboardingPage', () => {
 
     expect(page.heading()).toBe('Downloads');
     page.http.expectOne('api/v1/settings/prowlarr').flush(notConnected);
-    page.http.expectOne('api/v1/settings/sabnzbd').flush({ ...notConnected, category: null });
+    page.http.expectOne('api/v1/settings/download-clients').flush({ clients: [], suggestedPathMap: null });
     await page.settle();
     await page.click('Skip for now');
 
@@ -102,7 +102,7 @@ describe('OnboardingPage', () => {
     await page.settle();
     const connected = { configured: true, url: 'http://host', keyEnding: 'abcd' };
     page.http.expectOne('api/v1/settings/prowlarr').flush(connected);
-    page.http.expectOne('api/v1/settings/sabnzbd').flush({ ...connected, category: 'music' });
+    page.http.expectOne('api/v1/settings/download-clients').flush({ clients: [{ id: 'sabnzbd', name: 'SABnzbd' }], suggestedPathMap: null });
     await page.settle();
     const labels = [...page.el.querySelectorAll('button')].map((b) => b.textContent?.trim());
     expect(labels).toContain('Continue');

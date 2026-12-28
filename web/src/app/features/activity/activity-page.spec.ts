@@ -118,6 +118,46 @@ describe('ActivityPage', () => {
     expect(el.querySelector('.row .cancel')).toBeNull();
   });
 
+  it('deletes the files of a blocked download only when that is ticked', async () => {
+    const blocked = { ...SNAPSHOT.attention[0]!, canCancel: true, canDeleteFiles: true };
+    const el = await render(ActivityPage, { ...SNAPSHOT, attention: [blocked] });
+    const http = TestBed.inject(HttpTestingController);
+    const settle = async () => {
+      await new Promise((resolve) => setTimeout(resolve));
+      TestBed.tick();
+    };
+    const click = (label: string) => {
+      [...el.querySelectorAll<HTMLButtonElement>('.card button')].find((b) => b.textContent?.trim() === label)!.click();
+      TestBed.tick();
+    };
+    const url = 'api/v1/activity/download%3A2';
+    click('Dismiss');
+    http.expectNone({ method: 'DELETE', url });
+    const box = () => el.querySelector<HTMLInputElement>('.dismiss input')!;
+    expect(box().checked).toBe(false);
+    box().click();
+    TestBed.tick();
+    click('Keep');
+    expect(el.querySelector('.dismiss')).toBeNull();
+
+    click('Dismiss');
+    expect(box().checked).toBe(false); // asked anew
+    click('Dismiss');
+    const plain = http.expectOne({ method: 'DELETE', url });
+    expect(plain.request.body).toEqual({});
+    plain.flush({ error: 'Unprocessable', message: 'Not now' }, { status: 422, statusText: 'Unprocessable' });
+    await settle();
+    expect(el.querySelector('.card .error')?.textContent).toBe('Not now');
+    box().click();
+    TestBed.tick();
+    click('Dismiss and Delete Files');
+    const both = http.expectOne({ method: 'DELETE', url });
+    expect(both.request.body).toEqual({ deleteFiles: true });
+    both.flush({ removed: true });
+    await settle();
+    expect(el.querySelector('.dismiss')).toBeNull();
+  });
+
   it('asks before removing a download', async () => {
     const el = await render(ActivityPage);
     el.querySelector<HTMLButtonElement>('.cancel')!.click();

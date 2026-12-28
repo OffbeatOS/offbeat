@@ -56,7 +56,7 @@ export class Finder {
     const offer = this.offers.get(releaseGroupMbid);
     const release = offer && Date.now() - offer.at < OFFER_TTL_MS ? offer.releases.get(releaseId) : undefined;
     if (!offer || !release) throw new HttpError(409, 'Those results are out of date. Search again, then choose a release.');
-    if (release.found.protocol !== 'usenet') throw new HttpError(422, 'SABnzbd only takes Usenet releases, and this is a torrent');
+    if (release.found.protocol !== 'usenet') throw new HttpError(422, 'Only Usenet releases can be downloaded for now, and this is a torrent');
     return { album: offer.album, release: release.found, nzb: await prowlarr.nzb(release.source) };
   }
 

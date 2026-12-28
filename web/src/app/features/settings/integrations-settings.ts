@@ -1,12 +1,12 @@
 import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { LastfmSettingsView, ProwlarrSettingsView, SabnzbdSettingsView } from '@offbeat/shared';
+import type { DownloadClientsView, LastfmSettingsView, ProwlarrSettingsView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { Icon } from '../../shared/icon/icon';
 import { SettingsSection } from './settings-section';
 
 /**
- * Integrations list (settings mockup). Prowlarr and SABnzbd download
+ * Integrations list (settings mockup). Prowlarr and a download client get
  * music together; Last.fm is optional; ListenBrainz needs no setup. The others in
  * the mockup arrive with the phases that use them.
  */
@@ -111,7 +111,7 @@ import { SettingsSection } from './settings-section';
   template: `
     <ob-settings-section
       heading="Integrations"
-      description="Prowlarr and SABnzbd together download music. Everything here is optional."
+      description="Prowlarr and a download client together get music for you. Everything here is optional."
     >
       @if (error()) {
         <p class="error" role="alert">{{ error() }}</p>
@@ -131,16 +131,16 @@ import { SettingsSection } from './settings-section';
           }
         </div>
         <div class="row">
-          <div class="mark" aria-hidden="true">S</div>
+          <div class="mark" aria-hidden="true">D</div>
           <div class="about">
-            <span class="name">SABnzbd</span>
-            <span class="desc">Downloads music: Offbeat sends it what Prowlarr found, then imports the files</span>
+            <span class="name">Download clients</span>
+            <span class="desc">SABnzbd or NZBGet. They download what Offbeat found, then Offbeat imports the files</span>
           </div>
-          @if (sabnzbd()?.configured) {
+          @if (clients()?.length) {
             <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
-            <a class="configure" routerLink="sabnzbd">Configure</a>
+            <a class="configure" routerLink="download-clients">Configure</a>
           } @else if (loaded()) {
-            <a class="connect" routerLink="sabnzbd">Connect</a>
+            <a class="connect" routerLink="download-clients">Connect</a>
           }
         </div>
         <div class="row">
@@ -175,20 +175,20 @@ export class IntegrationsSettings implements OnInit {
   private readonly api = inject(Api);
   protected readonly lastfm = signal<LastfmSettingsView | null>(null);
   protected readonly prowlarr = signal<ProwlarrSettingsView | null>(null);
-  protected readonly sabnzbd = signal<SabnzbdSettingsView | null>(null);
+  protected readonly clients = signal<DownloadClientsView['clients'] | null>(null);
   protected readonly loaded = signal(false);
   protected readonly error = signal('');
 
   async ngOnInit() {
     try {
-      const [lastfm, prowlarr, sabnzbd] = await Promise.all([
+      const [lastfm, prowlarr, downloads] = await Promise.all([
         this.api.get<LastfmSettingsView>('settings/lastfm'),
         this.api.get<ProwlarrSettingsView>('settings/prowlarr'),
-        this.api.get<SabnzbdSettingsView>('settings/sabnzbd'),
+        this.api.get<DownloadClientsView>('settings/download-clients'),
       ]);
       this.lastfm.set(lastfm);
       this.prowlarr.set(prowlarr);
-      this.sabnzbd.set(sabnzbd);
+      this.clients.set(downloads.clients);
     } catch (error) {
       this.error.set(error instanceof ApiError ? error.message : 'Could not load integrations');
     } finally {

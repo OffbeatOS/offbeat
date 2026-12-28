@@ -1,9 +1,10 @@
-import type { ReleaseQuality } from '@offbeat/shared';
+import type { PathMap, ReleaseQuality } from '@offbeat/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import { access } from 'node:fs/promises';
 import { HttpError } from '../api/errors.js';
 import { MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
 import type { Metadata, MusicFileStore } from '../music/contracts.js';
+import { mapPath } from '../music/paths.js';
 import type { Download, Downloads } from './downloads.js';
 
 export interface ImporterOptions {
@@ -32,8 +33,8 @@ export class Importer {
     private readonly downloads: Downloads,
     private readonly files: Pick<MusicFileStore, 'importDownload'>,
     private readonly metadata: Pick<Metadata, 'ensureAlbum'>,
-    /** Where SABnzbd's folder is for Offbeat, when the two see it at different paths. */
-    private readonly downloadPath: () => { remote: string; local: string } | null,
+    /** Where a client's downloads are for Offbeat, when the two see them at different paths. */
+    private readonly pathMap: (clientId: string) => PathMap | null,
     private readonly log: FastifyBaseLogger,
     private readonly options: ImporterOptions = {},
   ) {}
@@ -90,8 +91,11 @@ export class Importer {
       this.downloads.waitingFor.set(row.id, why);
     };
 
-    if (!row.path) return block(['SABnzbd did not say where it put the files']);
-    if (!(await exists(localPath(row.path, this.downloadPath())))) {
+    if (!row.path) return block(['The download client did not say where it put the files']);
+    const pathMap = this.pathMap(row.clientId);
+    const local = pathMap ? mapPath(row.path, pathMap) : row.path;
+    // Outside the mapped folder there is nothing to wait for; the file store says so.
+    if (local !== null && !(await exists(local))) {
       // Past the wait, importing anyway gets the file store's own answer: it remembers imports it
       // finished just before a restart, and otherwise says what is wrong.
       if (!force && waited < (this.options.appearMs ?? 15 * 60_000)) return wait('Waiting for the files to appear');
@@ -109,7 +113,9 @@ export class Importer {
 
     try {
       const result = await this.files.importDownload({
+        // The client's own path, the same in every attempt: the file store remembers imports by it.
         path: row.path,
+        pathMap,
         albumMbid: row.albumMbid,
         quality: row.quality as ReleaseQuality,
         force,
@@ -124,16 +130,6 @@ export class Importer {
       wait('Trying to import again soon', Math.min(MAX_WAIT_MS, (this.options.retryMs ?? 30_000) * 2 ** (tries.errors - 1)));
     }
   }
-}
-
-/** SABnzbd's path as Offbeat sees it. */
-export function localPath(path: string, map: { remote: string; local: string } | null): string {
-  if (!map) return path;
-  const plain = (text: string) => text.replace(/\\/g, '/').replace(/\/+$/, '');
-  const remote = plain(map.remote);
-  const given = plain(path);
-  if (given !== remote && !given.startsWith(`${remote}/`)) return path;
-  return `${map.local.replace(/[\\/]+$/, '')}${given.slice(remote.length)}`;
 }
 
 const exists = (path: string) => access(path).then(() => true, () => false);

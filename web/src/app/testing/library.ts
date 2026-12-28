@@ -33,7 +33,6 @@ export const librarySettings = (extra: Partial<LibrarySettingsView> = {}): Libra
     recycleFolder: null,
   },
   rootFolders: [rootFolder()],
-  downloadPath: null,
   scan: scanStatus(),
   namingExample: 'Burial/Untrue (2007)/02 - Archangel.flac',
   ...extra,

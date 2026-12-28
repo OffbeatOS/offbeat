@@ -1,6 +1,6 @@
 import type { ActivityState } from '@offbeat/shared';
 
-/** SABnzbd's `hh:mm:ss` or `d.hh:mm:ss` in words. */
+/** A download client's `hh:mm:ss` or `d.hh:mm:ss` in words. */
 export function formatTimeLeft(timeleft: string | null | undefined): string {
   const match = timeleft?.match(/^(?:(\d+)\.)?(\d+):(\d+):(\d+)/);
   if (!match) return '';

@@ -66,7 +66,7 @@ describe('AlbumReleasesPanel', () => {
       releases: [release({}), release({ id: 't', title: 'Torrent one', protocol: 'torrent' })],
     } satisfies AlbumReleases);
     await settle();
-    expect(el.querySelectorAll('li button')).toHaveLength(1); // SABnzbd cannot take the torrent
+    expect(el.querySelectorAll('li button')).toHaveLength(1); // only Usenet can be downloaded
     await press('Download');
     const refused = http.expectOne('api/v1/albums/one/download');
     expect(refused.request.body).toEqual({ releaseId: 'a' });
@@ -76,7 +76,7 @@ describe('AlbumReleasesPanel', () => {
     await press('Download');
     http.expectOne('api/v1/albums/one/download').flush({ queued: true });
     await settle();
-    expect(el.textContent).toContain('Sent to SABnzbd');
+    expect(el.textContent).toContain('Sent to your download client');
     expect(el.querySelector('li [role=alert]')).toBeNull();
   });
 

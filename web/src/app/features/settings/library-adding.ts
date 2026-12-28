@@ -22,7 +22,7 @@ const CHOICES: { value: MonitorChoice; label: string }[] = [
   template: `
     <div class="head">
       <h3>Adding and searching</h3>
-      <p>Monitored albums are the ones Offbeat gets for you. Searching needs Prowlarr, and downloading needs SABnzbd.</p>
+      <p>Monitored albums are the ones Offbeat gets for you. Searching needs Prowlarr, and downloading needs a download client.</p>
     </div>
     <form [formGroup]="form" (ngSubmit)="save()" novalidate>
       <ob-toggle

@@ -70,7 +70,7 @@ describe('library settings', () => {
     const { app, music, call } = await setup();
     expect((await call('GET', '/setup/state')).json()).toEqual({ needsAdmin: false, libraryConfigured: false });
     const empty = (await call('GET', '/settings/library')).json<LibrarySettingsView>();
-    expect(empty).toMatchObject({ options: DEFAULTS, rootFolders: [], downloadPath: null, scan: { state: 'never' }, namingExample: 'NOFX/Punk in Drublic (1994)/01 - Linoleum.flac' });
+    expect(empty).toMatchObject({ options: DEFAULTS, rootFolders: [], scan: { state: 'never' }, namingExample: 'NOFX/Punk in Drublic (1994)/01 - Linoleum.flac' });
     expect((await call('POST', '/library/scan')).statusCode).toBe(409);
 
     put(path.join(music, 'a', '1.flac'), flac({ title: 'Linoleum', artist: 'NOFX', album: 'Punk in Drublic', track: 1 }));
@@ -135,23 +135,22 @@ describe('library settings', () => {
   });
 
   it('changes only what is given: null clears, left out stays', async () => {
-    const { base, downloads, save } = await setup();
+    const { base, save } = await setup();
     const bin = path.join(base, 'bin');
     mkdirSync(bin);
-    const first = await save({ options: { searchOnAdd: false, recycleFolder: bin, qualities: ['mp3-320', 'mp3-320', 'lossless'] }, downloadPath: { remote: '/complete/', local: downloads } });
+    const first = await save({ options: { searchOnAdd: false, recycleFolder: bin, qualities: ['mp3-320', 'mp3-320', 'lossless'] } });
     expect(first.json()).toMatchObject({
       options: { ...DEFAULTS, searchOnAdd: false, recycleFolder: bin, qualities: ['mp3-320', 'lossless'] },
-      downloadPath: { remote: '/complete', local: downloads },
     });
     const second = await save({ options: { upgradeUntil: null } });
-    expect(second.json()).toMatchObject({ options: { searchOnAdd: false, recycleFolder: bin, upgradeUntil: null }, downloadPath: { remote: '/complete' } });
-    const third = await save({ options: { recycleFolder: null }, downloadPath: null });
-    expect(third.json()).toMatchObject({ options: { searchOnAdd: false, recycleFolder: null, upgradeUntil: null }, downloadPath: null });
+    expect(second.json()).toMatchObject({ options: { searchOnAdd: false, recycleFolder: bin, upgradeUntil: null } });
+    const third = await save({ options: { recycleFolder: null } });
+    expect(third.json()).toMatchObject({ options: { searchOnAdd: false, recycleFolder: null, upgradeUntil: null } });
     expect((await save({ options: { naming: '{artist}/{album}/{track} {title}' } })).json().namingExample).toBe('NOFX/Punk in Drublic/1 Linoleum.flac');
   });
 
   it('checks everything before saving anything', async () => {
-    const { base, music, downloads, call, save, app } = await setup();
+    const { base, music, call, save, app } = await setup();
     await call('POST', '/settings/library/folders', { path: music });
     await app.fileStore.scan();
     const refused = async (body: object) => {
@@ -164,10 +163,7 @@ describe('library settings', () => {
     expect(await refused({ options: { recycleFolder: music } })).toContain('because your music folder');
     expect(await refused({ options: { recycleFolder: 'bin' } })).toContain('full path');
     expect(await refused({ options: { recycleFolder: path.join(base, 'nope') } })).toContain('Not found');
-    expect(await refused({ options: { searchOnAdd: false }, downloadPath: { remote: 'complete', local: downloads } })).toContain('completed downloads folder');
-    expect(await refused({ downloadPath: { remote: '/', local: downloads } })).toContain('completed downloads folder');
-    expect(await refused({ downloadPath: { remote: '/complete', local: music } })).toContain('separate folders');
-    expect((await call('GET', '/settings/library')).json()).toMatchObject({ options: DEFAULTS, downloadPath: null });
+    expect((await call('GET', '/settings/library')).json()).toMatchObject({ options: DEFAULTS });
   });
 
   it('is for admins, but anyone signed in may see how a scan is going', async () => {
