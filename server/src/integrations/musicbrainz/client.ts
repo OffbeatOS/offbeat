@@ -22,6 +22,8 @@ const BACKGROUND = 7;
 export class MusicBrainzError extends Error {}
 /** MusicBrainz has no such entity. Any other MusicBrainzError is worth trying again later. */
 export class MusicBrainzNotFound extends MusicBrainzError {}
+/** MusicBrainz has it, but it is nothing Offbeat can use. */
+export class MusicBrainzUnusable extends MusicBrainzError {}
 
 const artistMatchSchema = z.object({
   id: z.string(),
@@ -102,6 +104,35 @@ const releaseSchema = z.object({
     .nullish(),
 });
 const releaseTracksSchema = z.object({ 'release-count': z.number(), releases: z.array(releaseSchema) });
+const collectionSchema = z.object({ name: z.string(), 'entity-type': z.string() });
+const artistBrowseSchema = z.object({ 'artist-count': z.number(), artists: z.array(z.object({ id: z.string(), name: z.string() })) });
+const collectedReleasesSchema = z.object({ 'release-count': z.number(), releases: z.array(z.object({ 'release-group': releaseGroupSchema.nullish() })) });
+const seriesSchema = z.object({
+  type: z.string().nullish(),
+  relations: z
+    .array(
+      z.object({
+        type: z.string().nullish(),
+        artist: z.object({ id: z.string(), name: z.string() }).nullish(),
+        release_group: releaseGroupSchema.nullish(),
+        release: z.object({ id: z.string() }).nullish(),
+      }),
+    )
+    .nullish(),
+});
+const groupsOfReleasesSchema = z.object({
+  'release-groups': z.array(releaseGroupSchema.extend({ releases: z.array(z.object({ id: z.string() })).nullish() })),
+});
+/** Most of a collection that is read, a hundred at a time. */
+const MAX_COLLECTED = 1000;
+
+/** What a collection or series holds. Release ids still have to be turned into albums (`releaseGroupsOfReleases`). */
+export interface MbListed {
+  artists: { mbid: string; name: string }[];
+  groups: MbReleaseGroup[];
+  releases: string[];
+}
+
 /** Most pages of releases with tracks read for one album. MusicBrainz cuts a page off at about 500 tracks. */
 const MAX_TRACK_PAGES = 5;
 const MBID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -353,6 +384,66 @@ export class MusicBrainzClient {
     const tracks = (await this.mainRelease(releaseGroupMbid))?.tracks ?? [];
     const severalDiscs = new Set(tracks.map((t) => t.medium)).size > 1;
     return tracks.map((t) => ({ position: trackLabel(t, severalDiscs), title: t.title, durationMs: t.durationMs }));
+  }
+
+  /** What is in a public collection of artists, albums, or releases. */
+  async collection(mbid: string, maxAgeMs = FRESH_FOR_MS): Promise<MbListed> {
+    const id = encodeURIComponent(mbid);
+    const { 'entity-type': holds } = await this.get(`collection/${id}?fmt=json`, collectionSchema, maxAgeMs);
+    const listed: MbListed = { artists: [], groups: [], releases: [] };
+    const pages = async (read: (paging: string) => Promise<{ got: number; total: number }>) => {
+      for (let offset = 0; offset < MAX_COLLECTED; ) {
+        const { got, total } = await read(`limit=100&offset=${offset}&fmt=json`);
+        offset += got;
+        if (!got || offset >= total) return;
+      }
+    };
+    if (holds === 'artist') {
+      await pages(async (paging) => {
+        const page = await this.get(`artist?collection=${id}&${paging}`, artistBrowseSchema, maxAgeMs);
+        listed.artists.push(...page.artists.map((a) => ({ mbid: a.id, name: a.name })));
+        return { got: page.artists.length, total: page['artist-count'] };
+      });
+    } else if (holds === 'release_group' || holds === 'release-group') {
+      await pages(async (paging) => {
+        const page = await this.get(`release-group?collection=${id}&inc=artist-credits&${paging}`, browseSchema, maxAgeMs);
+        listed.groups.push(...page['release-groups']);
+        return { got: page['release-groups'].length, total: page['release-group-count'] };
+      });
+    } else if (holds === 'release') {
+      await pages(async (paging) => {
+        const page = await this.get(`release?collection=${id}&inc=release-groups+artist-credits&${paging}`, collectedReleasesSchema, maxAgeMs);
+        listed.groups.push(...page.releases.flatMap((r) => r['release-group'] ?? []));
+        return { got: page.releases.length, total: page['release-count'] };
+      });
+    } else {
+      throw new MusicBrainzUnusable('That collection holds something other than artists, albums, or releases.');
+    }
+    return listed;
+  }
+
+  /** The artists, albums, or releases that are part of a series, in its order. */
+  async series(mbid: string, maxAgeMs = FRESH_FOR_MS): Promise<MbListed> {
+    const path = `series/${encodeURIComponent(mbid)}?inc=artist-rels+release-group-rels+release-rels+artist-credits&fmt=json`;
+    const parts = ((await this.get(path, seriesSchema, maxAgeMs)).relations ?? []).filter((r) => r.type === 'part of');
+    return {
+      artists: parts.flatMap((p) => (p.artist ? [{ mbid: p.artist.id, name: p.artist.name }] : [])),
+      groups: parts.flatMap((p) => p.release_group ?? []),
+      releases: parts.flatMap((p) => p.release?.id ?? []),
+    };
+  }
+
+  /** The album each of these releases is an edition of, by release id. Ones MusicBrainz does not return are left out. */
+  async releaseGroupsOfReleases(releaseMbids: string[]): Promise<Map<string, MbReleaseGroup>> {
+    const found = new Map<string, MbReleaseGroup>();
+    for (const batch of batches(releaseMbids)) {
+      const query = encodeURIComponent(`reid:(${batch.join(' OR ')})`);
+      const result = await this.get(`release-group?query=${query}&limit=100&fmt=json`, groupsOfReleasesSchema);
+      for (const { releases, ...group } of result['release-groups']) {
+        for (const release of releases ?? []) if (batch.includes(release.id)) found.set(release.id, group);
+      }
+    }
+    return found;
   }
 
   private async searchFor(query: string, limit: number): Promise<MbArtistMatch[]> {

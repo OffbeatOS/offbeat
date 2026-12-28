@@ -74,6 +74,7 @@ offbeat/
       indexers/        where to search, backing off, and the check for new posts
       integrations/    one client per upstream service
       library/         library pages, artwork cache and image proxy, safe file paths
+      lists/           import lists: reading them, matching names, adding a few at a time
       listening/       plays and ListenBrainz submission
       music/           Offbeat's own library: metadata, scanning, importing, naming, acquisition
       notifications/   Discord and webhook channels
@@ -120,7 +121,7 @@ The MusicBrainz ID (MBID) is the join key across every service. Pages are routed
 
 **ListenBrainz (built in, no key).** The default source for discovery, so recommendations work with no API key. Similar artists come from the ListenBrainz Labs similarity data, keyed by MBID, so no name matching is needed. Users can add a ListenBrainz username in Settings, Account to weight seeds by their listening history (checked with `/1/user/<name>/listen-count` when saved).
 
-**Last.fm (optional, preferred when present).** An admin adds an API key in onboarding or Settings, Integrations; it is checked with Last.fm, stored encrypted, and only its last four characters reach the browser. When connected, Last.fm is the preferred source for similar artists and tags, alongside ListenBrainz. Users can add a Last.fm username in Settings, Account (checked with `user.getInfo`). Methods: `artist.getSimilar`, `artist.getTopTags`, `artist.getInfo`, `tag.getTopArtists`, `user.getTopArtists`. Paced at five requests per second.
+**Last.fm (optional, preferred when present).** An admin adds an API key in onboarding or Settings, Integrations; it is checked with Last.fm, stored encrypted, and only its last four characters reach the browser. When connected, Last.fm is the preferred source for similar artists and tags, alongside ListenBrainz. Users can add a Last.fm username in Settings, Account (checked with `user.getInfo`). Methods: `artist.getSimilar`, `artist.getTopTags`, `artist.getInfo`, `tag.getTopArtists`, `user.getTopArtists`, and for lists `user.getTopAlbums`, `user.getLovedTracks`, `tag.getTopAlbums`, and `chart.getTopArtists`. Paced at five requests per second.
 
 **Newznab indexers (optional).** Usenet indexers an admin adds in Settings, Integrations, each with a name, address, key, categories, and priority (`server/src/integrations/newznab`). Offbeat asks with `t=search`, and `t=caps` only to show an indexer's music categories. Newznab takes the key in the address, so no address, and no error that could hold one, is logged or shown, and an indexer's own words are shown with the key taken out. One request at a time per indexer, at most one a second. A download link to another server is refused when it leads to a link-local address. The list is stored encrypted as a whole.
 
@@ -222,6 +223,15 @@ Every 15 minutes (`server/src/indexers/new-posts.ts`), while Offbeat searches au
 - The posts of the last answer are remembered per source, so none is looked at twice. When the download client is down, its posts are looked at again next time, and so are torrents with too few seeders and releases that wait.
 - When more was posted than an indexer lists in one answer, the rest is not seen. The searches album by album still find it.
 
+## Lists
+
+Import lists (`server/src/lists/`) add artists and albums from Last.fm, ListenBrainz, MusicBrainz, an address, or typed text. Everything is in `settings`: the lists (encrypted, since an address can hold a token), the state of each one, the last 200 things added, and what is never added.
+
+- **Checks** (`lists.ts`). Every 5 minutes Offbeat sees which lists are due: daily or weekly, or an hour after a failure. One is checked at a time, at MusicBrainz's background priority. A check adds up to the list's own limit (5 unless changed) and looks up at most 40 new names; the rest waits for the next one. When a check started is saved first, so a restart never doubles it. Albums to search go into the same slow line as Wanted.
+- **Matching** (`matcher.ts`). Ids are used as they are. An artist's name has to match exactly, and when several share it, one needs 20 times the ListenBrainz listeners of the next, or to be both Last.fm's choice and the better known. Albums need the same certainty as files on disk. The rest is listed as not found, for a person to point out or leave out. Answers are kept for 14 days; a failed request is never taken for "not found".
+- **What is left alone.** Artists already in the library, anything on the Never added page, artists any user blocked in Discover, and an album a list added before that somebody stopped monitoring. Removing an artist or album puts it on the Never added page; adding it again by hand takes it off. When an album would make Offbeat look for more by an artist somebody stopped monitoring, the list suggests it instead of adding it.
+- **Addresses** (`address.ts`). Only http and https, 1 MB, 10 seconds, and three redirects, each checked like the first, and never from https to http. Link-local and cloud metadata addresses are refused; the local network is allowed, since that is where many lists live. Errors never repeat what was answered, and the browser only ever gets the host.
+
 ## Downloading
 
 `POST /albums/:mbid/download` (`server/src/downloads`) sends one of those releases to a download client. Automatic searches send theirs the same way.
@@ -318,6 +328,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET`, `PUT`, and `DELETE /settings/prowlarr`, `GET` and `POST /settings/download-clients`, `PUT` and `DELETE /settings/download-clients/:id`, `GET /albums/:mbid/releases`, `POST /albums/:mbid/download` (admins only)
 - `GET` and `POST /settings/indexers`, `PUT` and `DELETE /settings/indexers/:id`, `POST /settings/indexers/test` (admins only)
 - `GET` and `PUT /settings/release-rules` (admins only)
+- `GET` and `POST /settings/lists`, `PUT` and `DELETE /settings/lists/:id`, `POST /settings/lists/preview`, `POST /settings/lists/:id/check`, `POST /settings/lists/:id/suggestions`, `POST` and `DELETE /settings/lists/:id/not-found`, `GET` and `POST /settings/lists/exclusions`, `DELETE /settings/lists/exclusions/:mbid` (admins only)
 - `GET /artists/:mbid/preview?name=` and `GET /previews/:deezerTrackId/audio` (Stream permission)
 - `POST /plays` (Stream permission), `GET /plays` (the signed-in user's own)
 - `PUT` and `DELETE /account/listenbrainz-token`

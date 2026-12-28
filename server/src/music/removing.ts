@@ -72,6 +72,7 @@ export class Remover {
         else this.letGo(target, files);
         if (album) this.db.update(musicAlbums).set({ monitored: false }).where(eq(musicAlbums.id, album.id)).run();
         else this.db.delete(musicArtists).where(eq(musicArtists.id, artist.id)).run();
+        this.removed.noteForLists(target);
       });
       if (withFiles) await this.changes.tidy([...steps.flatMap((s) => (s.do === 'move' ? [path.dirname(s.from)] : [])), ...files.map((file) => path.dirname(file.path))]);
       return { files: files.length };

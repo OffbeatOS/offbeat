@@ -2,7 +2,9 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import { musicAlbums, musicArtists } from '../db/schema.js';
+import { Exclusions } from '../lists/exclusions.js';
 import type { SettingsStore } from '../settings/store.js';
+import type { MusicAlbum, MusicArtist } from './contracts.js';
 
 const KEY = 'library-removed';
 const removedSchema = z.object({
@@ -21,6 +23,12 @@ export class Removed {
     private readonly db: Db,
     private readonly settings: SettingsStore,
   ) {}
+
+  /** Somebody removed this, with its files or without, so no import list may add it again. */
+  noteForLists({ artist, album }: { artist: MusicArtist; album: MusicAlbum | null }) {
+    const item = album ? { kind: 'album' as const, mbid: album.mbid, name: album.title, artistName: artist.name } : { kind: 'artist' as const, mbid: artist.mbid, name: artist.name, artistName: null };
+    new Exclusions(this.settings).add({ ...item, reason: 'removed' });
+  }
 
   addArtist(mbid: string, albums: string[]) {
     const now = this.load();

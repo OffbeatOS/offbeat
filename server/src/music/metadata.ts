@@ -34,7 +34,7 @@ const EXTRAS_WAIT_MS = 1500;
 const COMPARED = 6;
 
 /** MusicBrainz's stand-ins ([unknown], [traditional], and so on), whose "discographies" are endless and mean nothing. */
-const STAND_INS = new Set([
+export const STAND_INS: ReadonlySet<string> = new Set([
   VARIOUS_ARTISTS,
   '125ec42a-7229-4250-afc5-e057484327fe',
   'eec63d3c-3b81-4ad4-b1e4-7c147d4d2b61',

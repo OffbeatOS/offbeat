@@ -153,6 +153,18 @@ export const routes: Routes = [
             loadComponent: () => import('./features/settings/releases-settings').then((m) => m.ReleasesSettings),
           },
           {
+            path: 'lists',
+            title: 'Lists',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/lists-settings').then((m) => m.ListsSettings),
+          },
+          {
+            path: 'lists/exclusions',
+            title: 'Never added',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/list-exclusions-settings').then((m) => m.ListExclusionsSettings),
+          },
+          {
             path: 'discovery',
             title: 'Discovery settings',
             loadComponent: () =>
