@@ -10,6 +10,7 @@ import { BOC, GEOGADDI, acquisitionApp, offer } from './acquisition-setup.js';
 import { WORLD } from './fake-catalog.js';
 import { seedAlbum } from './fake-music.js';
 import { type FakePost, NEWZNAB_KEY, refusal, startFakeNewznab } from './fake-newznab.js';
+import { NZBGET_LOGIN, startFakeNzbget } from './fake-nzbget.js';
 
 const cleanup: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -313,6 +314,23 @@ describe('the check for new posts', () => {
     await app.newPosts.check();
     expect(sab.state.jobs).toHaveLength(1);
     expect((await view()).newPosts.error).toBeNull();
+  });
+
+  it('sends a new post to the next download client when the first is down, and waits when all are', async () => {
+    const { app, db, one, sab, call, view } = await setup();
+    const nzbget = await startFakeNzbget();
+    cleanup.push(() => nzbget.close());
+    const body = { kind: 'nzbget', name: 'NZBGet', url: nzbget.url, ...NZBGET_LOGIN, category: 'music', priority: 2, enabled: true, pathMap: null };
+    expect((await call('POST', '/settings/download-clients', body)).statusCode).toBe(201);
+    seedAlbum(db, GEOGADDI);
+    one.state.results = news({ title: FLAC });
+    sab.state.down = nzbget.state.down = true;
+    await app.newPosts.check();
+    expect((await view()).newPosts.error).toContain('could not be sent to the download client');
+    nzbget.state.down = false;
+    await app.newPosts.check();
+    expect(nzbget.state.queue.map((item) => item.NZBName)).toEqual([FLAC]);
+    expect(sab.state.added).toBe(0);
   });
 
   it('leaves results somebody is looking at as they are', async () => {

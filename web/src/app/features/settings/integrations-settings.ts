@@ -1,13 +1,13 @@
 import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { IndexersView, LastfmSettingsView, ProwlarrSettingsView, SabnzbdSettingsView } from '@offbeat/shared';
+import type { DownloadClientsView, IndexersView, LastfmSettingsView, ProwlarrSettingsView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { Icon } from '../../shared/icon/icon';
 import { SettingsSection } from './settings-section';
 
 /**
  * Integrations list (settings mockup). Indexers or Prowlarr find
- * music, and SABnzbd downloads it; Last.fm is optional; ListenBrainz needs no setup. The others in
+ * music, and a download client gets it; Last.fm is optional; ListenBrainz needs no setup. The others in
  * the mockup arrive with the phases that use them.
  */
 @Component({
@@ -111,7 +111,7 @@ import { SettingsSection } from './settings-section';
   template: `
     <ob-settings-section
       heading="Integrations"
-      description="An indexer or Prowlarr finds music, and SABnzbd downloads it. Everything here is optional."
+      description="An indexer or Prowlarr finds music, and a download client downloads it. Everything here is optional."
     >
       @if (error()) {
         <p class="error" role="alert">{{ error() }}</p>
@@ -144,16 +144,16 @@ import { SettingsSection } from './settings-section';
           }
         </div>
         <div class="row">
-          <div class="mark" aria-hidden="true">S</div>
+          <div class="mark" aria-hidden="true">D</div>
           <div class="about">
-            <span class="name">SABnzbd</span>
-            <span class="desc">Downloads music: Offbeat sends it what it found, then imports the files</span>
+            <span class="name">Download clients</span>
+            <span class="desc">SABnzbd or NZBGet. They download what Offbeat found, then Offbeat imports the files</span>
           </div>
-          @if (sabnzbd()?.configured) {
+          @if (clients()?.length) {
             <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
-            <a class="configure" routerLink="sabnzbd">Configure</a>
+            <a class="configure" routerLink="download-clients">Configure</a>
           } @else if (loaded()) {
-            <a class="connect" routerLink="sabnzbd">Connect</a>
+            <a class="connect" routerLink="download-clients">Connect</a>
           }
         </div>
         <div class="row">
@@ -190,21 +190,21 @@ export class IntegrationsSettings implements OnInit {
   protected readonly prowlarr = signal<ProwlarrSettingsView | null>(null);
   /** How many are added in Offbeat. */
   protected readonly indexers = signal(0);
-  protected readonly sabnzbd = signal<SabnzbdSettingsView | null>(null);
+  protected readonly clients = signal<DownloadClientsView['clients'] | null>(null);
   protected readonly loaded = signal(false);
   protected readonly error = signal('');
 
   async ngOnInit() {
     try {
-      const [lastfm, prowlarr, sabnzbd, indexers] = await Promise.all([
+      const [lastfm, prowlarr, downloads, indexers] = await Promise.all([
         this.api.get<LastfmSettingsView>('settings/lastfm'),
         this.api.get<ProwlarrSettingsView>('settings/prowlarr'),
-        this.api.get<SabnzbdSettingsView>('settings/sabnzbd'),
+        this.api.get<DownloadClientsView>('settings/download-clients'),
         this.api.get<IndexersView>('settings/indexers'),
       ]);
       this.lastfm.set(lastfm);
       this.prowlarr.set(prowlarr);
-      this.sabnzbd.set(sabnzbd);
+      this.clients.set(downloads.clients);
       this.indexers.set(indexers.indexers.length);
     } catch (error) {
       this.error.set(error instanceof ApiError ? error.message : 'Could not load integrations');

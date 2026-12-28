@@ -20,10 +20,10 @@ Offbeat is pre-1.0. Security fixes go into the latest release only, so please st
 Especially interesting:
 
 - Authentication or session bypass, including through `BASE_URL`, reverse-proxy headers, or local network auto-login
-- Anything that exposes stored credentials (Prowlarr, indexer, SABnzbd, and Last.fm keys, tokens, and secrets) to a browser, a log, or another host
+- Anything that exposes stored credentials (Prowlarr, indexer, download client, and Last.fm keys, tokens, and secrets) to a browser, a log, or another host
 - Making the image proxy, previews, or notifications fetch arbitrary URLs, or reach cloud metadata addresses
 - Streaming reading a file outside the music folders, or without the Stream permission
 - Cross-site request forgery or scripting
 - Scanning, importing, or recycling reading, writing, moving, or deleting files outside the music, downloads, and recycle folders, including through crafted file names, tags, or links
 
-Out of scope: problems in Prowlarr, SABnzbd, MusicBrainz, or other upstream services themselves, and attacks that need someone who is already an Offbeat admin.
+Out of scope: problems in Prowlarr, SABnzbd, NZBGet, MusicBrainz, or other upstream services themselves, and attacks that need someone who is already an Offbeat admin.

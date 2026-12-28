@@ -1,14 +1,16 @@
-import { ChangeDetectionStrategy, Component, computed, output, signal } from '@angular/core';
-import type { IndexersView } from '@offbeat/shared';
+import { ChangeDetectionStrategy, Component, type OnInit, computed, inject, output, signal } from '@angular/core';
+import type { DownloadClientsView, IndexersView } from '@offbeat/shared';
+import { Api, ApiError } from '../../core/api';
+import { Icon } from '../../shared/icon/icon';
+import { DownloadClientForm } from '../download-clients/download-client-form';
 import { IndexerList } from '../indexers/indexer-list';
 import { ProwlarrForm } from '../prowlarr/prowlarr-form';
-import { SabnzbdForm } from '../sabnzbd/sabnzbd-form';
 import { stepStyles } from './step-styles';
 
-/** Optional step: Prowlarr or indexers find music, SABnzbd downloads it. */
+/** Optional step: Prowlarr or indexers find music, SABnzbd or NZBGet downloads it. */
 @Component({
   selector: 'ob-downloads-step',
-  imports: [IndexerList, ProwlarrForm, SabnzbdForm],
+  imports: [DownloadClientForm, Icon, IndexerList, ProwlarrForm],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     stepStyles,
@@ -32,13 +34,27 @@ import { stepStyles } from './step-styles';
         line-height: 1.5;
         color: var(--text-3);
       }
+
+      .connected {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--text-2);
+      }
+
+      .error {
+        font-size: 13px;
+        color: var(--status-failed);
+      }
     `,
   ],
   template: `
     <div class="intro">
       <h1>Downloads</h1>
       <p>
-        Optional. With somewhere to search and SABnzbd, Offbeat finds and downloads the music you add. Without them you can
+        Optional. With somewhere to search and a download client, Offbeat finds and downloads the music you add. Without them you can
         still scan, browse, and play what you have. All of it can be set up later in Settings, Integrations.
       </p>
     </div>
@@ -58,13 +74,27 @@ import { stepStyles } from './step-styles';
     </section>
     <section>
       <div>
-        <h2>SABnzbd</h2>
-        <p class="about">
-          Downloads from Usenet. Offbeat needs to open the folder SABnzbd puts finished downloads in, so mount it in both.
-          If they see it at different paths, say so in Settings, Library afterwards.
-        </p>
+        <h2>Download client</h2>
+        <p class="about">SABnzbd or NZBGet. It downloads from Usenet, and Offbeat imports the finished files.</p>
       </div>
-      <ob-sabnzbd-form submitLabel="Connect SABnzbd" [allowDisconnect]="false" [quiet]="true" (changed)="sabnzbd.set($event.configured)" />
+      @if (downloads(); as v) {
+        @if (v.clients.length) {
+          @for (client of v.clients; track client.id) {
+            <span class="connected" role="status">
+              <ob-icon name="check" [size]="14" [strokeWidth]="2.6" />{{ client.name }} is connected
+            </span>
+          }
+        } @else {
+          <ob-download-client-form
+            submitLabel="Connect Download Client"
+            [simple]="true"
+            [suggestedPathMap]="v.suggestedPathMap"
+            (saved)="downloads.set($event)"
+          />
+        }
+      } @else if (error()) {
+        <p class="error" role="alert">{{ error() }}</p>
+      }
     </section>
     <div class="actions">
       <span></span>
@@ -74,12 +104,22 @@ import { stepStyles } from './step-styles';
     </div>
   `,
 })
-export class DownloadsStep {
+export class DownloadsStep implements OnInit {
+  private readonly api = inject(Api);
   readonly done = output();
   protected readonly prowlarr = signal(false);
   protected readonly indexers = signal(false);
-  protected readonly sabnzbd = signal(false);
-  protected readonly ready = computed(() => (this.prowlarr() || this.indexers()) && this.sabnzbd());
+  protected readonly downloads = signal<DownloadClientsView | null>(null);
+  protected readonly error = signal('');
+  protected readonly ready = computed(() => (this.prowlarr() || this.indexers()) && !!this.downloads()?.clients.length);
+
+  async ngOnInit() {
+    try {
+      this.downloads.set(await this.api.get<DownloadClientsView>('settings/download-clients'));
+    } catch (error) {
+      this.error.set(error instanceof ApiError ? error.message : 'Could not load the download clients');
+    }
+  }
 
   protected hasActive(view: IndexersView): boolean {
     return view.indexers.some((indexer) => indexer.enabled);

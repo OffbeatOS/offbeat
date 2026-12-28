@@ -20,6 +20,6 @@ services:
       # access to it. Add it as /music when Offbeat asks for a music folder.
       - /path/to/music:/music
       # Where SABnzbd puts finished downloads. Give SABnzbd the same folder at the
-      # same path, or tell Offbeat where SABnzbd sees it in Settings, Library.
+      # same path, or enter both paths in Settings, Integrations, Download clients.
       # Keep it separate from the music folder.
       - /path/to/downloads:/downloads

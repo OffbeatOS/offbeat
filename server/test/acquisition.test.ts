@@ -75,7 +75,7 @@ describe('searching for albums', () => {
     sab.state.refuse = true;
     app.acquisition.search([id]);
     await app.acquisition.idle();
-    expect(db.select().from(releaseBlocklist).all()).toMatchObject([{ albumMbid: GEOGADDI, reason: 'SABnzbd would not take it' }]);
+    expect(db.select().from(releaseBlocklist).all()).toMatchObject([{ albumMbid: GEOGADDI, reason: 'The download client would not take it' }]);
   });
 
   it('stops everything when Prowlarr is down, says so, and does not count it as a search', async () => {
@@ -213,7 +213,7 @@ describe('after a failed download', () => {
       if (sab.state.jobs.some((j) => !j.finished)) fail();
       await poll();
     }
-    expect(sab.state.jobs).toHaveLength(4);
+    expect(sab.state.added).toBe(4);
     const failed = db.select().from(releaseBlocklist).all();
     expect(new Set(failed.map((r) => r.releaseId)).size).toBe(4);
     expect(failed[0]).toMatchObject({ reason: 'Aborted, cannot be completed' });
@@ -228,13 +228,13 @@ describe('after a failed download', () => {
     await start();
     fail();
     await poll();
-    expect(sab.state.jobs).toHaveLength(1);
+    expect(sab.state.added).toBe(1);
     seedAlbum(db, GEOGADDI);
     db.delete(downloads).run();
     db.delete(releaseBlocklist).run();
     await start();
     fail();
     await poll();
-    expect(sab.state.jobs).toHaveLength(3);
+    expect(sab.state.added).toBe(3);
   });
 });

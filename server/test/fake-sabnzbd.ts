@@ -20,8 +20,7 @@ export interface FakeJob {
 
 /** A stand-in for SABnzbd: takes NZB files and keeps them where the test puts them. */
 export async function startFakeSabnzbd(port = 0) {
-  const state = { jobs: [] as FakeJob[], addresses: [] as string[], paused: false, down: false, refuse: false, stall: false };
-  let added = 0;
+  const state = { jobs: [] as FakeJob[], /** Every NZB taken so far. */ added: 0, /** History deletes asked to take files along. */ filesDeleted: 0, addresses: [] as string[], paused: false, down: false, refuse: false, stall: false };
   const server = createServer((req, res) => {
     void (async () => {
       const chunks: Buffer[] = [];
@@ -42,7 +41,7 @@ export async function startFakeSabnzbd(port = 0) {
           return void send(200, { categories: ['*', 'movies', 'music'] });
         case 'addfile': {
           if (state.refuse) return void send(200, { status: false, nzo_ids: [] });
-          const id = `SABnzbd_nzo_${++added}`;
+          const id = `SABnzbd_nzo_${++state.added}`;
           const nzb = await (form.get('name') as File).text();
           state.jobs.push({ id, name: get('nzbname'), category: get('cat'), nzb, status: 'Downloading', mb: 400, mbleft: 400 });
           return void send(200, { status: true, nzo_ids: [id] });
@@ -68,6 +67,7 @@ export async function startFakeSabnzbd(port = 0) {
           });
         case 'history':
           if (get('name') === 'delete') {
+            if (get('del_files') === '1') state.filesDeleted++;
             state.jobs = state.jobs.filter((j) => !j.finished || j.id !== get('value'));
             return void send(200, { status: true });
           }

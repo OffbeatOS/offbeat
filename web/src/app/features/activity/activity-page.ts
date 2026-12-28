@@ -41,6 +41,9 @@ export class ActivityPage {
   /** Which button started what `busy` is about. */
   protected readonly running = signal<'retry' | 'import' | 'remove' | null>(null);
   protected readonly confirmCancel = signal<string | null>(null);
+  /** The item asking whether its files go too, and what was ticked. */
+  protected readonly dismissing = signal<string | null>(null);
+  protected readonly deleteFiles = signal(false);
   protected readonly errors = signal<ReadonlyMap<string, string>>(new Map());
   protected readonly expanded = signal<ReadonlySet<string>>(new Set());
 
@@ -96,9 +99,19 @@ export class ActivityPage {
     await this.run('import', item.id, () => this.store.importAnyway(item.id));
   }
 
-  /** Clears a failed download from the list; there is nothing left to stop. */
+  /**
+   * Clears a failed or blocked download from the list; there is nothing left to stop. With files
+   * still there, it asks about those first. Never ticked beforehand.
+   */
   protected async dismiss(item: ActivityItem) {
-    await this.run('remove', item.id, () => this.store.cancel(item.id));
+    if (item.canDeleteFiles && this.dismissing() !== item.id) {
+      this.deleteFiles.set(false);
+      this.dismissing.set(item.id);
+      return;
+    }
+    const deleteFiles = !!item.canDeleteFiles && this.deleteFiles();
+    await this.run('remove', item.id, () => this.store.cancel(item.id, deleteFiles ? { deleteFiles } : {}));
+    if (!this.errors().has(item.id)) this.dismissing.set(null);
   }
 
   /** First click asks, second click removes the download. */

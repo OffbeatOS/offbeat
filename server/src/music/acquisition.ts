@@ -9,7 +9,7 @@ import type { Download, Downloads } from '../downloads/downloads.js';
 import type { Finder } from '../finder/finder.js';
 import { IndexerError } from '../indexers/source.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
-import { SabnzbdError, SabnzbdRefused } from '../integrations/sabnzbd/client.js';
+import { DownloadClientError, DownloadRefused } from '../downloads/client.js';
 import type { SettingsStore } from '../settings/store.js';
 import { judgedBy, onDisk } from './album-files.js';
 import type { Acquisition, MusicAlbum } from './contracts.js';
@@ -41,9 +41,9 @@ export interface AcquisitionOptions {
 const NEW_RELEASE_MS = 14 * DAY_MS;
 /** After this many failed downloads of one album in a day, only a person or the schedule tries again. */
 const MAX_FAILURES_A_DAY = 4;
-/** Releases tried in one search, when an indexer or SABnzbd refuses the best one. */
+/** Releases tried in one search, when an indexer or a download client refuses the best one. */
 const MAX_TRIES = 3;
-/** The schedule waits this long after the indexers, SABnzbd, or MusicBrainz could not be reached. */
+/** The schedule waits this long after the indexers, the download clients, or MusicBrainz could not be reached. */
 const PAUSE_MS = 30 * MINUTE_MS;
 /** An album whose search went wrong for another reason is left alone this long. */
 const SKIP_MS = 6 * 60 * MINUTE_MS;
@@ -120,7 +120,7 @@ export class AlbumSearches implements Acquisition {
     this.wakeUp?.();
   }
 
-  /** Why the last search could not reach the indexers or SABnzbd, until the schedule may try again. */
+  /** Why the last search could not reach the indexers or the download clients, until the schedule may try again. */
   get error(): string | null {
     return this.failure && Date.now() - this.failure.at < PAUSE_MS ? this.failure.message : null;
   }
@@ -381,7 +381,7 @@ export class AlbumSearches implements Acquisition {
       this.note(id, nothing && [nothing, ...problems.slice(0, 2)].join(' '));
     } catch (error) {
       // Not the album's fault, so this search should not lengthen its wait.
-      if (error instanceof SabnzbdError) this.searched(id, album.searchedAt);
+      if (error instanceof DownloadClientError) this.searched(id, album.searchedAt);
       throw error;
     }
     return true;
@@ -421,8 +421,8 @@ export class AlbumSearches implements Acquisition {
         await this.downloads.start(album.mbid, release.id, null, { automatic: true });
         return null;
       } catch (error) {
-        if (error instanceof SabnzbdRefused) {
-          this.downloads.blocklist({ albumMbid: album.mbid, releaseId: release.id, releaseTitle: release.title }, 'SABnzbd would not take it');
+        if (error instanceof DownloadRefused) {
+          this.downloads.blocklist({ albumMbid: album.mbid, releaseId: release.id, releaseTitle: release.title }, 'The download client would not take it');
         } else if (!(error instanceof IndexerError)) throw error;
         refusals.push((error as Error).message);
         // An indexer's refusal is often a daily limit, so that release may be fine another day.
@@ -453,7 +453,7 @@ export class AlbumSearches implements Acquisition {
   private trouble(id: number, error: unknown): boolean {
     const note = troubleNote(error);
     this.note(id, note);
-    if (error instanceof IndexerError || error instanceof SabnzbdError) {
+    if (error instanceof IndexerError || error instanceof DownloadClientError) {
       // Whoever asked for the others would otherwise never hear that nothing happened.
       for (const [waiting, reason] of this.queue) if (reason === 'asked') this.note(waiting, note);
       // The rest would run into the same, slowly. The schedule finds them again later.
@@ -497,7 +497,7 @@ export class AlbumSearches implements Acquisition {
 /** Without the message of an indexer or download client that cannot be reached, which can hold its address. */
 function troubleNote(error: unknown): string {
   if (error instanceof IndexerError) return 'Could not search, because the indexers did not answer properly. An admin can check them in Settings, Integrations.';
-  if (error instanceof SabnzbdError) return 'A release was found, but the download client did not answer. An admin can check it in Settings, Integrations.';
+  if (error instanceof DownloadClientError) return 'A release was found, but the download client did not answer. An admin can check it in Settings, Integrations.';
   if (error instanceof MusicBrainzError || error instanceof HttpError) return `Could not search. ${error.message}`;
   return 'The search went wrong. The server logs say more.';
 }

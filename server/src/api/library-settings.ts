@@ -7,16 +7,14 @@ import path from 'node:path';
 import { z } from 'zod';
 import { musicFiles } from '../db/schema.js';
 import { namingExample, templateProblem } from '../music/naming.js';
-import { libraryOptionsChangeSchema, loadDownloadPath, loadLibraryOptions, saveDownloadPath, saveLibraryOptions } from '../music/options.js';
-import { isInside, isSame, overlaps, reasonFor, trimSlashes } from '../music/paths.js';
-import { FolderProblem, isSystemFolder, resolved } from '../music/root-folders.js';
+import { libraryOptionsChangeSchema, loadLibraryOptions, saveLibraryOptions } from '../music/options.js';
+import { isInside, isSame, reasonFor, trimSlashes } from '../music/paths.js';
+import { FolderProblem, type RootFolders, isSystemFolder, resolved } from '../music/root-folders.js';
 import { parseStoredTags } from '../music/tags.js';
 import { HttpError, parse } from './errors.js';
 
-const pathText = z.string().trim().min(1).max(1024);
 const saveBody = z.object({
   options: libraryOptionsChangeSchema.optional(),
-  downloadPath: z.object({ remote: pathText, local: pathText }).nullable().optional(),
 });
 const folderBody = z.object({ path: z.string().max(1024) });
 const folderParams = z.object({ id: z.coerce.number().int().positive() });
@@ -30,7 +28,6 @@ export const librarySettingsRoutes: FastifyPluginAsync = async (app) => {
     return {
       options,
       rootFolders: await app.fileStore.folders.view(),
-      downloadPath: loadDownloadPath(app.settings),
       scan: app.fileStore.scanStatus(),
       namingExample: namingExample(options.naming),
     };
@@ -39,7 +36,7 @@ export const librarySettingsRoutes: FastifyPluginAsync = async (app) => {
   app.get('/settings/library', admin, view);
 
   app.put('/settings/library', admin, async (request): Promise<LibrarySettingsView> => {
-    const { options, downloadPath } = parse(saveBody, request.body);
+    const { options } = parse(saveBody, request.body);
     // Everything is checked before anything is saved.
     const change = { ...options };
     if (change.naming !== undefined) {
@@ -49,10 +46,8 @@ export const librarySettingsRoutes: FastifyPluginAsync = async (app) => {
     }
     if (change.qualities) change.qualities = [...new Set(change.qualities)];
     if (change.recycleFolder !== undefined) change.recycleFolder = await recycleFolder(change.recycleFolder);
-    const download = downloadPath ? await downloadFolder(downloadPath) : downloadPath;
 
     if (options) saveLibraryOptions(app.settings, { ...loadLibraryOptions(app.settings), ...change });
-    if (download !== undefined) saveDownloadPath(app.settings, download);
     return view();
   });
 
@@ -96,12 +91,10 @@ export const librarySettingsRoutes: FastifyPluginAsync = async (app) => {
       }),
   );
 
-  const isOurs = async (folder: string) => isSystemFolder(folder, await Promise.all(app.fileStore.folders.own().map(resolved)));
-
   /** Null (or empty) goes back to a folder inside each music folder. */
   async function recycleFolder(input: string | null): Promise<string | null> {
     if (!input?.trim()) return null;
-    const folder = await usableFolder(input, 'The recycle folder');
+    const folder = await usableFolder(app.fileStore.folders, input, 'The recycle folder');
     const real = await resolved(folder);
     for (const root of app.fileStore.folders.list()) {
       const realRoot = await resolved(root.path);
@@ -114,30 +107,18 @@ export const librarySettingsRoutes: FastifyPluginAsync = async (app) => {
     }
     return folder;
   }
-
-  async function downloadFolder({ remote, local }: { remote: string; local: string }): Promise<{ remote: string; local: string }> {
-    if (!/^(\/|[a-z]:[\\/]|\\\\)/i.test(remote) || /^(\/+|[a-z]:[\\/]*)$/i.test(remote)) {
-      throw new HttpError(400, "Enter the full path of SABnzbd's completed downloads folder, as SABnzbd sees it (for example /downloads/complete).");
-    }
-    const folder = await usableFolder(local, 'The downloads folder');
-    const real = await resolved(folder);
-    for (const root of app.fileStore.folders.list()) {
-      if (overlaps(real, await resolved(root.path))) {
-        throw new HttpError(400, `Finished downloads and music need separate folders, and neither can be inside the other. ${root.path} is a music folder.`);
-      }
-    }
-    return { remote: trimSlashes(remote), local: folder };
-  }
-
-  async function usableFolder(input: string, what: string): Promise<string> {
-    if (!path.isAbsolute(input.trim()) || input.includes('\0')) throw new HttpError(400, `${what} needs a full path, as Offbeat sees it.`);
-    const folder = trimSlashes(path.resolve(input.trim()));
-    try {
-      await (await opendir(folder)).close();
-    } catch (error) {
-      throw new HttpError(400, `${what} ${folder} cannot be used. ${reasonFor(error)}`);
-    }
-    if ((await isOurs(folder)) || (await isOurs(await resolved(folder)))) throw new HttpError(400, `${what} cannot be ${folder}, because it belongs to the system.`);
-    return folder;
-  }
 };
+
+/** A folder that exists and does not belong to the system, or a 400 that says what is wrong with it. */
+export async function usableFolder(folders: RootFolders, input: string, what: string): Promise<string> {
+  if (!path.isAbsolute(input.trim()) || input.includes('\0')) throw new HttpError(400, `${what} needs a full path, as Offbeat sees it.`);
+  const folder = trimSlashes(path.resolve(input.trim()));
+  try {
+    await (await opendir(folder)).close();
+  } catch (error) {
+    throw new HttpError(400, `${what} ${folder} cannot be used. ${reasonFor(error)}`);
+  }
+  const own = await Promise.all(folders.own().map(resolved));
+  if (isSystemFolder(folder, own) || isSystemFolder(await resolved(folder), own)) throw new HttpError(400, `${what} cannot be ${folder}, because it belongs to the system.`);
+  return folder;
+}

@@ -4,15 +4,17 @@ import type { ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { NotFound } from '../activity/activity.js';
 import { MusicBrainzError } from '../integrations/musicbrainz/client.js';
-import { SabnzbdError } from '../integrations/sabnzbd/client.js';
+import { DownloadClientError } from '../downloads/client.js';
 import { HttpError, parse } from './errors.js';
 
 const itemParams = z.object({ id: z.string().regex(/^(add|search|download):[A-Za-z0-9-]{1,64}$/, 'not an activity id') });
+/** `deleteFiles`: what a blocked download downloaded goes too. Never assumed. */
+const removeBody = z.object({ deleteFiles: z.boolean().default(false) });
 const HEARTBEAT_MS = 25_000;
 
 /**
  * Activity for every signed-in user. Browsers keep one Server-Sent Events
- * stream open instead of polling; the server polls SABnzbd once for everyone.
+ * stream open instead of polling; the server polls the download clients once for everyone.
  */
 export const activityRoutes: FastifyPluginAsync = async (app) => {
   const streams = new Set<ServerResponse>();
@@ -68,7 +70,8 @@ export const activityRoutes: FastifyPluginAsync = async (app) => {
 
   app.delete('/activity/:id', { config: { permission: 'delete' } }, async (request, reply) => {
     const { id } = parse(itemParams, request.params);
-    await guard(() => app.activity.cancel(id));
+    const { deleteFiles } = parse(removeBody, request.body ?? {});
+    await guard(() => app.activity.cancel(id, { deleteFiles }));
     return reply.code(202).send({ removed: true });
   });
 };
@@ -78,7 +81,7 @@ async function guard(run: () => Promise<void>) {
     await run();
   } catch (error) {
     if (error instanceof NotFound) throw new HttpError(404, 'That item is no longer in Activity');
-    if (error instanceof SabnzbdError) throw new HttpError(422, error.message);
+    if (error instanceof DownloadClientError) throw new HttpError(422, error.message);
     if (error instanceof MusicBrainzError) throw new HttpError(503, error.message);
     throw error;
   }

@@ -129,11 +129,12 @@ export const routes: Routes = [
             loadComponent: () => import('./features/settings/indexers-settings').then((m) => m.IndexersSettings),
           },
           {
-            path: 'integrations/sabnzbd',
-            title: 'SABnzbd settings',
+            path: 'integrations/download-clients',
+            title: 'Download clients',
             canActivate: [adminGuard],
-            loadComponent: () => import('./features/settings/sabnzbd-settings').then((m) => m.SabnzbdSettings),
+            loadComponent: () => import('./features/settings/download-clients-settings').then((m) => m.DownloadClientsSettings),
           },
+          { path: 'integrations/sabnzbd', redirectTo: 'integrations/download-clients' },
           {
             path: 'integrations/lastfm',
             title: 'Last.fm settings',
