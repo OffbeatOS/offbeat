@@ -11,3 +11,4 @@ export * from './notifications.js';
 export * from './music-files.js';
 export * from './finder.js';
 export * from './downloads.js';
+export * from './music.js';

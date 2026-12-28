@@ -255,13 +255,18 @@ export const downloads = sqliteTable(
     indexer: text('indexer').notNull(),
     quality: text('quality').notNull(),
     /**
-     * `removed`: taken out of the download client. `imported`: in the library.
+     * `completed`: downloaded, waiting to be imported. `blocked`: downloaded, but it could not be
+     * imported by itself (see `error`). `removed`: taken out of the download client. `imported`: in the library.
      * `dismissed`: failed, and someone has seen it or tried another release.
      */
-    status: text('status', { enum: ['active', 'completed', 'failed', 'removed', 'imported', 'dismissed'] })
+    status: text('status', { enum: ['active', 'completed', 'blocked', 'failed', 'removed', 'imported', 'dismissed'] })
       .notNull()
       .default('active'),
-    /** The download client's reason for a failure. */
+    /** FoundRelease id, for the blocklist. */
+    releaseId: text('release_id').notNull().default(''),
+    /** Picked by Offbeat itself, not by a person. */
+    automatic: integer('automatic', { mode: 'boolean' }).notNull().default(false),
+    /** Why it failed or could not be imported. */
     error: text('error'),
     /** Where the finished files are, as the download client sees the path. */
     path: text('path'),
@@ -274,4 +279,134 @@ export const downloads = sqliteTable(
     finishedAt: integer('finished_at', { mode: 'timestamp' }),
   },
   (table) => [index('downloads_status_idx').on(table.status), index('downloads_job_idx').on(table.jobId)],
+);
+
+// Offbeat's own library -------------------------------------------------------
+
+/** Folders the library lives in, as Offbeat sees them. */
+export const rootFolders = sqliteTable('root_folders', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  path: text('path').notNull().unique(),
+});
+
+/** Artists in the library, whether or not they have files yet. */
+export const musicArtists = sqliteTable('music_artists', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  mbid: text('mbid').notNull().unique(),
+  name: text('name').notNull(),
+  sortName: text('sort_name').notNull(),
+  disambiguation: text('disambiguation'),
+  overview: text('overview'),
+  /** JSON array. */
+  genres: text('genres').notNull().default('[]'),
+  /** Public artwork addresses, fetched through the image proxy. */
+  imageUrl: text('image_url'),
+  bannerUrl: text('banner_url'),
+  /** Where new files go; null until the first import picks a folder. */
+  path: text('path'),
+  monitored: integer('monitored', { mode: 'boolean' }).notNull(),
+  /** Whether releases that appear later are monitored too. */
+  monitorNew: integer('monitor_new', { mode: 'boolean' }).notNull().default(true),
+  addedAt: integer('added_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+  /** Last successful metadata refresh; null until the first. */
+  refreshedAt: integer('refreshed_at', { mode: 'timestamp' }),
+});
+
+export const musicAlbums = sqliteTable(
+  'music_albums',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    artistId: integer('artist_id').notNull().references(() => musicArtists.id, { onDelete: 'cascade' }),
+    /** Release group MBID. */
+    mbid: text('mbid').notNull().unique(),
+    title: text('title').notNull(),
+    /** MusicBrainz primary type, and a JSON array of secondary ones. */
+    type: text('type'),
+    secondaryTypes: text('secondary_types').notNull().default('[]'),
+    /** YYYY, YYYY-MM, or YYYY-MM-DD, as MusicBrainz has it. */
+    releaseDate: text('release_date'),
+    /** The edition whose track list is in `music_tracks`; null until tracks are loaded. */
+    releaseMbid: text('release_mbid'),
+    monitored: integer('monitored', { mode: 'boolean' }).notNull(),
+    addedAt: integer('added_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+    /** Last automatic search of the indexers. */
+    searchedAt: integer('searched_at', { mode: 'timestamp' }),
+  },
+  (table) => [index('music_albums_artist_idx').on(table.artistId)],
+);
+
+/** One audio file in a root folder. Its id is what `/stream/:trackFileId` and `plays` use. */
+export const musicFiles = sqliteTable(
+  'music_files',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    artistId: integer('artist_id').references(() => musicArtists.id, { onDelete: 'set null' }),
+    /** Null when the file could not be matched to an album. */
+    albumId: integer('album_id').references(() => musicAlbums.id, { onDelete: 'set null' }),
+    path: text('path').notNull().unique(),
+    size: integer('size').notNull(),
+    /** Milliseconds, to notice changes without reading tags again. */
+    modifiedAt: integer('modified_at').notNull(),
+    /** A ReleaseQuality. */
+    quality: text('quality').notNull().default('unknown'),
+    codec: text('codec'),
+    bitrate: integer('bitrate'),
+    sampleRate: integer('sample_rate'),
+    bitDepth: integer('bit_depth'),
+    channels: integer('channels'),
+    /** What its tags say (JSON), for matching and for showing files that did not match. */
+    tags: text('tags').notNull().default('{}'),
+    addedAt: integer('added_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+  },
+  (table) => [index('music_files_album_idx').on(table.albumId)],
+);
+
+export const musicTracks = sqliteTable(
+  'music_tracks',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    albumId: integer('album_id').notNull().references(() => musicAlbums.id, { onDelete: 'cascade' }),
+    recordingMbid: text('recording_mbid'),
+    title: text('title').notNull(),
+    medium: integer('medium').notNull().default(1),
+    /** Order on the medium, from 1. */
+    position: integer('position').notNull(),
+    /** As printed, for example A1. */
+    number: text('number').notNull(),
+    durationMs: integer('duration_ms'),
+    fileId: integer('file_id').references(() => musicFiles.id, { onDelete: 'set null' }),
+  },
+  (table) => [index('music_tracks_album_idx').on(table.albumId), index('music_tracks_file_idx').on(table.fileId)],
+);
+
+/** What happened to albums, for Activity and notifications. */
+export const musicHistory = sqliteTable(
+  'music_history',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    event: text('event', { enum: ['grabbed', 'imported', 'upgraded', 'failed'] }).notNull(),
+    albumMbid: text('album_mbid').notNull(),
+    albumTitle: text('album_title').notNull(),
+    artistMbid: text('artist_mbid').notNull(),
+    artistName: text('artist_name').notNull(),
+    downloadId: integer('download_id').references(() => downloads.id, { onDelete: 'set null' }),
+    detail: text('detail'),
+    at: integer('at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+  },
+  (table) => [index('music_history_at_idx').on(table.at)],
+);
+
+/** Releases that failed, so automatic searches never pick them again. */
+export const releaseBlocklist = sqliteTable(
+  'release_blocklist',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    albumMbid: text('album_mbid').notNull(),
+    /** FoundRelease id. */
+    releaseId: text('release_id').notNull(),
+    releaseTitle: text('release_title').notNull(),
+    reason: text('reason').notNull(),
+    at: integer('at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+  },
+  (table) => [uniqueIndex('release_blocklist_key').on(table.albumMbid, table.releaseId)],
 );
