@@ -154,6 +154,12 @@ async function fill(file: FileHandle, buffer: Buffer, position: number): Promise
 }
 
 /**
+ * A time to give a file, in seconds, so that it reads back as the same millisecond. Aimed at the
+ * middle of it: Linux rounds down what it is given, which often lands in the millisecond before.
+ */
+export const sameMillisecond = (ms: number) => (Math.trunc(ms) + 0.5) / 1000;
+
+/**
  * Moves a file to exactly this name, on another disk too, never replacing
  * anything (EEXIST then). The original goes only once the copy is checked.
  */
@@ -166,13 +172,13 @@ export async function moveExact(from: string, to: string): Promise<void> {
   }
   if (await exists(to)) throw Object.assign(new Error(`${to} is already there`), { code: 'EEXIST' });
   await clearTemps(path.dirname(to));
-  const { atime, mtime } = await lstat(from);
+  const { atime, mtimeMs } = await lstat(from);
   const temp = await copyToTemp(from, path.dirname(to));
   try {
     // The original is deleted after this, so its size alone does not prove the copy.
     if (!(await sameContent(from, temp))) throw new IncompleteCopy(`${path.basename(from)} did not copy completely`);
     // A moved file keeps its time, so a scan still knows it. Not every disk allows it, and nothing depends on it.
-    await utimes(temp, atime, mtime).catch(() => undefined);
+    await utimes(temp, atime, sameMillisecond(mtimeMs)).catch(() => undefined);
     await renameNew(temp, to);
   } catch (error) {
     await rm(temp, { force: true }).catch(() => undefined);

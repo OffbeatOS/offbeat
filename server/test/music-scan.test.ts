@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync } from 'node:fs';
 import path from 'node:path';
+import { sameMillisecond } from '../src/music/moves.js';
 import { describe, expect, it } from 'vitest';
 import { musicAlbums, musicArtists, musicFiles, plays, rootFolders, users } from '../src/db/schema.js';
 import { MusicFileError, MusicFiles } from '../src/library/music-files.js';
@@ -139,7 +140,7 @@ describe('scanning', () => {
     mkdirSync(path.join(music, 'Sorted'));
     renameSync(paths[0]!, path.join(music, 'Sorted', 'Linoleum.flac'));
     // Two files with one size and time could be swapped, so make this one its own.
-    utimesSync(path.join(music, 'Sorted', 'Linoleum.flac'), first!.modifiedAt / 1000, first!.modifiedAt / 1000);
+    utimesSync(path.join(music, 'Sorted', 'Linoleum.flac'), new Date(), sameMillisecond(first!.modifiedAt));
     rmSync(paths[1]!);
     await store.scan();
     expect(files().find((f) => f.id === first!.id)?.path).toBe(path.join(music, 'Sorted', 'Linoleum.flac'));
