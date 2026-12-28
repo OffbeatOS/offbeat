@@ -1,15 +1,13 @@
 import type { ReleaseStatus } from './catalog.js';
 
 /**
- * Where an item stands, in plain terms. Lidarr's own status fields are mapped
- * onto these on the server.
- * - `adding`: Offbeat is still adding it to Lidarr
- * - `searching`: Lidarr is searching indexers for it
+ * Where an item stands, in plain terms.
+ * - `adding`: Offbeat is still adding it to the library
+ * - `searching`: Offbeat is searching the indexers for it
  * - `queued`, `downloading`, `importing`: in the download client, or being imported
  * - `processing`: downloaded, and being checked and unpacked by the download client
  * - `paused`: paused in the download client
- * - `import-blocked`: downloaded, but Lidarr would not import it (usually fixed in Lidarr)
- * - `import-stuck`: Lidarr has said "importing" for over an hour without importing it
+ * - `import-blocked`: downloaded, but not imported: `reason` says why
  * - `failed`: the download failed, or Offbeat could not add it
  */
 export type ActivityState =
@@ -21,11 +19,10 @@ export type ActivityState =
   | 'importing'
   | 'paused'
   | 'import-blocked'
-  | 'import-stuck'
   | 'failed';
 
 export interface ActivityItem {
-  /** Stable key: `queue:<lidarr queue id>`, `search:<album id>`, `add:<release group mbid>`, or `download:<id>` for one Offbeat started. */
+  /** Stable key: `download:<id>`, `search:<album id>`, or `add:<release group mbid>`. */
   id: string;
   state: ActivityState;
   /** Release group MBID, when the item maps to a known album. */
@@ -40,26 +37,24 @@ export interface ActivityItem {
   detail: string;
   /** Why it needs attention, in plain words. */
   reason: string | null;
-  /** Lidarr's own messages behind `reason`, deduplicated. */
+  /** The details behind `reason`, deduplicated. */
   messages: string[];
-  /** "requested by <user>" for adds made through Offbeat, "Added in Lidarr" otherwise. */
+  /** "requested by <user>" for adds made through Offbeat, or how Offbeat found it otherwise. */
   source: string;
   canRetry: boolean;
   canCancel: boolean;
-  /** Where to fix it in Lidarr (its queue, where Manual Import is, or the album's page for a manual search). */
-  lidarrLink: string | null;
+  /** Blocked, but an admin may import it anyway (`POST /activity/:id/import`). */
+  canImport: boolean;
 }
 
 export interface CompletedItem {
   id: string;
-  /** `downloaded`: finished in the download client, but not in the library (yet). */
-  outcome: 'imported' | 'downloaded';
   albumMbid: string | null;
   albumTitle: string;
   artistMbid: string | null;
   artistName: string;
   coverUrl: string | null;
-  /** ISO timestamp of the import, or of the download finishing. */
+  /** ISO timestamp of the import. */
   date: string;
   source: string;
 }
@@ -71,7 +66,7 @@ export interface ActivitySnapshot {
   completed: CompletedItem[];
   /** ISO timestamp of the last successful poll. */
   updatedAt: string | null;
-  /** Set when Lidarr or the download client could not be reached on the last poll. */
+  /** Set when the download client could not be reached on the last poll. */
   error: string | null;
 }
 
