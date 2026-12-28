@@ -4,6 +4,10 @@ import { type ApiRouteInfo, api } from './api/index.js';
 import { findDockerStandIns } from './auth/sign-in.js';
 import { Catalog, type CatalogOptions } from './catalog/catalog.js';
 import { Downloads } from './downloads/downloads.js';
+import { Importer, type ImporterOptions } from './downloads/importer.js';
+import { AlbumSearches, type AcquisitionOptions } from './music/acquisition.js';
+import type { Metadata, MusicFileStore } from './music/contracts.js';
+import { loadDownloadPath } from './music/options.js';
 import { Finder } from './finder/finder.js';
 import { prowlarrClientFor } from './integrations/prowlarr/settings.js';
 import { sabnzbdFor } from './integrations/sabnzbd/settings.js';
@@ -46,6 +50,8 @@ declare module 'fastify' {
     previews: Previews;
     finder: Finder;
     downloads: Downloads;
+    importer: Importer;
+    acquisition: AlbumSearches;
     /** Listening and similarity sources. Last.fm is null until an admin connects it. */
     sources: { lastfm: () => LastfmClient | null; listenbrainz: ListenBrainzClient };
   }
@@ -75,6 +81,10 @@ export interface AppOptions {
   sources?: { lastfmUrl?: string; listenbrainzUrl?: string; listenbrainzLabsUrl?: string; deezerUrl?: string };
   discovery?: DiscoveryOptions;
   notifications?: NotifierOptions;
+  acquisition?: AcquisitionOptions;
+  importer?: ImporterOptions;
+  /** Override in tests to stand in for MusicBrainz lookups and the disk. */
+  music?: { metadata?: Pick<Metadata, 'ensureAlbum'>; files?: Pick<MusicFileStore, 'importDownload'> };
   plays?: PlaysOptions;
   /** Filled with every API route and its access config (for tests). */
   routeTable?: ApiRouteInfo[];
@@ -96,6 +106,9 @@ export async function buildApp({
   sources = {},
   discovery = {},
   notifications = {},
+  acquisition = {},
+  importer = {},
+  music = {},
   plays = {},
   routeTable,
 }: AppOptions) {
@@ -149,9 +162,43 @@ export async function buildApp({
   );
   app.decorate('downloads', new Downloads(db, sabnzbd, app.finder, imageUrls, app.log));
 
+  // TODO(lead): the real Metadata and MusicFileStore go here, and metadata.onNewAlbums = (ids) => app.acquisition.newAlbums(ids).
+  const metadata = music.metadata ?? { ensureAlbum: () => Promise.reject(new Error('Metadata is not wired up')) };
+  const musicFileStore = music.files ?? { importDownload: () => Promise.reject(new Error('Music files are not wired up')) };
+
+  app.decorate('importer', new Importer(db, app.downloads, musicFileStore, metadata, () => loadDownloadPath(settings), app.log, importer));
+  app.decorate(
+    'acquisition',
+    new AlbumSearches(
+      db,
+      settings,
+      app.finder,
+      app.downloads,
+      () => sabnzbd() !== null && prowlarrClientFor(settings) !== null,
+      app.log,
+      acquisition,
+    ),
+  );
+  app.addHook('onReady', async () => app.acquisition.start());
+  app.addHook('onClose', async () => {
+    app.acquisition.stop();
+    app.importer.stop();
+  });
+
   app.decorate(
     'activity',
-    new Activity(db, settings, app.library, app.catalog, app.downloads, musicbrainzClient, imageUrls, app.log, activity),
+    new Activity(
+      db,
+      app.catalog,
+      app.downloads,
+      app.importer,
+      app.acquisition,
+      metadata,
+      musicbrainzClient,
+      imageUrls,
+      app.log,
+      activity,
+    ),
   );
   // Polling runs for the life of the app, so no caller can forget to start it.
   app.addHook('onReady', async () => {
@@ -187,16 +234,13 @@ export async function buildApp({
   // The daily refresh runs for the life of the app.
   app.addHook('onReady', async () => app.discovery.start());
 
-  // Discord and generic webhooks: fed by Activity (history, blocked imports) and Lidarr's calendar.
   // Audio comes from the music folders Lidarr manages, indexed by Lidarr's track files.
   app.decorate('musicFiles', new MusicFiles(settings, currentClient(settings), app.log));
   app.decorate('transcoder', new Transcoder(config.ffmpegPath ?? 'ffmpeg', app.log));
 
-  app.decorate('notifier', new Notifier(db, settings, app.log, currentClient(settings), notifications));
-  app.activity.observe({
-    history: (records) => app.notifier.noticeHistory(records),
-    attention: (items) => app.notifier.noticeAttention(items),
-  });
+  // Discord and generic webhooks: fed by downloads, and by albums that newly appear.
+  app.decorate('notifier', new Notifier(db, settings, app.log, notifications));
+  app.downloads.subscribe((event) => app.notifier.noticeDownload(event));
   app.addHook('onReady', async () => app.notifier.start());
   app.addHook('onClose', async () => app.notifier.stop());
   app.addHook('onClose', async () => app.discovery.stop());

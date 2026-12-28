@@ -3,16 +3,16 @@ import type { FastifyPluginAsync } from 'fastify';
 import type { ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { NotFound } from '../activity/activity.js';
-import { LidarrError } from '../integrations/lidarr/client.js';
+import { MusicBrainzError } from '../integrations/musicbrainz/client.js';
 import { SabnzbdError } from '../integrations/sabnzbd/client.js';
 import { HttpError, parse } from './errors.js';
 
-const itemParams = z.object({ id: z.string().regex(/^(queue|add|search|download):[A-Za-z0-9-]{1,64}$/, 'not an activity id') });
+const itemParams = z.object({ id: z.string().regex(/^(add|search|download):[A-Za-z0-9-]{1,64}$/, 'not an activity id') });
 const HEARTBEAT_MS = 25_000;
 
 /**
  * Activity for every signed-in user. Browsers keep one Server-Sent Events
- * stream open instead of polling; the server polls Lidarr once for everyone.
+ * stream open instead of polling; the server polls SABnzbd once for everyone.
  */
 export const activityRoutes: FastifyPluginAsync = async (app) => {
   const streams = new Set<ServerResponse>();
@@ -59,6 +59,13 @@ export const activityRoutes: FastifyPluginAsync = async (app) => {
     return reply.code(202).send({ queued: true });
   });
 
+  // For a download that was blocked because it does not match well enough.
+  app.post('/activity/:id/import', { config: { role: 'admin' } }, async (request, reply) => {
+    const { id } = parse(itemParams, request.params);
+    await guard(() => app.activity.import(id));
+    return reply.code(202).send({ queued: true });
+  });
+
   app.delete('/activity/:id', { config: { permission: 'delete' } }, async (request, reply) => {
     const { id } = parse(itemParams, request.params);
     await guard(() => app.activity.cancel(id));
@@ -70,8 +77,9 @@ async function guard(run: () => Promise<void>) {
   try {
     await run();
   } catch (error) {
-    if (error instanceof NotFound) throw new HttpError(404, 'That item is no longer in the queue');
-    if (error instanceof LidarrError || error instanceof SabnzbdError) throw new HttpError(422, error.message);
+    if (error instanceof NotFound) throw new HttpError(404, 'That item is no longer in Activity');
+    if (error instanceof SabnzbdError) throw new HttpError(422, error.message);
+    if (error instanceof MusicBrainzError) throw new HttpError(503, error.message);
     throw error;
   }
 }

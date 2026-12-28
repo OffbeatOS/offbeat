@@ -1,0 +1,101 @@
+import type { FoundRelease, LibraryOptions, ReleaseQuality } from '@offbeat/shared';
+import type { Pick } from './contracts.js';
+
+/** How sure the finder must be before Offbeat downloads something without asking. */
+export const SURE = 80;
+
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+/** The wait between searches for one album: it doubles from the first to the last. */
+export const WAITS = {
+  missing: { min: 12 * HOUR_MS, max: 30 * DAY_MS },
+  upgrade: { min: 3 * DAY_MS, max: 60 * DAY_MS },
+} as const;
+
+type Qualities = globalThis.Pick<LibraryOptions, 'qualities' | 'upgradeUntil'>;
+
+/** What the library has of an album. */
+export interface AlbumFiles {
+  /** Whether tracks are missing (all of them, when there are no files). */
+  missing: boolean;
+  /** The worst quality among its files; null without files. */
+  quality: ReleaseQuality | null;
+}
+
+export interface PickRules extends Qualities {
+  /** Tracks are missing, so the same quality as what is there is still worth having. */
+  missing: boolean;
+  /** FoundRelease ids never to take: they failed, or were tried before. */
+  blocked: ReadonlySet<string>;
+  /** Names of releases that failed. The same post on another indexer usually fails too, so it goes last. */
+  failedTitles?: ReadonlySet<string>;
+}
+
+/** Place in the list of wanted qualities, 0 being the best; unwanted ones come after all of them. */
+function rank(quality: ReleaseQuality, qualities: ReleaseQuality[]): number {
+  const at = qualities.indexOf(quality);
+  return at === -1 ? qualities.length : at;
+}
+
+export const worstQuality = (found: ReleaseQuality[], qualities: ReleaseQuality[]): ReleaseQuality | null =>
+  found.reduce<ReleaseQuality | null>((worst, q) => (worst === null || rank(q, qualities) > rank(worst, qualities) ? q : worst), null);
+
+/** Whether files of this quality should still be replaced by better ones. */
+function wantsUpgrade(current: ReleaseQuality, { qualities, upgradeUntil }: Qualities): boolean {
+  if (upgradeUntil === null) return false;
+  // A target that is no longer accepted means the best that is.
+  return rank(current, qualities) > Math.max(0, qualities.indexOf(upgradeUntil));
+}
+
+/** Why an album should be searched for, or null when what is there is good enough. */
+export function wanted(files: AlbumFiles, options: Qualities): 'missing' | 'upgrade' | null {
+  if (files.missing || files.quality === null) return 'missing';
+  return wantsUpgrade(files.quality, options) ? 'upgrade' : null;
+}
+
+/** Chooses the release to download by itself: surely the album, on Usenet, in the best accepted quality, and better than what is there. */
+export const picker =
+  (rules: PickRules): Pick =>
+  (releases, current) => {
+    const { qualities, blocked, missing, failedTitles } = rules;
+    if (current !== null && !missing && !wantsUpgrade(current, rules)) return null;
+    const have = current === null ? Infinity : rank(current, qualities) + (missing ? 1 : 0);
+    const good = releases.filter(
+      (r) =>
+        r.accepted &&
+        r.confidence >= SURE &&
+        r.protocol === 'usenet' &&
+        qualities.includes(r.quality) &&
+        rank(r.quality, qualities) < have &&
+        !blocked.has(r.id),
+    );
+    const failed = (r: FoundRelease) => Number(failedTitles?.has(r.title) ?? false);
+    return (
+      good.sort(
+        (a, b) =>
+          rank(a.quality, qualities) - rank(b.quality, qualities) ||
+          failed(a) - failed(b) ||
+          b.confidence - a.confidence ||
+          // Newer posts are more likely to still be complete.
+          (a.ageDays ?? Infinity) - (b.ageDays ?? Infinity) ||
+          0,
+      )[0] ?? null
+    );
+  };
+
+/** When a YYYY, YYYY-MM, or YYYY-MM-DD release date begins, or null when it is unknown. */
+export function releaseTime(date: string | null): number | null {
+  const time = date && /^\d{4}(-\d{2}){0,2}$/.test(date) ? Date.parse(date) : NaN;
+  return Number.isNaN(time) ? null : time;
+}
+
+/**
+ * When to search for an album next. The wait is as long as the time between wanting it and
+ * the last search, so it doubles each time without having to count searches. A search from
+ * before `since` (before the release date, for example) does not count.
+ */
+export function nextSearchAt(kind: 'missing' | 'upgrade', since: number, searchedAt: number | null): number {
+  if (searchedAt === null || searchedAt < since) return since;
+  const { min, max } = WAITS[kind];
+  return searchedAt + Math.min(max, Math.max(min, searchedAt - since));
+}

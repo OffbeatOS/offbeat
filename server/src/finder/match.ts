@@ -199,6 +199,9 @@ export function judge(target: AlbumTarget, candidate: Candidate): Verdict {
     if (left.some((w) => pattern.test(w) && !targetWords.has(w))) return reject(reason, 30);
   }
 
+  const discs = new Set([...folded.matchAll(/\b(?:cd|disc|disk) ?([1-9])\b/g)].map((m) => m[1]));
+  if (discs.size === 1 && !/\b(cd|disc|disk)\b/.test(fold(target.title))) return reject('Only one disc of the album', 50);
+
   const reasons: string[] = [];
   let confidence = 90;
   if (usedAlias) reasons.push('Listed under another name for the artist');

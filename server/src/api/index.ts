@@ -13,7 +13,6 @@ import { musicFilesRoutes } from './music-files.js';
 import { streamRoutes } from './stream.js';
 import { playRoutes } from './plays.js';
 import { previewRoutes } from './previews.js';
-import { webhookRoutes } from './webhook.js';
 import { finderRoutes } from './finder.js';
 import { HttpError, apiErrorHandler, errorBody } from './errors.js';
 import { libraryRoutes } from './library.js';
@@ -91,7 +90,6 @@ export const api: FastifyPluginAsync<ApiOptions> = async (
   await app.register(discoverRoutes);
   await app.register(userRoutes, { cookie });
   await app.register(signInSettingsRoutes);
-  await app.register(webhookRoutes, { baseUrl });
   await app.register(notificationRoutes);
   await app.register(musicFilesRoutes);
   await app.register(streamRoutes);
