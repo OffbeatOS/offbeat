@@ -174,7 +174,10 @@ export async function buildApp({
 
   // Audio comes from the root folders, by the ids the library gives its files.
   app.decorate('musicFiles', new MusicFiles(db));
-  app.decorate('fileStore', new FileStore(db, settings, music.library ?? app.metadata, app.log, files));
+  app.decorate('fileStore', new FileStore(db, settings, music.library ?? app.metadata, app.log, {
+      ...(music.library ? {} : { editions: (mbid: string) => app.metadata.editions(mbid) }),
+      ...files,
+    }));
   app.addHook('onReady', async () => app.fileStore.start());
   app.addHook('onClose', async () => app.fileStore.stop());
 

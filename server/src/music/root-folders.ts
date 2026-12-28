@@ -70,7 +70,7 @@ export class RootFolders {
     }
     const own = await Promise.all(this.own().map(resolved));
     // The real folder too: a link is as good a way into /etc as any.
-    if (isSystemFolder(folder, own) || isSystemFolder(real, own)) throw new FolderProblem(`${folder} belongs to the system. Choose the folder your music is in.`);
+    if (isSystemFolder(folder, own) || isSystemFolder(real, own)) throw new FolderProblem(`${folder} belongs to the system or to Offbeat itself. Choose the folder your music is in.`);
     const downloadsAt = loadDownloadPath(this.settings)?.local;
     if (downloadsAt && overlaps(real, await resolved(downloadsAt))) {
       throw new FolderProblem('Music and finished downloads need separate folders, and neither can be inside the other.');
