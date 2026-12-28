@@ -19,6 +19,8 @@ import { lastfmClientFor } from './integrations/lastfm/settings.js';
 import { currentClient } from './integrations/lidarr/settings.js';
 import { Notifier, type NotifierOptions } from './notifications/notifier.js';
 import { MusicFiles } from './library/music-files.js';
+import type { Metadata } from './music/contracts.js';
+import { FileStore, type FileStoreOptions } from './music/files.js';
 import { Transcoder } from './streaming/transcoder.js';
 import { Plays, type PlaysOptions } from './listening/plays.js';
 import { Previews } from './previews/previews.js';
@@ -41,6 +43,8 @@ declare module 'fastify' {
     discovery: Discovery;
     notifier: Notifier;
     musicFiles: MusicFiles;
+    /** Scanning, importing, and recycling (`music/files.ts`). */
+    fileStore: FileStore;
     transcoder: Transcoder;
     plays: Plays;
     previews: Previews;
@@ -50,6 +54,18 @@ declare module 'fastify' {
     sources: { lastfm: () => LastfmClient | null; listenbrainz: ListenBrainzClient };
   }
 }
+
+/** Stands in until the MusicBrainz side of the library is wired up: files are read, but not matched. */
+const unavailable = () => Promise.reject(new Error('Library metadata is not available'));
+const noMetadata: Metadata = {
+  start() {},
+  stop() {},
+  ensureArtist: unavailable,
+  ensureAlbum: unavailable,
+  useRelease: unavailable,
+  identify: unavailable,
+  onNewAlbums: null,
+};
 
 export interface AppOptions {
   config: Pick<Config, 'baseUrl' | 'trustProxy' | 'logLevel'> & Partial<Pick<Config, 'sessionCookie' | 'ffmpegPath'>>;
@@ -76,6 +92,9 @@ export interface AppOptions {
   discovery?: DiscoveryOptions;
   notifications?: NotifierOptions;
   plays?: PlaysOptions;
+  files?: FileStoreOptions;
+  /** Override in tests. */
+  metadata?: Metadata;
   /** Filled with every API route and its access config (for tests). */
   routeTable?: ApiRouteInfo[];
 }
@@ -97,6 +116,8 @@ export async function buildApp({
   discovery = {},
   notifications = {},
   plays = {},
+  files = {},
+  metadata = noMetadata,
   routeTable,
 }: AppOptions) {
   const app = Fastify({
@@ -163,7 +184,7 @@ export async function buildApp({
   // Previews of artists not in the library, from Deezer, matched against MusicBrainz.
   app.decorate('previews', new Previews(db, new DeezerClient(sources.deezerUrl), musicbrainzClient, imageUrls, app.log));
 
-  app.decorate('plays', new Plays(db, settings, currentClient(settings), imageUrls, app.sources.listenbrainz, app.log, plays));
+  app.decorate('plays', new Plays(db, settings, imageUrls, app.sources.listenbrainz, app.log, plays));
   app.addHook('onReady', async () => app.plays.start());
   app.addHook('onClose', async () => app.plays.stop());
 
@@ -188,8 +209,11 @@ export async function buildApp({
   app.addHook('onReady', async () => app.discovery.start());
 
   // Discord and generic webhooks: fed by Activity (history, blocked imports) and Lidarr's calendar.
-  // Audio comes from the music folders Lidarr manages, indexed by Lidarr's track files.
-  app.decorate('musicFiles', new MusicFiles(settings, currentClient(settings), app.log));
+  // Audio comes from the root folders, by the ids the library gives its files.
+  app.decorate('musicFiles', new MusicFiles(db));
+  app.decorate('fileStore', new FileStore(db, settings, metadata, app.log, files));
+  app.addHook('onReady', async () => app.fileStore.start());
+  app.addHook('onClose', async () => app.fileStore.stop());
   app.decorate('transcoder', new Transcoder(config.ffmpegPath ?? 'ffmpeg', app.log));
 
   app.decorate('notifier', new Notifier(db, settings, app.log, currentClient(settings), notifications));

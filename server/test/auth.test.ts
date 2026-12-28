@@ -37,7 +37,7 @@ function sessionCookie(res: { cookies: { name: string; value: string }[] }) {
 describe('first-run setup', () => {
   it('reports that an admin is needed, then creates one and signs them in', async () => {
     const app = await makeApp();
-    expect((await app.inject('/api/v1/setup/state')).json()).toEqual({ needsAdmin: true, lidarrConfigured: false });
+    expect((await app.inject('/api/v1/setup/state')).json()).toEqual({ needsAdmin: true, libraryConfigured: false });
 
     const res = await app.inject({ method: 'POST', url: '/api/v1/setup/admin', payload: admin });
     expect(res.statusCode).toBe(201);
@@ -59,7 +59,7 @@ describe('first-run setup', () => {
       signOutUrl: null,
       unknownProxyUser: null,
     });
-    expect((await app.inject('/api/v1/setup/state')).json()).toEqual({ needsAdmin: false, lidarrConfigured: false });
+    expect((await app.inject('/api/v1/setup/state')).json()).toEqual({ needsAdmin: false, libraryConfigured: false });
   });
 
   it('refuses a second admin once setup is done', async () => {

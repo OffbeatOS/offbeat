@@ -6,16 +6,29 @@ export const QUALITIES = ['lossless-hires', 'lossless', 'mp3-320', 'mp3-v0', 'lo
 export const DEFAULT_NAMING = '{artist}/{album} ({year})/{disc}{track:00} - {title}';
 
 const quality = z.enum(QUALITIES);
+const fields = {
+  monitorArtists: z.boolean(),
+  monitorAlbums: z.enum(['all', 'latest', 'future']),
+  searchOnAdd: z.boolean(),
+  searchAutomatically: z.boolean(),
+  qualities: z.array(quality).min(1, 'choose at least one quality'),
+  upgradeUntil: quality.nullable(),
+  naming: z.string().min(1).max(300),
+  recycleFolder: z.string().nullable(),
+};
+
 export const libraryOptionsSchema = z.object({
-  monitorArtists: z.boolean().default(true),
-  monitorAlbums: z.enum(['all', 'latest', 'future']).default('all'),
-  searchOnAdd: z.boolean().default(true),
-  searchAutomatically: z.boolean().default(true),
-  qualities: z.array(quality).min(1).default(['lossless', 'lossless-hires', 'mp3-320', 'mp3-v0']),
-  upgradeUntil: quality.nullable().default('lossless'),
-  naming: z.string().min(1).max(300).default(DEFAULT_NAMING),
-  recycleFolder: z.string().nullable().default(null),
+  monitorArtists: fields.monitorArtists.default(true),
+  monitorAlbums: fields.monitorAlbums.default('all'),
+  searchOnAdd: fields.searchOnAdd.default(true),
+  searchAutomatically: fields.searchAutomatically.default(true),
+  qualities: fields.qualities.default(['lossless', 'lossless-hires', 'mp3-320', 'mp3-v0']),
+  upgradeUntil: fields.upgradeUntil.default('lossless'),
+  naming: fields.naming.default(DEFAULT_NAMING),
+  recycleFolder: fields.recycleFolder.default(null),
 });
+/** A change to some of the options. It has no defaults, so what is left out stays as it was. */
+export const libraryOptionsChangeSchema = z.object(fields).partial();
 
 const downloadPathSchema = z.object({ remote: z.string(), local: z.string() });
 

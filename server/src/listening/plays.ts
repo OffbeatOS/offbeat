@@ -3,11 +3,11 @@ import { and, asc, desc, eq, gt, gte, inArray, isNull, sql } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
-import { plays } from '../db/schema.js';
-import type { LidarrClient } from '../integrations/lidarr/client.js';
+import { musicAlbums, musicArtists, musicFiles, musicTracks, plays } from '../db/schema.js';
 import { type ListenBrainzClient, ListenBrainzTokenRejected } from '../integrations/listenbrainz/client.js';
 import type { ImageUrls } from '../library/image-urls.js';
 import { mimeTypeFor } from '../library/music-files.js';
+import { parseStoredTags } from '../music/tags.js';
 import type { SettingsStore } from '../settings/store.js';
 
 /** The same track reported again this soon is the same play (a retry, or a second tab). */
@@ -32,7 +32,7 @@ const statusSchema = z.object({
   rejected: z.boolean().default(false),
 });
 
-/** Lidarr has no such track file (any more), or it is not on an album. */
+/** The library has no such file (any more), or nothing is known about it. */
 export class PlayNotFound extends Error {}
 
 export interface PlaysOptions {
@@ -41,7 +41,7 @@ export interface PlaysOptions {
 
 /**
  * Plays in Offbeat: recorded once the browser has listened long enough,
- * with details from Lidarr (never from the request), then used for Now
+ * with details from the library (never from the request), then used for Now
  * Playing's History and Discover's seeds, and submitted to ListenBrainz for
  * users who add their token. Submission runs in the background and retries.
  */
@@ -52,7 +52,6 @@ export class Plays {
   constructor(
     private readonly db: Db,
     private readonly settings: SettingsStore,
-    private readonly lidarr: () => LidarrClient | null,
     private readonly images: ImageUrls,
     private readonly listenbrainz: ListenBrainzClient,
     private readonly log: FastifyBaseLogger,
@@ -70,8 +69,8 @@ export class Plays {
     clearInterval(this.timer);
   }
 
-  /** Records a play of a Lidarr track file, started at `playedAt`. */
-  async record(userId: number, trackFileId: number, playedAt: Date): Promise<void> {
+  /** Records a play of a library file, started at `playedAt`. */
+  record(userId: number, trackFileId: number, playedAt: Date): void {
     const now = Date.now();
     if (playedAt.getTime() > now + LATEST_AHEAD_MS || playedAt.getTime() < now - OLDEST_MS) {
       throw new RangeError('That play is from the future, or too long ago');
@@ -90,26 +89,32 @@ export class Plays {
       .get();
     if (duplicate) return;
 
-    const lidarr = this.lidarr();
-    if (!lidarr) throw new PlayNotFound('Connect Lidarr first');
-    const file = await lidarr.trackFile(trackFileId).catch(() => null);
-    if (!file?.albumId) throw new PlayNotFound('Lidarr has no such track file');
-    const [album, tracks] = await Promise.all([lidarr.albumById(file.albumId), lidarr.tracks(file.albumId)]);
-    const track = tracks.find((t) => t.trackFileId === trackFileId);
-    if (!track) throw new PlayNotFound('Lidarr has no track for that file');
+    const found = this.db
+      .select({ file: musicFiles, track: musicTracks, album: musicAlbums, artist: musicArtists })
+      .from(musicFiles)
+      .leftJoin(musicTracks, eq(musicTracks.fileId, musicFiles.id))
+      .leftJoin(musicAlbums, eq(musicAlbums.id, sql`coalesce(${musicTracks.albumId}, ${musicFiles.albumId})`))
+      .leftJoin(musicArtists, eq(musicArtists.id, musicAlbums.artistId))
+      .where(eq(musicFiles.id, trackFileId))
+      .get();
+    if (!found) throw new PlayNotFound('Offbeat has no such file');
+    const { file, track, album, artist } = found;
+    const tags = parseStoredTags(file.tags);
+    const title = track?.title ?? tags.title;
+    if (!title) throw new PlayNotFound('Offbeat does not know what that file is');
 
     this.db
       .insert(plays)
       .values({
         userId,
         trackFileId,
-        title: track.title,
-        artistName: album.artist?.artistName ?? 'Unknown artist',
-        artistMbid: album.artist?.foreignArtistId ?? null,
-        albumTitle: album.title,
-        albumMbid: album.foreignAlbumId,
-        recordingMbid: track.foreignRecordingId ?? null,
-        durationMs: track.duration ?? null,
+        title,
+        artistName: artist?.name ?? tags.artist ?? tags.albumArtist ?? 'Unknown artist',
+        artistMbid: artist?.mbid ?? null,
+        albumTitle: album?.title ?? tags.album ?? 'Unknown album',
+        albumMbid: album?.mbid ?? null,
+        recordingMbid: track?.recordingMbid ?? tags.recordingMbid,
+        durationMs: track?.durationMs ?? tags.durationMs,
         mimeType: mimeTypeFor(file),
         playedAt,
       })
@@ -135,7 +140,7 @@ export class Plays {
         artistMbid: row.artistMbid,
         albumTitle: row.albumTitle,
         albumMbid: row.albumMbid,
-        coverUrl: row.albumMbid ? this.images.releaseGroupCover(row.albumMbid, { inLidarr: true }) : null,
+        coverUrl: row.albumMbid ? this.images.releaseGroupCover(row.albumMbid) : null,
         durationMs: row.durationMs,
         playedAt: row.playedAt.toISOString(),
       }));

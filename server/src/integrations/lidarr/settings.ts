@@ -1,4 +1,4 @@
-import type { LidarrSettingsView } from '@offbeat/shared';
+import type { LidarrSettingsView } from './types.js';
 import { z } from 'zod';
 import type { SettingsStore } from '../../settings/store.js';
 import { LidarrClient } from './client.js';

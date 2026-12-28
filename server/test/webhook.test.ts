@@ -1,4 +1,4 @@
-import type { LidarrWebhookView } from '@offbeat/shared';
+import type { LidarrWebhookView } from '../src/integrations/lidarr/types.js';
 import { randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';

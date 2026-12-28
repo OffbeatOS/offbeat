@@ -1,4 +1,4 @@
-import type { LidarrWebhookView } from '@offbeat/shared';
+import type { LidarrWebhookView } from '../integrations/lidarr/types.js';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
