@@ -78,6 +78,18 @@ describe('OnboardingPage', () => {
     expect(TestBed.inject(Session).libraryConfigured()).toBe(false);
   });
 
+  it('counts an indexer added in Offbeat in place of Prowlarr', async () => {
+    const page = await render();
+    (await page.addFolder('/music')).flush(librarySettings());
+    await page.settle();
+    page.http.expectOne('api/v1/settings/prowlarr').flush(notConnected);
+    page.http.expectOne('api/v1/settings/download-clients').flush({ clients: [{ id: 'sabnzbd', name: 'SABnzbd' }], suggestedPathMap: null });
+    const indexer = { id: 'a', kind: 'newznab', name: 'One', url: 'https://one.example', keyEnding: 'abcd', categories: [3000], enabled: true, priority: 25, paused: null };
+    page.http.expectOne('api/v1/settings/indexers').flush({ indexers: [indexer], newPosts: { checkedAt: null, error: null } });
+    await page.settle();
+    expect([...page.el.querySelectorAll('button')].map((b) => b.textContent?.trim())).toContain('Continue');
+  });
+
   it('asks for a path before asking the server', async () => {
     const page = await render();
     await page.click('Continue');

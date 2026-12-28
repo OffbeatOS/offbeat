@@ -22,7 +22,7 @@ Self-hosted music: your library, discovery, downloads, and streaming in one smal
 - **Library.** Offbeat scans your music folders and keeps its own library, with details from MusicBrainz, covers from the Cover Art Archive, artist photos from Deezer, and biographies from Wikipedia. No API keys and no other library manager needed.
 - **Search, Artist, and Album pages.** Look up anything on MusicBrainz, see what you already have track by track, and add an artist or a single album in one click.
 - **Sensible adds.** Adding an artist monitors all their albums and future releases; adding one album gets just that album. Offbeat searches right away, and keeps looking for what is missing. All of it can be changed in Settings, Library.
-- **Downloads.** Connect Prowlarr and SABnzbd or NZBGet, and Offbeat searches your indexers, picks the best release you accept, downloads it from Usenet, then names the files and moves them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected.
+- **Downloads.** Add your Usenet indexers or connect Prowlarr, connect SABnzbd or NZBGet, and Offbeat searches for what you want, watches the indexers for new posts, picks the best release you accept, downloads it from Usenet, then names the files and moves them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected.
 - **Activity.** Searches, downloads, and imports update live, with plain-English reasons when an import is blocked. Retry looks for another release, Import Anyway takes the files as they are, and Cancel stops a download. The bottom bar shows the current download on every page.
 - **Listening.** Play your library in the browser: FLAC and MP3 play as they are, and anything else is converted on the fly. The player stays put as you browse, with a queue you can reorder, a Now Playing view, lock screen and media key controls, and space and the arrow keys to play, pause, and seek. What you play shapes your recommendations, and can be sent to ListenBrainz with your token (Settings, Account). Artists you do not have yet play 30-second previews from Deezer.
 - **Multiple users.** Admins and Members, with permissions for what each Member can do: stream, add artists, add albums, change monitoring, delete. Sign in with a password, through a reverse proxy such as Authelia or Authentik, or automatically on your local network. See [Sign-in options](#sign-in-options).
@@ -42,7 +42,7 @@ Coming next: streaming to Subsonic apps (Feishin, Symfonium, and others), and mo
 ## What you need
 
 - A folder for your music that Offbeat can read and write. It can be empty.
-- To download music (optional): [Prowlarr](https://prowlarr.com) with your indexers, [SABnzbd](https://sabnzbd.org) or [NZBGet](https://nzbget.com) with a Usenet provider, and access to the folder it puts finished downloads in. You can connect several. Torrent indexers show up in Find Releases, but only Usenet releases can be downloaded for now.
+- To download music (optional): a Usenet indexer with a Newznab API, or [Prowlarr](https://prowlarr.com) with your indexers, [SABnzbd](https://sabnzbd.org) or [NZBGet](https://nzbget.com) with a Usenet provider, and access to the folder it puts finished downloads in. You can connect several of each. Torrent indexers in Prowlarr show up in Find Releases, but only Usenet releases can be downloaded for now.
 - Internet access to MusicBrainz and the other sources of details and artwork.
 
 ## Quick start (Docker)
@@ -86,7 +86,7 @@ Then open `http://<host>:3001` and follow the setup:
 
 1. **Account.** Create the admin account.
 2. **Your music.** Enter the folder as Offbeat sees it: `/music` with the examples above. Scanning starts in the background.
-3. **Downloads** (optional). Connect Prowlarr and SABnzbd or NZBGet, with addresses Offbeat can reach from its container (often `http://prowlarr:9696` and `http://sabnzbd:8080` on a shared Docker network), not necessarily the ones in your browser.
+3. **Downloads** (optional). Connect Prowlarr or add indexers, and connect SABnzbd or NZBGet, with addresses Offbeat can reach from its container (often `http://prowlarr:9696` and `http://sabnzbd:8080` on a shared Docker network), not necessarily the ones in your browser.
 4. **Last.fm** (optional). A free API key for sharper recommendations.
 
 The first scan of a large library is slow, possibly hours, because MusicBrainz allows one request a second. You can use Offbeat meanwhile; artists appear as they are found. Later scans only look at what changed.
@@ -116,11 +116,11 @@ SABnzbd or NZBGet tells Offbeat where it put a finished download, and Offbeat mo
 
 Offbeat 0.4 worked through Lidarr. Offbeat now manages the library itself and does not connect to Lidarr at all. Back up the config folder first, then:
 
-1. **Make the music mount writable** (remove `:ro`), and mount SABnzbd's finished downloads folder if you want Offbeat to download.
+1. **Make the music mount writable** (remove `:ro`), and mount the finished downloads folder of your download client if you want Offbeat to download.
 2. **Choose your music folder.** An admin is asked for it at the next sign-in. Offbeat scans it from the start, and the first scan is slow because MusicBrainz allows one request a second.
 3. **Set monitoring again.** Nothing is brought over from Lidarr: artists found on disk start unmonitored, so turn on monitoring for the artists and albums you want Offbeat to keep looking for.
 4. **Check Settings, Library**: what to monitor when adding, accepted qualities, upgrades, and file names. Lidarr's profiles and tags are not used.
-5. **Connect Prowlarr and SABnzbd** if you have not, and stop Lidarr from watching the same SABnzbd category, or both will try to import the same downloads. You can also remove Offbeat's webhook in Lidarr.
+5. **Connect Prowlarr (or add your indexers) and your download client** if you have not, and stop Lidarr from watching the same category there, or both will try to import the same downloads. You can also remove Offbeat's webhook in Lidarr.
 
 Your files keep their names and places; only downloads Offbeat imports are named by its template. Accounts, permissions, and Discover settings stay.
 

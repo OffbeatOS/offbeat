@@ -148,6 +148,12 @@ export interface MbRelease {
   tracks: MbReleaseTrack[];
 }
 
+const artistPath = (mbid: string) => `artist/${encodeURIComponent(mbid)}?inc=aliases+genres+url-rels&fmt=json`;
+/** Search hints are misspellings, so they are left out. */
+const aliasesOf = (artist: z.infer<typeof artistSchema>) => [
+  ...new Set((artist.aliases ?? []).filter((a) => a.type !== 'Search hint' && a.type !== 'Legal name').map((a) => a.name)),
+];
+
 /** Text as a phrase in a MusicBrainz (Lucene) query. */
 const phrase = (text: string) => `"${text.replace(/["\\]/g, ' ').trim()}"`;
 /** Text as separate words in a query: operators escaped, and lower case so AND, OR, and NOT are just words. */
@@ -241,15 +247,14 @@ export class MusicBrainzClient {
   }
 
   async artist(mbid: string): Promise<MbArtist> {
-    const found = await this.get(`artist/${encodeURIComponent(mbid)}?inc=aliases+genres+url-rels&fmt=json`, artistSchema);
+    const found = await this.get(artistPath(mbid), artistSchema);
     return {
       mbid: found.id,
       name: found.name,
       sortName: found['sort-name'] || found.name,
       disambiguation: found.disambiguation || null,
       genres: [...(found.genres ?? [])].sort((a, b) => b.count - a.count),
-      // Search hints are misspellings.
-      aliases: [...new Set((found.aliases ?? []).filter((a) => a.type !== 'Search hint' && a.type !== 'Legal name').map((a) => a.name))],
+      aliases: aliasesOf(found),
       links: (found.relations ?? []).flatMap((r) => (r.type && r.url ? [{ type: r.type, url: r.url.resource }] : [])),
     };
   }
@@ -266,6 +271,13 @@ export class MusicBrainzClient {
 
   async artistAliases(mbid: string): Promise<string[]> {
     return (await this.artist(mbid)).aliases;
+  }
+
+  /** An artist's other names if they were ever loaded, however long ago. Never makes a request. */
+  knownAliases(mbid: string): string[] {
+    const row = this.db.select().from(musicbrainzCache).where(eq(musicbrainzCache.path, artistPath(mbid))).get();
+    const cached = row ? artistSchema.safeParse(JSON.parse(row.body)) : null;
+    return cached?.success ? aliasesOf(cached.data) : [];
   }
 
   /** Names of many artists at once, up to 40 in one request. Ones MusicBrainz does not return are left out. */

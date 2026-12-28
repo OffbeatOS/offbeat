@@ -5,7 +5,7 @@ import { Api, ApiError } from '../../core/api';
 import { QUALITY_LABEL } from '../../shared/catalog/quality';
 import { formatBytes } from '../../shared/format';
 
-/** Admins: what the indexers in Prowlarr have for this album, and why each does or does not match. */
+/** Admins: what the indexers have for this album, and why each does or does not match. */
 @Component({
   selector: 'ob-album-releases',
   imports: [RouterLink],
@@ -117,6 +117,9 @@ import { formatBytes } from '../../shared/format';
           To download from here, connect a download client in <a routerLink="/settings/integrations/download-clients">Settings</a>.
         }
       </p>
+      @if (r.problems?.length) {
+        <p class="note">Not searched everywhere. {{ r.problems!.join(' ') }}</p>
+      }
       @if (shown().length) {
         <ul>
           @for (release of shown(); track release.id) {

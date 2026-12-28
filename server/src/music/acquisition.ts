@@ -5,8 +5,8 @@ import type { Db } from '../db/index.js';
 import { downloads as downloadRows, musicAlbums, musicArtists, musicFiles, musicTracks, releaseBlocklist } from '../db/schema.js';
 import type { Download, Downloads } from '../downloads/downloads.js';
 import type { Finder } from '../finder/finder.js';
+import { IndexerError } from '../indexers/source.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
-import { ProwlarrError } from '../integrations/prowlarr/client.js';
 import { DownloadClientError, DownloadRefused } from '../downloads/client.js';
 import type { SettingsStore } from '../settings/store.js';
 import type { Acquisition, MusicAlbum } from './contracts.js';
@@ -33,7 +33,7 @@ const NEW_RELEASE_MS = 14 * DAY_MS;
 const MAX_FAILURES_A_DAY = 4;
 /** Releases tried in one search, when an indexer or a download client refuses the best one. */
 const MAX_TRIES = 3;
-/** The schedule waits this long after Prowlarr, the download clients, or MusicBrainz could not be reached. */
+/** The schedule waits this long after the indexers, the download clients, or MusicBrainz could not be reached. */
 const PAUSE_MS = 30 * MINUTE_MS;
 /** An album whose search went wrong for another reason is left alone this long. */
 const SKIP_MS = 6 * 60 * MINUTE_MS;
@@ -73,7 +73,7 @@ export class AlbumSearches implements Acquisition {
     private readonly settings: SettingsStore,
     private readonly finder: Pick<Finder, 'releases'>,
     private readonly downloads: Downloads,
-    /** Whether both Prowlarr and a download client are connected. */
+    /** Whether there is an indexer to search and a client to download with. */
     private readonly connected: () => boolean,
     private readonly log: FastifyBaseLogger,
     private readonly options: AcquisitionOptions = {},
@@ -150,8 +150,8 @@ export class AlbumSearches implements Acquisition {
     if (next) this.enqueue([next.id], 'scheduled');
   }
 
-  /** Monitored, released albums whose next search is due, most pressing first. */
-  due(now = Date.now()): Wanted[] {
+  /** Monitored, released albums whose next search is due, or all that are wanted, most pressing first. */
+  due(now = Date.now(), all = false): Wanted[] {
     const options = loadLibraryOptions(this.settings);
     const albums = this.db
       .select({ album: musicAlbums })
@@ -180,7 +180,7 @@ export class AlbumSearches implements Acquisition {
       if (!kind) continue;
       const since = kind === 'upgrade' ? have.newest : Math.max(album.addedAt.getTime(), released ?? 0);
       const due = nextSearchAt(kind, since, album.searchedAt?.getTime() ?? null);
-      if (due > now) continue;
+      if (due > now && !all) continue;
       found.push({ id: album.id, since, kind, due, isNew: kind === 'missing' && released !== null && now - released < NEW_RELEASE_MS });
     }
     return found.sort(
@@ -296,6 +296,17 @@ export class AlbumSearches implements Acquisition {
     return true;
   }
 
+  /** Downloads one of these releases if the album still wants it: new posts, found without a search. True when it did. */
+  async consider(id: number, releases: FoundRelease[]): Promise<boolean> {
+    const album = this.album(id);
+    if (this.stopped || this.current === id || !album?.monitored || !this.connected()) return false;
+    if (this.downloads.has(album.mbid, ['active', 'completed', 'blocked'])) return false;
+    const options = loadLibraryOptions(this.settings);
+    if (!wanted(this.files(id, options.qualities).get(id) ?? NO_FILES, options)) return false;
+    await this.download(album, releases, 'scheduled');
+    return this.downloads.has(album.mbid, ['active']);
+  }
+
   /** Sends the best release that is accepted, moving on when one is refused. */
   private async download(album: MusicAlbum, releases: FoundRelease[], reason: Reason) {
     const options = loadLibraryOptions(this.settings);
@@ -318,7 +329,7 @@ export class AlbumSearches implements Acquisition {
       } catch (error) {
         if (error instanceof DownloadRefused) {
           this.downloads.blocklist({ albumMbid: album.mbid, releaseId: release.id, releaseTitle: release.title }, 'The download client would not take it');
-        } else if (!(error instanceof ProwlarrError)) throw error;
+        } else if (!(error instanceof IndexerError)) throw error;
         // An indexer's refusal is often a daily limit, so that release may be fine another day.
         this.log.info({ albumMbid: album.mbid, reason: (error as Error).message }, 'A release was refused; trying the next');
       }
@@ -338,7 +349,7 @@ export class AlbumSearches implements Acquisition {
   }
 
   private trouble(id: number, error: unknown) {
-    if (error instanceof ProwlarrError || error instanceof DownloadClientError) {
+    if (error instanceof IndexerError || error instanceof DownloadClientError) {
       // The rest would run into the same, slowly. The schedule finds them again later.
       this.failure = { message: error.message, at: Date.now() };
       this.pausedUntil = Date.now() + PAUSE_MS;

@@ -1,15 +1,16 @@
 import { ChangeDetectionStrategy, Component, type OnInit, computed, inject, output, signal } from '@angular/core';
-import type { DownloadClientsView } from '@offbeat/shared';
+import type { DownloadClientsView, IndexersView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { Icon } from '../../shared/icon/icon';
 import { DownloadClientForm } from '../download-clients/download-client-form';
+import { IndexerList } from '../indexers/indexer-list';
 import { ProwlarrForm } from '../prowlarr/prowlarr-form';
 import { stepStyles } from './step-styles';
 
-/** Optional step: Prowlarr finds music, SABnzbd or NZBGet downloads it. */
+/** Optional step: Prowlarr or indexers find music, SABnzbd or NZBGet downloads it. */
 @Component({
   selector: 'ob-downloads-step',
-  imports: [DownloadClientForm, Icon, ProwlarrForm],
+  imports: [DownloadClientForm, Icon, IndexerList, ProwlarrForm],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     stepStyles,
@@ -53,16 +54,23 @@ import { stepStyles } from './step-styles';
     <div class="intro">
       <h1>Downloads</h1>
       <p>
-        Optional. With both connected, Offbeat finds and downloads the music you add. Without them you can still scan,
-        browse, and play what you have. Both can be set up later in Settings, Integrations.
+        Optional. With somewhere to search and a download client, Offbeat finds and downloads the music you add. Without them you can
+        still scan, browse, and play what you have. All of it can be set up later in Settings, Integrations.
       </p>
     </div>
     <section>
       <div>
         <h2>Prowlarr</h2>
-        <p class="about">Finds music. Offbeat searches your indexers through it.</p>
+        <p class="about">Finds music, by searching the indexers you have there. Leave it out if you do not use it.</p>
       </div>
       <ob-prowlarr-form submitLabel="Connect Prowlarr" [allowDisconnect]="false" [quiet]="true" (changed)="prowlarr.set($event.configured)" />
+    </section>
+    <section>
+      <div>
+        <h2>Indexers</h2>
+        <p class="about">Instead of Prowlarr, or beside it: add Usenet indexers with a Newznab API here.</p>
+      </div>
+      <ob-indexer-list (changed)="indexers.set(hasActive($event))" />
     </section>
     <section>
       <div>
@@ -100,9 +108,10 @@ export class DownloadsStep implements OnInit {
   private readonly api = inject(Api);
   readonly done = output();
   protected readonly prowlarr = signal(false);
+  protected readonly indexers = signal(false);
   protected readonly downloads = signal<DownloadClientsView | null>(null);
   protected readonly error = signal('');
-  protected readonly ready = computed(() => this.prowlarr() && !!this.downloads()?.clients.length);
+  protected readonly ready = computed(() => (this.prowlarr() || this.indexers()) && !!this.downloads()?.clients.length);
 
   async ngOnInit() {
     try {
@@ -110,5 +119,9 @@ export class DownloadsStep implements OnInit {
     } catch (error) {
       this.error.set(error instanceof ApiError ? error.message : 'Could not load the download clients');
     }
+  }
+
+  protected hasActive(view: IndexersView): boolean {
+    return view.indexers.some((indexer) => indexer.enabled);
   }
 }

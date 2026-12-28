@@ -2,9 +2,11 @@ import type { AlbumReleases, ProwlarrSaved, ProwlarrSettingsView } from '@offbea
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { DownloadClientError } from '../downloads/client.js';
+import { IndexerError } from '../indexers/source.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
-import { ProwlarrClient, ProwlarrError } from '../integrations/prowlarr/client.js';
+import { ProwlarrClient } from '../integrations/prowlarr/client.js';
 import { clearProwlarr, loadProwlarr, saveProwlarr, toProwlarrView } from '../integrations/prowlarr/settings.js';
+import { PROWLARR } from '../integrations/prowlarr/source.js';
 import { mbidParams } from './catalog.js';
 import { HttpError, parse } from './errors.js';
 
@@ -35,6 +37,7 @@ export const finderRoutes: FastifyPluginAsync<{ timeoutMs?: number }> = async (a
       const indexers = await new ProwlarrClient({ url: baseUrl, apiKey, timeoutMs }).check();
       const next = { url: baseUrl, apiKey };
       saveProwlarr(app.settings, next);
+      app.indexers.state.resume(PROWLARR);
       request.log.info('Prowlarr connected');
       return { settings: toProwlarrView(next), indexers };
     });
@@ -42,6 +45,7 @@ export const finderRoutes: FastifyPluginAsync<{ timeoutMs?: number }> = async (a
 
   app.delete('/settings/prowlarr', admin, async (request): Promise<ProwlarrSettingsView> => {
     clearProwlarr(app.settings);
+    app.indexers.state.forget(PROWLARR);
     request.log.info('Prowlarr disconnected');
     return toProwlarrView(null);
   });
@@ -66,7 +70,7 @@ async function upstream<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (error) {
-    if (error instanceof ProwlarrError || error instanceof DownloadClientError) throw new HttpError(422, error.message);
+    if (error instanceof IndexerError || error instanceof DownloadClientError) throw new HttpError(422, error.message);
     if (error instanceof MusicBrainzNotFound) throw new HttpError(404, error.message);
     if (error instanceof MusicBrainzError) throw new HttpError(503, error.message);
     throw error;

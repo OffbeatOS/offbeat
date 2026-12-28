@@ -1,11 +1,12 @@
 import type { AlbumReleases, FoundRelease } from '@offbeat/shared';
-import type { FastifyBaseLogger } from 'fastify';
 import { createHash } from 'node:crypto';
 import { HttpError } from '../api/errors.js';
 import { yearOf } from '../catalog/releases.js';
+import type { Indexers } from '../indexers/indexers.js';
+import { IndexerError, IndexerLimited, type IndexerPost } from '../indexers/source.js';
 import type { MusicBrainzClient } from '../integrations/musicbrainz/client.js';
-import type { ProwlarrClient, ProwlarrRelease } from '../integrations/prowlarr/client.js';
 import { type AlbumTarget, byPreference, judge, searchQueries } from './match.js';
+import { mergePosts } from './merge.js';
 
 /** Sure enough of a match to stop trying other spellings (every search spends indexer quota). */
 const SURE = 80;
@@ -24,21 +25,27 @@ export interface FoundAlbum {
 interface Offer {
   at: number;
   album: FoundAlbum;
-  releases: Map<string, { found: FoundRelease; source: ProwlarrRelease }>;
+  /** `copies`: the same post on each indexer that has it, the preferred one first. */
+  releases: Map<string, { found: FoundRelease; copies: IndexerPost[] }>;
 }
 
-/** Looks for an album across the indexers in Prowlarr, and judges what they offer. */
+/** Stable for the same post on the same indexer. A guid can be an address holding the user's key, so only its hash leaves the server. */
+export const releaseId = (post: Pick<IndexerPost, 'indexerKey' | 'guid'>) =>
+  createHash('sha256').update(`${post.indexerKey}|${post.guid}`).digest('base64url').slice(0, 22);
+
+/** Looks for an album across all indexers, and judges what they offer. */
 export class Finder {
   /** One search at a time per album, so a double click does not spend indexer quota twice. */
   private readonly running = new Map<string, Promise<AlbumReleases>>();
 
   private readonly offers = new Map<string, Offer>();
+  /** New posts being considered right now. Kept apart, so they never replace results somebody is looking at. */
+  private readonly newPosts = new Map<string, Offer>();
 
   constructor(
-    private readonly prowlarr: () => ProwlarrClient | null,
+    private readonly indexers: Indexers,
     private readonly canDownload: () => boolean,
     private readonly musicbrainz: MusicBrainzClient,
-    private readonly log: FastifyBaseLogger,
   ) {}
 
   releases(releaseGroupMbid: string): Promise<AlbumReleases> {
@@ -49,45 +56,76 @@ export class Finder {
     return search;
   }
 
-  /** The NZB file of a release a recent search found for this album. */
+  /** The NZB file of a release a recent search found for this album, from the first indexer that hands it over. */
   async nzb(releaseGroupMbid: string, releaseId: string) {
-    const prowlarr = this.prowlarr();
-    if (!prowlarr) throw new HttpError(409, 'Connect Prowlarr in Settings, Integrations first');
-    const offer = this.offers.get(releaseGroupMbid);
-    const release = offer && Date.now() - offer.at < OFFER_TTL_MS ? offer.releases.get(releaseId) : undefined;
-    if (!offer || !release) throw new HttpError(409, 'Those results are out of date. Search again, then choose a release.');
-    if (release.found.protocol !== 'usenet') throw new HttpError(422, 'Only Usenet releases can be downloaded for now, and this is a torrent');
-    return { album: offer.album, release: release.found, nzb: await prowlarr.nzb(release.source) };
+    if (!this.indexers.connected()) throw new HttpError(409, NO_INDEXER);
+    const searched = this.offers.get(releaseGroupMbid);
+    const offer = [searched && Date.now() - searched.at < OFFER_TTL_MS ? searched : undefined, this.newPosts.get(releaseGroupMbid)].find((o) =>
+      o?.releases.has(releaseId),
+    );
+    const release = offer?.releases.get(releaseId);
+    if (!offer || !release) throw new HttpError(409, OUT_OF_DATE);
+    if (release.found.protocol !== 'usenet') throw new HttpError(422, 'Only Usenet releases can be downloaded, and this is a torrent');
+    let refused: IndexerError | null = null;
+    for (const copy of release.copies) {
+      try {
+        const nzb = await this.indexers.nzb(copy);
+        if (nzb) return { album: offer.album, release: { ...release.found, indexer: copy.indexer }, nzb };
+      } catch (error) {
+        if (!(error instanceof IndexerError)) throw error;
+        refused ??= error;
+      }
+    }
+    throw refused ?? new HttpError(409, OUT_OF_DATE);
+  }
+
+  /**
+   * Judges posts that are already here against an album, asking nobody. They can be downloaded
+   * for as long as `use` runs.
+   */
+  async consider<T>(releaseGroupMbid: string, target: AlbumTarget, album: FoundAlbum, posts: IndexerPost[], use: (releases: FoundRelease[]) => Promise<T>): Promise<T> {
+    const releases = judged(target, posts);
+    this.newPosts.set(releaseGroupMbid, { at: Date.now(), album, releases });
+    try {
+      return await use(listed(releases));
+    } finally {
+      this.newPosts.delete(releaseGroupMbid);
+    }
   }
 
   private async search(releaseGroupMbid: string): Promise<AlbumReleases> {
-    const prowlarr = this.prowlarr();
-    if (!prowlarr) throw new HttpError(409, 'Connect Prowlarr in Settings, Integrations first');
+    if (!this.indexers.connected()) throw new HttpError(409, NO_INDEXER);
 
     const { target, album } = await this.target(releaseGroupMbid);
-    const found: Offer['releases'] = new Map();
+    const posts = new Map<string, IndexerPost>();
     const queries: string[] = [];
-    let failure: unknown;
-    let answered = false;
+    const answered = new Set<string>();
+    const problems = new Map<string, IndexerError>();
+    const givenUp = new Set<string>();
     for (const query of searchQueries(target)) {
+      const answers = await this.indexers.search(query, givenUp);
+      if (!answers.length) break;
       queries.push(query);
-      try {
-        for (const release of await prowlarr.searchAudio(query)) {
-          const judged = this.judged(target, release);
-          if (judged) found.set(judged.id, { found: judged, source: release });
+      for (const answer of answers) {
+        const { key } = answer.source;
+        if ('posts' in answer) {
+          answered.add(key);
+          for (const post of answer.posts) posts.set(releaseId(post), post);
+          continue;
         }
-        answered = true;
-      } catch (error) {
-        // One spelling failing is no reason to lose what another finds.
-        failure = error;
-        this.log.warn({ err: error, query }, 'Prowlarr search failed');
-        if (!answered) break;
+        problems.set(key, answer.error);
+        // One spelling failing is no reason to lose what another finds, but an indexer that never answered will not now.
+        if (!answered.has(key) || answer.error instanceof IndexerLimited) givenUp.add(key);
       }
-      if ([...found.values()].some(({ found: r }) => r.accepted && r.confidence >= SURE)) break;
+      if ([...posts.values()].some((post) => sure(target, post))) break;
     }
-    if (!answered && failure) throw failure;
+    const errors = [...problems.values()];
+    if (!answered.size && errors.length) {
+      throw errors.length === 1 ? errors[0]! : new IndexerError(`None of your indexers could be searched. ${errors.map((e) => sentence(e.message)).join(' ')}`);
+    }
+    const releases = judged(target, posts.values());
     this.offers.delete(releaseGroupMbid); // so it goes back in as the newest
-    this.offers.set(releaseGroupMbid, { at: Date.now(), album, releases: found });
+    this.offers.set(releaseGroupMbid, { at: Date.now(), album, releases });
     for (const oldest of this.offers.keys()) {
       if (this.offers.size <= MAX_OFFERS) break;
       this.offers.delete(oldest);
@@ -95,7 +133,8 @@ export class Finder {
     return {
       queries,
       canDownload: this.canDownload(),
-      releases: [...found.values()].map((r) => r.found).sort(byPreference).slice(0, MAX_SHOWN),
+      releases: listed(releases).slice(0, MAX_SHOWN),
+      ...(errors.length ? { problems: errors.map((e) => sentence(e.message)) } : {}),
     };
   }
 
@@ -109,34 +148,52 @@ export class Finder {
       this.musicbrainz.artistAliases(artist.artist.id).catch(() => []),
       this.musicbrainz.tracks(releaseGroupMbid).catch(() => []),
     ]);
-    const timed = tracks.length > 0 && tracks.every((t) => t.durationMs);
     const target = {
       artist: artist.name,
       // The artist's own name too, when this album credits them as something else.
       aliases: [...new Set([artist.artist.name, ...aliases])].filter((name) => name !== artist.name),
       title: group.title,
       year: yearOf(group['first-release-date']),
-      trackCount: tracks.length || null,
-      durationMs: timed ? tracks.reduce((sum, t) => sum + t.durationMs!, 0) : null,
+      ...lengthOf(tracks),
     };
     return { target, album: { title: group.title, artistMbid: artist.artist.id, artistName: artist.name } };
   }
-
-  private judged(target: AlbumTarget, release: ProwlarrRelease): FoundRelease | null {
-    if (release.protocol !== 'usenet' && release.protocol !== 'torrent') return null;
-    const candidate = {
-      title: release.title,
-      sizeBytes: release.size || null,
-      protocol: release.protocol,
-      seeders: release.protocol === 'torrent' ? (release.seeders ?? null) : null,
-    } as const;
-    return {
-      // A guid can be an address holding the user's indexer key, so only its hash leaves the server.
-      id: createHash('sha256').update(`${release.indexerId}|${release.guid}`).digest('base64url').slice(0, 22),
-      ...candidate,
-      indexer: release.indexer ?? 'Unknown indexer',
-      ageDays: release.age ?? null,
-      ...judge(target, candidate),
-    };
-  }
 }
+
+const NO_INDEXER = 'Connect Prowlarr or add an indexer in Settings, Integrations first';
+const OUT_OF_DATE = 'Those results are out of date. Search again, then choose a release.';
+
+const sentence = (text: string) => `${text.replace(/\.$/, '')}.`;
+
+/** How many tracks an album has and how long they are together; null when that is not known of all of them. */
+export function lengthOf(tracks: { durationMs: number | null }[]): Pick<AlbumTarget, 'trackCount' | 'durationMs'> {
+  const timed = tracks.length > 0 && tracks.every((t) => t.durationMs);
+  return { trackCount: tracks.length || null, durationMs: timed ? tracks.reduce((sum, t) => sum + t.durationMs!, 0) : null };
+}
+
+/** Whether a post is surely this album. */
+export function sure(target: AlbumTarget, post: IndexerPost): boolean {
+  const { accepted, confidence } = judge(target, post);
+  return accepted && confidence >= SURE;
+}
+
+function judged(target: AlbumTarget, posts: Iterable<IndexerPost>): Offer['releases'] {
+  return new Map(
+    mergePosts(posts).map((copies) => {
+      const post = copies[0]!;
+      const found: FoundRelease = {
+        id: releaseId(post),
+        title: post.title,
+        sizeBytes: post.sizeBytes,
+        protocol: post.protocol,
+        seeders: post.seeders,
+        indexer: post.indexer,
+        ageDays: post.ageDays,
+        ...judge(target, post),
+      };
+      return [found.id, { found, copies }];
+    }),
+  );
+}
+
+const listed = (releases: Offer['releases']) => [...releases.values()].map((r) => r.found).sort(byPreference);

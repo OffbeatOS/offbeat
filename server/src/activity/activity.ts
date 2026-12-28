@@ -176,7 +176,7 @@ export class Activity {
     }
     const row = kind === 'download' ? this.downloads.get(Number(key)) : undefined;
     if (row?.status !== 'failed' && row?.status !== 'blocked') throw new NotFound();
-    if (!this.searches.ready()) throw new HttpError(409, 'Connect an indexer source and a download client in Settings, Integrations first');
+    if (!this.searches.ready()) throw new HttpError(409, 'Connect an indexer and a download client in Settings, Integrations first');
     // One picked by hand can be for an album that is not in the library yet.
     const album =
       this.db.select({ id: musicAlbums.id }).from(musicAlbums).where(eq(musicAlbums.mbid, row.albumMbid)).get() ??

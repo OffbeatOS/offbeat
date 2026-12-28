@@ -28,7 +28,7 @@ import { SettingsSection } from './settings-section';
     <a class="back" routerLink=".."><ob-icon name="chevron-left" [size]="16" />Integrations</a>
     <ob-settings-section
       heading="Prowlarr"
-      description="Your indexers stay in Prowlarr. Offbeat searches them for the music you want, and you can look yourself: open an album and choose Find Releases."
+      description="Optional. Your indexers stay in Prowlarr, and Offbeat searches them for the music you want, and you can look yourself: open an album and choose Find Releases."
     >
       <ob-prowlarr-form />
     </ob-settings-section>
