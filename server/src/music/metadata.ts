@@ -17,7 +17,7 @@ import { editionTrackCount } from '../integrations/musicbrainz/editions.js';
 import { type ArtistInfo, within } from '../library/artist-info.js';
 import { albumType } from '../library/library.js';
 import type { Metadata, MusicAlbum, MusicArtist, MusicTrack } from './contracts.js';
-import { type AlbumHint, matchScore, plainTitle } from './identify.js';
+import { type AlbumHint, type Match, SURE_SCORE, matchGroup, plainTitle } from './identify.js';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -29,9 +29,8 @@ const REFRESH_EVERY_MS = 10 * 60 * 1000;
 const FIRST_REFRESH_MS = 60 * 1000;
 /** Longest an add waits for a photo and biography; later ones are saved when they arrive. */
 const EXTRAS_WAIT_MS = 1500;
-/** identify(): candidates this close to the best are told apart by their track counts, at most this many. */
-const CLOSE_SCORE = 10;
-const COMPARED = 3;
+/** identify(): most albums of one name told apart by their track counts, a request each. */
+const COMPARED = 6;
 
 /** MusicBrainz's stand-ins ([unknown], [traditional], and so on), whose "discographies" are endless and mean nothing. */
 const STAND_INS = new Set([
@@ -55,6 +54,28 @@ export interface MusicMetadataOptions {
   autoStart?: boolean;
   refreshEveryMs?: number;
   firstRefreshMs?: number;
+}
+
+export interface AlbumEdition {
+  releaseMbid: string;
+  tracks: { title: string; medium: number; position: number; durationMs: number | null; recordingMbid: string | null }[];
+}
+
+interface Candidate extends Match {
+  releaseGroupMbid: string;
+  /** How many releases it has: the better known of two equal matches has more. */
+  editions: number;
+  /** How the number of tracks asked for compares to its editions. */
+  tracks: 'same' | 'part' | 'too many' | 'unknown';
+}
+
+/** Whether year and track count clearly favor `a` of two albums with the same name, or else what kind of release they are. */
+function fitsBetter(a: Candidate, b: Candidate): boolean {
+  const count = { same: 2, part: 1, unknown: 1, 'too many': 0 };
+  const year = Number(a.sameYear) - Number(b.sameYear);
+  const tracks = count[a.tracks] - count[b.tracks];
+  if (year < 0 || tracks < 0) return false;
+  return year + tracks > 0 || (a.usual && !b.usual);
 }
 
 /** Artists, albums, and track lists from MusicBrainz, kept in the database and refreshed on a schedule. */
@@ -102,8 +123,8 @@ export class MusicMetadata implements Metadata {
     if (!album) throw new Error('That album is not in the library');
     if (album.releaseMbid === releaseMbid) return this.tracksOf(albumId);
     const release = await this.musicbrainz.background.release(releaseMbid);
-    if (release.releaseGroupMbid && release.releaseGroupMbid !== album.mbid) throw new Error('That release belongs to another album');
-    if (!release.tracks.length) throw new Error('MusicBrainz has no track list for that release');
+    if (release.releaseGroupMbid && release.releaseGroupMbid !== album.mbid) throw new MusicBrainzNotFound('That release belongs to another album');
+    if (!release.tracks.length) throw new MusicBrainzNotFound('MusicBrainz has no track list for that release');
     return this.writeTracks(albumId, release);
   }
 
@@ -199,36 +220,52 @@ export class MusicMetadata implements Metadata {
   // Identifying --------------------------------------------------------------
 
   /**
-   * Scores are 0 to 100 (see matchScore). From about 85 the names are right,
-   * but an artist can have several albums of one name: when the first two are
-   * close, only the year or track count tells them apart. Without either, the
-   * one with the most editions comes first.
+   * Scores are 0 to 100, best first. SURE_SCORE and up means both names are
+   * right and no other album fits as well, so at most one reaches it. Albums
+   * of one name (self-titled ones, an album and its title track's single) are
+   * told apart by year and track count; when those do not settle it, none is
+   * sure.
    */
   async identify(hint: AlbumHint): Promise<{ releaseGroupMbid: string; score: number }[]> {
     const artist = /^(va|various( artists?)?)$/i.test(hint.artist.trim()) ? 'Various Artists' : hint.artist.trim();
     const title = plainTitle(hint.album);
     if (!artist || !title) return [];
     const musicbrainz = this.musicbrainz.background;
-    const found = new Map<string, { releaseGroupMbid: string; score: number; editions: number }>();
+    const found = new Map<string, Candidate>();
     for (const exact of [true, false]) {
       for (const group of await musicbrainz.findReleaseGroups(artist, title, { exact })) {
-        const score = matchScore({ ...hint, artist }, group);
-        if (score > 0) found.set(group.id, { releaseGroupMbid: group.id, score, editions: group.count ?? 0 });
+        const match = matchGroup({ ...hint, artist }, group);
+        if (match) found.set(group.id, { ...match, releaseGroupMbid: group.id, editions: group.count ?? 0, tracks: 'unknown' });
       }
-      // The words in any order only help when the names as written found nothing good.
-      if ([...found.values()].some((f) => f.score >= 80)) break;
+      // The words in any order only help when the names as written found nothing.
+      if ([...found.values()].some((c) => c.named)) break;
     }
     const best = () => [...found.values()].sort((a, b) => b.score - a.score || b.editions - a.editions);
 
-    // Same names more than once (an album and its single, self-titled albums): the number of tracks tells.
-    const close = best().filter((f, _i, all) => f.score >= all[0]!.score - CLOSE_SCORE).slice(0, COMPARED);
-    if (hint.trackCount && close.length > 1) {
-      for (const candidate of close) {
-        const editions = await musicbrainz.editions(candidate.releaseGroupMbid).catch(() => []);
-        if (editions.length && !editions.some((e) => editionTrackCount(e) === hint.trackCount)) candidate.score = Math.max(1, candidate.score - 15);
+    const named = best().filter((c) => c.named);
+    if (hint.trackCount && named.length > 1) {
+      for (const candidate of named.slice(0, COMPARED)) {
+        const counts = (await musicbrainz.editions(candidate.releaseGroupMbid)).map(editionTrackCount).filter(Boolean);
+        if (!counts.length) continue;
+        candidate.tracks = counts.includes(hint.trackCount) ? 'same' : hint.trackCount < Math.max(...counts) ? 'part' : 'too many';
+        candidate.score -= { same: 0, part: 8, 'too many': 25 }[candidate.tracks];
       }
     }
-    return best().map(({ releaseGroupMbid, score }) => ({ releaseGroupMbid, score }));
+    const ranked = best();
+    ranked.forEach((candidate, i) => {
+      const sure = i === 0 && named.every((rival) => rival === candidate || fitsBetter(candidate, rival));
+      if (!sure) candidate.score = Math.min(candidate.score, SURE_SCORE - 1);
+    });
+    return ranked.map(({ releaseGroupMbid, score }) => ({ releaseGroupMbid, score }));
+  }
+
+  /** The editions of an album with their track lists, official ones first: for finding which one some files are. */
+  async editions(releaseGroupMbid: string): Promise<AlbumEdition[]> {
+    const editions = await this.musicbrainz.background.editionsWithTracks(releaseGroupMbid);
+    return editions.map((edition) => ({
+      releaseMbid: edition.mbid,
+      tracks: edition.tracks.map(({ title, medium, position, durationMs, recordingMbid }) => ({ title, medium, position, durationMs, recordingMbid })),
+    }));
   }
 
   // Refreshing ---------------------------------------------------------------

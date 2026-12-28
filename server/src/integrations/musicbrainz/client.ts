@@ -20,7 +20,7 @@ const INTERACTIVE = 3;
 const BACKGROUND = 7;
 
 export class MusicBrainzError extends Error {}
-/** MusicBrainz has no such entity (HTTP 404). */
+/** MusicBrainz has no such entity. Any other MusicBrainzError is worth trying again later. */
 export class MusicBrainzNotFound extends MusicBrainzError {}
 
 const artistMatchSchema = z.object({
@@ -78,6 +78,8 @@ const releaseGroupSearchSchema = z.object({ 'release-groups': z.array(releaseGro
 const releaseBrowseSchema = z.object({ releases: z.array(editionSchema) });
 const releaseSchema = z.object({
   id: z.string(),
+  date: z.string().nullish(),
+  status: z.string().nullish(),
   'release-group': z.object({ id: z.string() }).nullish(),
   media: z
     .array(
@@ -99,6 +101,9 @@ const releaseSchema = z.object({
     )
     .nullish(),
 });
+const releaseTracksSchema = z.object({ 'release-count': z.number(), releases: z.array(releaseSchema) });
+/** Most pages of releases with tracks read for one album. MusicBrainz cuts a page off at about 500 tracks. */
+const MAX_TRACK_PAGES = 5;
 const MBID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface MbArtistMatch {
@@ -304,24 +309,25 @@ export class MusicBrainzClient {
   /** One release with its tracks. Video discs and videos are left out. */
   async release(mbid: string): Promise<MbRelease> {
     const found = await this.get(`release/${encodeURIComponent(mbid)}?inc=recordings+release-groups&fmt=json`, releaseSchema);
-    const media = found.media ?? [];
-    const audio = media.filter((m) => !/dvd(-video)?$|blu-?ray(-r)?$|vhs|laserdisc|video/i.test(m.format ?? ''));
-    return {
-      mbid: found.id,
-      releaseGroupMbid: found['release-group']?.id ?? null,
-      tracks: (audio.length ? audio : media).flatMap((medium, disc) =>
-        (medium.tracks ?? [])
-          .filter((t) => !t.recording?.video)
-          .map((t, i) => ({
-            medium: medium.position ?? disc + 1,
-            position: t.position ?? i + 1,
-            number: t.number || String(t.position ?? i + 1),
-            title: t.title,
-            durationMs: t.length ?? t.recording?.length ?? null,
-            recordingMbid: t.recording?.id ?? null,
-          })),
-      ),
-    };
+    return { mbid: found.id, releaseGroupMbid: found['release-group']?.id ?? null, tracks: tracksOf(found) };
+  }
+
+  /** Every edition of an album with its tracks, official ones first and then by date. */
+  async editionsWithTracks(releaseGroupMbid: string): Promise<Pick<MbRelease, 'mbid' | 'tracks'>[]> {
+    const all: z.infer<typeof releaseSchema>[] = [];
+    for (let page = 0; page < MAX_TRACK_PAGES; page++) {
+      const path = `release?release-group=${encodeURIComponent(releaseGroupMbid)}&inc=recordings&limit=100&offset=${all.length}&fmt=json`;
+      const found = await this.get(path, releaseTracksSchema);
+      all.push(...found.releases);
+      if (all.length >= found['release-count'] || found.releases.length === 0) break;
+    }
+    // No releases can also mean no such album, which this says.
+    if (!all.length) await this.releaseGroup(releaseGroupMbid);
+    const official = (release: { status?: string | null }) => Number(release.status === 'Official');
+    return all
+      .sort((a, b) => official(b) - official(a) || (a.date || '9999').localeCompare(b.date || '9999') || a.id.localeCompare(b.id))
+      .map((release) => ({ mbid: release.id, tracks: tracksOf(release) }))
+      .filter((release) => release.tracks.length > 0);
   }
 
   /** The release that stands for an album (see pickEdition), or null when MusicBrainz lists no tracks for it. */
@@ -362,6 +368,7 @@ export class MusicBrainzClient {
     try {
       return schema.parse(await pending);
     } catch (error) {
+      if (error instanceof MusicBrainzNotFound) throw error;
       if (cached?.success) {
         this.log.warn({ err: error, path }, 'MusicBrainz failed; serving a stale copy');
         return cached.data;
@@ -391,11 +398,31 @@ export class MusicBrainzClient {
       headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
       timeoutMs: TIMEOUT_MS,
     });
-    if (response.status === 404) throw new MusicBrainzNotFound('MusicBrainz has no record of that');
+    // 400 is how it answers a lookup of something that is not an MBID, as tags can hold.
+    const missing = response.status === 404 || (response.status === 400 && !path.includes('?query='));
+    if (missing) throw new MusicBrainzNotFound('MusicBrainz has no record of that');
     if (response.status === 503) throw new MusicBrainzError('MusicBrainz is busy. Try again shortly.');
     if (!response.ok) throw new MusicBrainzError(`MusicBrainz returned HTTP ${response.status}`);
     return response.json();
   }
+}
+
+/** A release's tracks, without video discs and videos. */
+function tracksOf(release: z.infer<typeof releaseSchema>): MbReleaseTrack[] {
+  const media = release.media ?? [];
+  const audio = media.filter((m) => !/dvd(-video)?$|blu-?ray(-r)?$|vhs|laserdisc|video/i.test(m.format ?? ''));
+  return (audio.length ? audio : media).flatMap((medium, disc) =>
+    (medium.tracks ?? [])
+      .filter((t) => !t.recording?.video)
+      .map((t, i) => ({
+        medium: medium.position ?? disc + 1,
+        position: t.position ?? i + 1,
+        number: t.number || String(t.position ?? i + 1),
+        title: t.title,
+        durationMs: t.length ?? t.recording?.length ?? null,
+        recordingMbid: t.recording?.id ?? null,
+      })),
+  );
 }
 
 /** Valid MBIDs, each once, 40 at a time: as many as fit in one search. */
