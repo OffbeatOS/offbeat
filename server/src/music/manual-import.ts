@@ -132,7 +132,7 @@ export class ManualImport {
       const files = await this.reread(choices, source);
       return {
         assignments: choices.map(({ albumMbid, releaseMbid, track }, i) => ({ file: files[i]!, inPlace: this.isInLibrary(files[i]!.path), albumMbid, releaseMbid, track })),
-        download: row && from ? { source: from, remote: row.path!, albumMbid: row.albumMbid, quality: row.quality as ReleaseQuality, isOwnFolder: isOwnFolder(from.path, from.isFile, row.releaseTitle) } : null,
+        download: row && from ? { source: from, remote: row.path!, albumMbid: row.albumMbid, quality: row.quality as ReleaseQuality, isOwnFolder: isOwnFolder(from.path, from.isFile, row.releaseTitle), shared: row.protocol === 'torrent' } : null,
       };
     });
   }

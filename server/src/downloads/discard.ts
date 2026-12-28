@@ -7,15 +7,10 @@ import type { FileStore } from '../music/files.js';
 import { plainReason } from '../music/importer.js';
 import { exists, removeIfEmpty } from '../music/moves.js';
 import { errorCode, isInside, mapPath, overlaps, reasonFor } from '../music/paths.js';
-import { isSystemFolder, resolved } from '../music/root-folders.js';
+import { type RootFolders, isSystemFolder, resolved } from '../music/root-folders.js';
 import { walk } from '../music/walk.js';
+import { plainName } from './client.js';
 
-/** Letters and digits only: clients replace other characters in folder names, each in its own way. */
-const plain = (text: string) =>
-  text
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, '');
 /** Long names are cut short by some clients. */
 const COMPARED = 40;
 
@@ -29,9 +24,21 @@ export interface Discard {
 
 /** Whether a finished download is surely in a folder (or a file) of its own, going by its name. */
 export function isOwnFolder(real: string, isFile: boolean, title: string): boolean {
-  const name = plain(isFile ? path.parse(real).name : path.basename(real));
-  const wanted = plain(title).slice(0, COMPARED);
+  const name = plainName(isFile ? path.parse(real).name : path.basename(real));
+  const wanted = plainName(title).slice(0, COMPARED);
   return wanted !== '' && name.startsWith(wanted);
+}
+
+/**
+ * Whether a finished download is where Offbeat can see it, and apart from the music folders, so a
+ * client that deletes it cannot take anything of the library along.
+ */
+export async function isApart(remote: string, map: PathMap | null, folders: RootFolders): Promise<boolean> {
+  const local = map ? mapPath(remote, map) : path.resolve(remote);
+  const real = local === null ? null : await realpath(local).catch(() => null);
+  if (real === null || isSystemFolder(real, await Promise.all(folders.own().map(resolved)))) return false;
+  for (const root of folders.list()) if (overlaps(real, await resolved(root.path))) return false;
+  return true;
 }
 
 /**

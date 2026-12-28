@@ -7,6 +7,7 @@ import type { ReleaseStatus } from './catalog.js';
  * - `queued`, `downloading`, `importing`: in the download client, or being imported
  * - `processing`: downloaded, and being checked and unpacked by the download client
  * - `paused`: paused in the download client
+ * - `stalled`: a torrent nobody is sharing right now, or one the client stopped because of an error
  * - `import-blocked`: downloaded, but Offbeat would not import it by itself
  * - `failed`: the download failed, or Offbeat could not add it
  */
@@ -18,6 +19,7 @@ export type ActivityState =
   | 'processing'
   | 'importing'
   | 'paused'
+  | 'stalled'
   | 'import-blocked'
   | 'failed';
 

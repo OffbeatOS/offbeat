@@ -1,9 +1,13 @@
-import type { DownloadClientView, FoundRelease, PathMap } from '@offbeat/shared';
+import { DOWNLOAD_CLIENT_PROTOCOLS, type DownloadClientView, type FoundRelease, type PathMap, type TorrentRules } from '@offbeat/shared';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { DelugeClient } from '../integrations/deluge/client.js';
 import { NzbgetClient } from '../integrations/nzbget/client.js';
+import { QbittorrentClient } from '../integrations/qbittorrent/client.js';
 import { SabnzbdClient } from '../integrations/sabnzbd/client.js';
+import { TransmissionClient } from '../integrations/transmission/client.js';
 import { loadDownloadPath, saveDownloadPath } from '../music/options.js';
+import { isInside } from '../music/paths.js';
 import type { SettingsStore } from '../settings/store.js';
 import type { DownloadClient } from './client.js';
 
@@ -20,9 +24,19 @@ const common = {
   enabled: z.boolean(),
   pathMap: z.object({ remote: z.string(), local: z.string() }).nullable(),
 };
+/** `ratio` and `hours` are never both null: that is `seeding: null`. */
+const torrents = z.object({
+  seeding: z.object({ ratio: z.number().nullable(), hours: z.number().nullable() }).nullable(),
+  stalledHours: z.number().nullable(),
+});
+/** Until someone chooses otherwise, nothing is ever removed because of its ratio or age. */
+export const DEFAULT_TORRENT_RULES: TorrentRules = { seeding: null, stalledHours: 24 };
 const storedSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('sabnzbd'), ...common, apiKey: z.string() }),
   z.object({ kind: z.literal('nzbget'), ...common, username: z.string(), password: z.string() }),
+  z.object({ kind: z.literal('qbittorrent'), ...common, username: z.string(), password: z.string(), torrents }),
+  z.object({ kind: z.literal('transmission'), ...common, username: z.string(), password: z.string(), torrents }),
+  z.object({ kind: z.literal('deluge'), ...common, password: z.string(), torrents }),
 ]);
 const oldSabnzbdSchema = z.object({ url: z.string(), apiKey: z.string(), category: z.string() });
 
@@ -57,6 +71,17 @@ export const downloadFolders = (store: SettingsStore): string[] => {
 };
 
 /**
+ * Whether a file could be one a torrent client still shares, and so must stay as it is. Where the
+ * files of a client without its own path end up is not known, so then every file could be.
+ */
+export function mayBeShared(store: SettingsStore, file: string): boolean {
+  return loadClients(store).some((client) => {
+    if (DOWNLOAD_CLIENT_PROTOCOLS[client.kind] !== 'torrent') return false;
+    return !client.pathMap || isInside(file, client.pathMap.local);
+  });
+}
+
+/**
  * The first SABnzbd takes the id that downloads from before have. Every other id is new, so a
  * download can never be looked up in a client that did not have it.
  */
@@ -73,22 +98,39 @@ export function toClientView(client: StoredClient): DownloadClientView {
     name,
     url,
     keyEnding: client.kind === 'sabnzbd' ? client.apiKey.slice(-4) : null,
-    username: client.kind === 'nzbget' ? client.username : null,
+    username: 'username' in client ? client.username : null,
     category,
     priority,
     enabled,
     pathMap,
+    torrents: rulesOf(client),
   };
 }
 
-export const connect = (client: StoredClient, timeoutMs?: number): DownloadClient =>
-  client.kind === 'sabnzbd' ? new SabnzbdClient({ ...client, timeoutMs }) : new NzbgetClient({ ...client, timeoutMs });
+const rulesOf = (client: StoredClient) => ('torrents' in client ? client.torrents : null);
+
+export function connect(client: StoredClient, timeoutMs?: number): DownloadClient {
+  switch (client.kind) {
+    case 'sabnzbd':
+      return new SabnzbdClient({ ...client, timeoutMs });
+    case 'nzbget':
+      return new NzbgetClient({ ...client, timeoutMs });
+    case 'qbittorrent':
+      return new QbittorrentClient({ ...client, timeoutMs });
+    case 'transmission':
+      return new TransmissionClient({ ...client, timeoutMs });
+    case 'deluge':
+      return new DelugeClient({ ...client, timeoutMs });
+  }
+}
 
 export interface ConnectedClient {
   id: string;
   name: string;
   category: string;
   pathMap: PathMap | null;
+  /** Null for a client that downloads from Usenet. */
+  torrents: TorrentRules | null;
   client: DownloadClient;
 }
 
@@ -118,6 +160,6 @@ export class DownloadClients {
 
   private connected(stored: StoredClient): ConnectedClient {
     const { id, name, category, pathMap } = stored;
-    return { id, name, category, pathMap, client: connect(stored, this.timeoutMs) };
+    return { id, name, category, pathMap, torrents: rulesOf(stored), client: connect(stored, this.timeoutMs) };
   }
 }

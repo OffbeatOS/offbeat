@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { type DownloadClient, DownloadClientError, type DownloadJob, DownloadRefused, type JobState, limiterFor, normalizeClientUrl } from '../../downloads/client.js';
+import { type DownloadClient, DownloadClientError, type DownloadJob, DownloadRefused, type JobState, limiterFor, normalizeClientUrl, plainName } from '../../downloads/client.js';
 import type { ReleaseFile } from '../../downloads/release-file.js';
 import { ResponseTooLarge, fetchBuffered } from '../http.js';
 
@@ -34,6 +34,9 @@ const historySchema = z.object({
   }),
 });
 
+const sentQueueSchema = z.object({ queue: z.object({ slots: z.array(z.object({ nzo_id: z.string(), filename: z.string(), cat: z.string().nullish() })) }) });
+const sentHistorySchema = z.object({ history: z.object({ slots: z.array(z.object({ nzo_id: z.string(), name: z.string(), category: z.string().nullish() })) }) });
+
 export interface SabnzbdClientOptions {
   url: string;
   apiKey: string;
@@ -45,7 +48,6 @@ export const normalizeSabnzbdUrl = (raw: string) => normalizeClientUrl(raw, 'htt
 /** SABnzbd: takes NZB files, and says how their downloads are doing. */
 export class SabnzbdClient implements DownloadClient {
   readonly protocol = 'usenet';
-  readonly finishedFiles = 'move';
   readonly baseUrl: string;
 
   constructor(private readonly options: SabnzbdClientOptions) {
@@ -54,6 +56,19 @@ export class SabnzbdClient implements DownloadClient {
 
   async categories(): Promise<string[]> {
     return (await this.call({ mode: 'get_cats' }, z.object({ categories: z.array(z.string()) }))).categories;
+  }
+
+  /** SABnzbd makes up the id itself, so before that there is only the name. */
+  ticket(_file: ReleaseFile, name: string): string {
+    return name;
+  }
+
+  async sent(ticket: string, category: string): Promise<string[]> {
+    const { queue } = await this.call({ mode: 'queue', limit: '0' }, sentQueueSchema);
+    const { history } = await this.call({ mode: 'history', limit: '200' }, sentHistorySchema);
+    const wanted = plainName(ticket);
+    const mine = (name: string, cat: string | null | undefined) => wanted !== '' && plainName(name) === wanted && (!cat || cat.toLowerCase() === category.toLowerCase());
+    return [...queue.slots.filter((slot) => mine(slot.filename, slot.cat)), ...history.slots.filter((slot) => mine(slot.name, slot.category))].map((slot) => slot.nzo_id);
   }
 
   async add(release: ReleaseFile, name: string, category: string): Promise<string> {
