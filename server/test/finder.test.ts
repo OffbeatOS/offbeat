@@ -26,6 +26,7 @@ async function setup() {
     logger: false,
     upstreamTimeoutMs: 2000,
     activity: { autoStart: false },
+    indexers: { tickMs: null, minTimeMs: 0 },
     musicbrainz: { url: catalog.musicbrainzUrl, minTimeMs: 0 },
   });
   cleanup.push(() => app.close(), () => prowlarr.close(), () => catalog.close());

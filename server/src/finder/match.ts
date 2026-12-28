@@ -69,6 +69,21 @@ function titleVariants(title: string): string[] {
   return out.filter((t, i) => keyWords(t).length > 0 && out.findIndex((o) => fold(o) === fold(t)) === i);
 }
 
+/**
+ * Words every release of this album has in its name, for finding the few albums a post could be
+ * without judging it against all of them. None when the title has no letters or numbers.
+ */
+export function tellingWords(target: AlbumTarget): string[] {
+  const shortest = titleVariants(target.title).at(-1);
+  return shortest ? keyWords(shortest) : [];
+}
+
+/** The words of a release's name, as `tellingWords` writes them. */
+export const nameWords = (title: string): Set<string> => new Set(words(title));
+
+/** Whether two names say the same, whatever their punctuation. */
+export const nameKey = (title: string): string => words(title).join(' ');
+
 const isSelfTitled = (target: AlbumTarget) => keyWords(target.artist).join(' ') === keyWords(target.title).join(' ');
 
 /** What to search for, most likely first. Several spellings, since indexers match words literally. */
