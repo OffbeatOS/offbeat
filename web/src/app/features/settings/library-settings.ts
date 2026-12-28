@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import type { LibrarySettingsView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
+import { RecyclePanel } from '../manage/recycle-panel';
 import { LibraryAdding } from './library-adding';
 import { LibraryFolders } from './library-folders';
 import { LibraryNaming } from './library-naming';
@@ -15,7 +16,7 @@ import { SettingsSection } from './settings-section';
  */
 @Component({
   selector: 'ob-library-settings',
-  imports: [LibraryAdding, LibraryFolders, LibraryNaming, LibraryQuality, LibraryScanPanel, SettingsSection],
+  imports: [LibraryAdding, LibraryFolders, LibraryNaming, LibraryQuality, LibraryScanPanel, RecyclePanel, SettingsSection],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     .part {
@@ -36,6 +37,7 @@ import { SettingsSection } from './settings-section';
         <ob-library-adding class="part" [options]="v.options" (changed)="view.set($event)" />
         <ob-library-quality class="part" [options]="v.options" (changed)="view.set($event)" />
         <ob-library-naming class="part" [view]="v" (changed)="view.set($event)" />
+        <ob-recycle-panel class="part" />
       } @else if (error()) {
         <p class="error" role="alert">{{ error() }}</p>
       }

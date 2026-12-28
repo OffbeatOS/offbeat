@@ -94,6 +94,7 @@
                   <button class="outline" type="button" [disabled]="busy() === item.id" (click)="dismiss(item)">Dismiss</button>
                 }
                 @if (item.canImport && isAdmin()) {
+                  <a class="outline" routerLink="/manage/import" [queryParams]="{ download: item.id }">Choose Files</a>
                   <button
                     class="outline"
                     type="button"

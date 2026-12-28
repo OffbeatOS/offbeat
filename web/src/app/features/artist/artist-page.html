@@ -66,6 +66,9 @@
         <ob-empty-state icon="library" heading="No releases found" message="MusicBrainz has no albums or EPs listed for this artist yet." />
       }
     </section>
+    @if (a.inLibrary) {
+      <ob-manage-artist [mbid]="a.mbid" />
+    }
   </div>
 } @else if (loadError(); as error) {
   <ob-empty-state

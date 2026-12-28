@@ -14,6 +14,7 @@ import { Session } from '../../core/session';
 import { formatDuration } from '../../shared/format';
 import { PlayingBars } from '../../shared/player/playing-bars';
 import { AlbumReleasesPanel } from './album-releases';
+import { ManageAlbum } from '../manage/manage-album';
 
 /**
  * Album mockup. The layout is shared by every state:
@@ -28,7 +29,7 @@ import { AlbumReleasesPanel } from './album-releases';
  */
 @Component({
   selector: 'ob-album-page',
-  imports: [RouterLink, CdkMenuTrigger, CdkMenu, CdkMenuItem, AlbumCard, AlbumReleasesPanel, Cover, EmptyState, Icon, PlayingBars],
+  imports: [RouterLink, CdkMenuTrigger, CdkMenu, CdkMenuItem, AlbumCard, AlbumReleasesPanel, Cover, EmptyState, Icon, ManageAlbum, PlayingBars],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './album-page.scss',
   templateUrl: './album-page.html',
@@ -173,7 +174,7 @@ export class AlbumPage {
   }
 
   /** Refreshes the album in place, without the loading state. */
-  private async reload() {
+  protected async reload() {
     try {
       this.album.set(await this.api.get<AlbumDetail>(`albums/${this.mbid()}`));
     } catch {

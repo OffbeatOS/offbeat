@@ -93,6 +93,12 @@ export const routes: Routes = [
         loadComponent: () => import('./features/activity/activity-page').then((m) => m.ActivityPage),
       },
       {
+        path: 'manage/import',
+        title: 'Import files',
+        canActivate: [adminGuard],
+        loadComponent: () => import('./features/manage/import-page').then((m) => m.ImportPage),
+      },
+      {
         path: 'settings',
         loadComponent: () =>
           import('./features/settings/settings-layout').then((m) => m.SettingsLayout),
