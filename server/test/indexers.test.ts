@@ -64,10 +64,10 @@ describe('a Newznab indexer', () => {
     fake.state.results = () => [{ title: FLAC }];
     const [post] = await client.search('x');
     fake.state.redirect = 'http://169.254.169.254/latest/meta-data';
-    await expect(client.nzb(post!)).rejects.toThrow('One gave a download address Offbeat cannot use');
+    await expect(client.file(post!)).rejects.toThrow('One gave a download address Offbeat cannot use');
     fake.state.redirect = null;
     fake.state.nzb = refusal(300, `No such item for ${NEWZNAB_KEY} at http://x/?apikey=1`);
-    await expect(client.nzb(post!)).rejects.toThrow('One refused this download: No such item for (key) at (address)');
+    await expect(client.file(post!)).rejects.toThrow('One refused this download: No such item for (key) at (address)');
     await fake.close();
     const error = await client.search('x').catch((e: Error) => e);
     expect(String((error as Error).stack) + JSON.stringify(error)).not.toMatch(/fedcba|apikey/);

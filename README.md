@@ -22,7 +22,7 @@ Self-hosted music: your library, discovery, downloads, and streaming in one smal
 - **Library.** Offbeat scans your music folders and keeps its own library, with details from MusicBrainz, covers from the Cover Art Archive, artist photos from Deezer, and biographies from Wikipedia. No API keys and no other library manager needed.
 - **Search, Artist, and Album pages.** Look up anything on MusicBrainz, see what you already have track by track, and add an artist or a single album in one click.
 - **Sensible adds.** Adding an artist monitors all their albums and future releases; adding one album gets just that album. Offbeat searches right away, and keeps looking for what is missing. All of it can be changed in Settings, Library.
-- **Downloads.** Add your Usenet indexers or connect Prowlarr, connect a download client (SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge), and Offbeat searches for what you want, watches the indexers for new posts, picks the best release you accept, downloads it from Usenet, then names the files and moves them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected.
+- **Downloads.** Add your Usenet indexers and torrent sites (Newznab and Torznab) or connect Prowlarr, connect a download client (SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge), and Offbeat searches for what you want, watches the indexers for new posts, picks the best release you accept, downloads it, then names the files and puts them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected. In Settings, Releases you can give releases points for words in their name, their indexer, or their size, or rule them out.
 - **Wanted.** Every monitored album that is missing or could be better, when it was last searched, and why nothing was downloaded ("Found only in Lossy, which you do not accept"). Search one, some, or all; Offbeat takes them one at a time so your indexers' daily limits last, and says how long that takes.
 - **Calendar.** What your monitored artists release next, and what just came out, with an address you can follow in Google Calendar, Apple Calendar, and others.
 - **Quality profiles.** Lossless for some artists, small files for others: make profiles in Settings, Library and choose one on an artist's page. Edit in Library changes monitoring and profile for many artists at once.
@@ -45,7 +45,7 @@ Coming next: streaming to Subsonic apps (Feishin, Symfonium, and others), and mo
 ## What you need
 
 - A folder for your music that Offbeat can read and write. It can be empty.
-- To download music (optional): a Usenet indexer with a Newznab API, or [Prowlarr](https://prowlarr.com) with your indexers, [SABnzbd](https://sabnzbd.org) or [NZBGet](https://nzbget.com) with a Usenet provider, and access to the folder it puts finished downloads in. You can connect several of each. Torrent indexers in Prowlarr show up in Find Releases, but only Usenet releases can be downloaded for now.
+- To download music (optional): a Usenet indexer with a Newznab API, a torrent site with a Torznab address (from [Jackett](https://github.com/Jackett/Jackett), for example), or [Prowlarr](https://prowlarr.com) with your indexers, a download client, and access to the folder it puts finished downloads in. For Usenet that is [SABnzbd](https://sabnzbd.org) or [NZBGet](https://nzbget.com) with a Usenet provider; for torrents [qBittorrent](https://www.qbittorrent.org), [Transmission](https://transmissionbt.com), or [Deluge](https://deluge-torrent.org). You can connect several of each.
 - Internet access to MusicBrainz and the other sources of details and artwork.
 
 ## Quick start (Docker)
@@ -81,7 +81,8 @@ services:
       - ./config:/app/config
       # Your music. Offbeat reads it, and imports new downloads into it.
       - /path/to/music:/music
-      # Where SABnzbd or NZBGet puts finished downloads. Leave out if you do not use it.
+      # Where your download client puts finished downloads. Leave out if you have none.
+      # For torrents, mount one folder that holds both instead, see "Your downloads folder".
       - /path/to/downloads:/downloads
 ```
 
@@ -89,7 +90,7 @@ Then open `http://<host>:3001` and follow the setup:
 
 1. **Account.** Create the admin account.
 2. **Your music.** Enter the folder as Offbeat sees it: `/music` with the examples above. Scanning starts in the background.
-3. **Downloads** (optional). Connect Prowlarr or add indexers, and connect SABnzbd or NZBGet, with addresses Offbeat can reach from its container (often `http://prowlarr:9696` and `http://sabnzbd:8080` on a shared Docker network), not necessarily the ones in your browser.
+3. **Downloads** (optional). Connect Prowlarr or add indexers, and connect a download client, with addresses Offbeat can reach from its container (often `http://prowlarr:9696` and `http://sabnzbd:8080` on a shared Docker network), not necessarily the ones in your browser.
 4. **Last.fm** (optional). A free API key for sharper recommendations.
 
 The first scan of a large library is slow, possibly hours, because MusicBrainz allows one request a second. You can use Offbeat meanwhile; artists appear as they are found. Later scans only look at what changed.
@@ -110,7 +111,7 @@ Everything Offbeat stores (database, encryption key, image cache, logs) lives in
 
 ### Your downloads folder
 
-SABnzbd or NZBGet tells Offbeat where it put a finished download, and Offbeat moves the files into your music folder, so it needs that folder too, with write access.
+Your download client tells Offbeat where it put a finished download, and Offbeat moves the files into your music folder, so it needs that folder too, with write access. Torrents are not moved, see below.
 
 - Easiest: mount the folder at the same path in both containers, and there is nothing to set.
 - If the paths differ, enter both in Settings, Integrations, Download clients, for each client. For example, SABnzbd's `/config/Downloads/complete` may be Offbeat's `/downloads`.

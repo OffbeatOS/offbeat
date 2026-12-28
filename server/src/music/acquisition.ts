@@ -7,6 +7,7 @@ import type { Db } from '../db/index.js';
 import { downloads as downloadRows, musicAlbums, musicArtists, releaseBlocklist } from '../db/schema.js';
 import type { Download, Downloads } from '../downloads/downloads.js';
 import type { Finder } from '../finder/finder.js';
+import { loadReleaseOptions } from '../finder/options.js';
 import { IndexerError } from '../indexers/source.js';
 import { recordJob } from '../library/jobs.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
@@ -15,7 +16,7 @@ import type { SettingsStore } from '../settings/store.js';
 import { judgedBy, onDisk } from './album-files.js';
 import type { Acquisition, MusicAlbum } from './contracts.js';
 import { loadLibraryOptions } from './options.js';
-import { type AlbumFiles, type PickRules, nextSearchAt, picker, releaseTime, wanted } from './pick.js';
+import { type AlbumFiles, type PickRules, nextSearchAt, picker, releaseTime, shortfall, waitsUntil, wanted } from './pick.js';
 import { optionsByProfile, optionsForArtist } from './profiles.js';
 import { searchNote } from './search-note.js';
 
@@ -54,6 +55,13 @@ export const NOT_CONNECTED = 'Connect an indexer and a download client in Settin
 const WAITING = 'search-waiting';
 const waitingSchema = z.array(z.number());
 
+/** When to look again for an album whose release is waiting for one of the preferred kind, by album id. */
+const LOOK_AGAIN = 'search-again';
+const againSchema = z.record(z.string(), z.number());
+
+/** What became of the releases an album was offered: `later` means one of them may still be taken. */
+export type Considered = 'sent' | 'later' | 'no';
+
 /** Asked for by a person, due on the schedule, or following a failed download. */
 type Reason = 'asked' | 'scheduled' | 'failure';
 
@@ -87,7 +95,7 @@ export class AlbumSearches implements Acquisition {
   constructor(
     private readonly db: Db,
     private readonly settings: SettingsStore,
-    private readonly finder: Pick<Finder, 'releases'>,
+    private readonly finder: Pick<Finder, 'releases' | 'downloadable'>,
     private readonly downloads: Downloads,
     /** Whether there is an indexer to search and a client to download with. */
     private readonly connected: () => boolean,
@@ -161,6 +169,20 @@ export class AlbumSearches implements Acquisition {
     const waiting = this.waiting();
     const left = waiting.filter((id) => !gone.has(id));
     if (left.length < waiting.length) this.saveWaiting(left);
+    for (const id of gone) this.lookAgain(id, null);
+  }
+
+  private again(): Record<string, number> {
+    return this.settings.get(LOOK_AGAIN, againSchema) ?? {};
+  }
+
+  /** Has the schedule search for an album at a time, sooner than it would. Null forgets that. */
+  private lookAgain(albumId: number, at: number | null) {
+    const { [albumId]: before, ...others } = this.again();
+    if (at === null && before === undefined) return;
+    const next = at === null ? others : { ...others, [albumId]: Math.min(at, before ?? Infinity) };
+    if (Object.keys(next).length) this.settings.set(LOOK_AGAIN, next, { encrypted: false });
+    else this.settings.delete(LOOK_AGAIN);
   }
 
   backlog(): SearchBacklog {
@@ -285,6 +307,7 @@ export class AlbumSearches implements Acquisition {
         .all()
         .map((r) => r.mbid),
     );
+    const again = this.again();
     const found: Wanted[] = [];
     for (const { album, profileId } of albums) {
       const released = releaseTime(album.releaseDate);
@@ -294,7 +317,7 @@ export class AlbumSearches implements Acquisition {
       const kind = wanted(judgedBy(disk, options), options);
       if (!kind) continue;
       const since = kind === 'upgrade' ? disk!.newest : Math.max(album.addedAt.getTime(), released ?? 0);
-      const due = nextSearchAt(kind, since, album.searchedAt?.getTime() ?? null);
+      const due = Math.min(nextSearchAt(kind, since, album.searchedAt?.getTime() ?? null), again[album.id] ?? Infinity);
       if (due > now && !all) continue;
       found.push({ id: album.id, since, kind, due, isNew: kind === 'missing' && released !== null && now - released < NEW_RELEASE_MS });
     }
@@ -386,8 +409,9 @@ export class AlbumSearches implements Acquisition {
     // It can have been removed, or no longer wanted, in the time that took.
     if (this.stopped || !now || (reason === 'scheduled' && !now.monitored)) return true;
     this.searched(id, new Date());
+    this.lookAgain(id, null);
     try {
-      const nothing = await this.download(now, releases, reason);
+      const { nothing } = await this.download(now, releases, reason);
       // An indexer that did not answer may be the one that has it.
       this.note(id, nothing && [nothing, ...problems.slice(0, 2)].join(' '));
     } catch (error) {
@@ -400,27 +424,35 @@ export class AlbumSearches implements Acquisition {
 
   /**
    * Downloads one of these releases if the album still wants it: new posts, found without a
-   * search. True when it did. What a search came to stays as it is, since this was none.
+   * search. What a search came to stays as it is, since this was none.
    */
-  async consider(id: number, releases: FoundRelease[]): Promise<boolean> {
+  async consider(id: number, releases: FoundRelease[]): Promise<Considered> {
     const album = this.album(id);
-    if (this.stopped || this.current === id || !album?.monitored || !this.connected()) return false;
-    if (this.downloads.has(album.mbid, ['active', 'completed', 'blocked'])) return false;
-    if (!wanted(this.files(album), this.optionsFor(album))) return false;
-    return (await this.download(album, releases, 'scheduled')) === null;
+    if (this.stopped || this.current === id || !album?.monitored || !this.connected()) return 'no';
+    if (this.downloads.has(album.mbid, ['active', 'completed', 'blocked'])) return 'no';
+    if (!wanted(this.files(album), this.optionsFor(album))) return 'no';
+    const { nothing, later } = await this.download(album, releases, 'scheduled');
+    return nothing === null ? 'sent' : later ? 'later' : 'no';
   }
 
-  /** Sends the best release that is accepted, moving on when one is refused. Answers with why nothing was sent, or null. */
-  private async download(album: MusicAlbum, releases: FoundRelease[], reason: Reason): Promise<string | null> {
+  /**
+   * Sends the best release that is accepted, moving on when one is refused. `nothing` says why
+   * none was sent, and is null when one was. `later`: one of them may be good enough before long.
+   */
+  private async download(album: MusicAlbum, releases: FoundRelease[], reason: Reason): Promise<{ nothing: string | null; later: boolean }> {
     const options = this.optionsFor(album);
     const have = this.files(album);
     const { ids, titles } = this.notAgain(album.mbid, have, reason);
+    const chosen = loadReleaseOptions(this.settings);
+    // Waiting for the preferred kind is for what Offbeat does by itself, not for somebody who asks, or after a failure.
+    const takes = { ...chosen, delayHours: reason === 'scheduled' ? chosen.delayHours : 0, downloadable: this.finder.downloadable(), now: Date.now() };
     const rules: PickRules = {
       qualities: options.qualities,
       upgradeUntil: options.upgradeUntil,
       missing: have.missing || have.quality === null,
       blocked: ids,
       failedTitles: titles,
+      takes,
     };
     const pick = picker(rules);
     const refusals: string[] = [];
@@ -430,7 +462,8 @@ export class AlbumSearches implements Acquisition {
       ids.add(release.id);
       try {
         await this.downloads.start(album.mbid, release.id, null, { automatic: true });
-        return null;
+        this.lookAgain(album.id, null);
+        return { nothing: null, later: false };
       } catch (error) {
         if (error instanceof DownloadRefused) {
           this.downloads.blocklist({ albumMbid: album.mbid, releaseId: release.id, releaseTitle: release.title }, 'The download client would not take it');
@@ -441,7 +474,14 @@ export class AlbumSearches implements Acquisition {
       }
     }
     this.log.info({ albumMbid: album.mbid, found: releases.length }, 'No release to download for this album');
-    return searchNote({ releases, rules, current: have.quality, refusals });
+    const short = releases.map((found) => ({ found, why: shortfall(found, rules, have.quality) }));
+    const waiting = short.filter(({ why }) => why === 'waiting').map(({ found }) => waitsUntil(found, takes)!);
+    if (waiting.length) this.lookAgain(album.id, Math.min(...waiting));
+    return {
+      nothing: searchNote({ releases, rules, current: have.quality, refusals }),
+      // More people may share a new torrent soon.
+      later: short.some(({ why }) => why === 'waiting' || why === 'seeders'),
+    };
   }
 
   /** Releases this album already had its chance with. */

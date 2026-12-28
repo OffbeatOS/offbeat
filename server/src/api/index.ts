@@ -19,6 +19,7 @@ import { wantedRoutes } from './wanted.js';
 import { downloadClientRoutes } from './download-clients.js';
 import { finderRoutes } from './finder.js';
 import { indexerRoutes } from './indexers.js';
+import { releaseRuleRoutes } from './release-rules.js';
 import { HttpError, apiErrorHandler, errorBody } from './errors.js';
 import { libraryRoutes } from './library.js';
 import { librarySettingsRoutes } from './library-settings.js';
@@ -108,6 +109,7 @@ export const api: FastifyPluginAsync<ApiOptions> = async (
   await app.register(downloadClientRoutes, { timeoutMs: upstreamTimeoutMs });
   await app.register(finderRoutes, { timeoutMs: upstreamTimeoutMs });
   await app.register(indexerRoutes, { timeoutMs: upstreamTimeoutMs });
+  await app.register(releaseRuleRoutes);
 
   app.setNotFoundHandler((request, reply) => {
     reply.code(404).send(errorBody(404, `No route for ${request.method} ${request.url}`));

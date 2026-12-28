@@ -102,7 +102,10 @@ export class NewPosts {
     if (this.stopped) return null;
     // Only now, so that posts are looked at again if Offbeat stopped halfway or could not download.
     for (const answer of answers) {
-      if ('posts' in answer) this.indexers.state.remember(answer.source.key, answer.posts.map(releaseId).filter((id) => !unfinished.has(id)));
+      if (!('posts' in answer)) continue;
+      // A torrent nobody shares yet can come to life.
+      const done = answer.posts.filter((post) => !(post.protocol === 'torrent' && post.seeders === 0)).map(releaseId);
+      this.indexers.state.remember(answer.source.key, done.filter((id) => !unfinished.has(id)));
     }
     this.log.info({ sources: answers.length, posts: fresh.length, grabbed }, 'Checked for new posts');
     const problems = answers.flatMap((answer) => ('error' in answer ? [answer.error.message] : []));
@@ -123,6 +126,7 @@ export class NewPosts {
   private async take(posts: IndexerPost[]): Promise<{ grabbed: number; unfinished: Set<string>; error: string | null }> {
     const matches = match(posts, this.wanted());
     const used = new Set<IndexerPost>();
+    const unfinished = new Set<string>();
     let grabbed = 0;
     for (const [i, { album, posts: offered }] of matches.entries()) {
       const left = offered.filter((post) => !used.has(post));
@@ -130,7 +134,9 @@ export class NewPosts {
       if (!left.length) continue;
       const target = await this.withLength(album);
       try {
-        if (!(await this.finder.consider(album.mbid, target, album.album, left, (releases) => this.acquisition.consider(album.id, releases)))) continue;
+        const became = await this.finder.consider(album.mbid, target, album.album, left, (releases) => this.acquisition.consider(album.id, releases));
+        if (became === 'later') for (const post of left) unfinished.add(releaseId(post));
+        if (became !== 'sent') continue;
         grabbed++;
         for (const post of offered) used.add(post);
       } catch (error) {
@@ -141,10 +147,11 @@ export class NewPosts {
         // The download client is in trouble, which the next album would only run into as well.
         this.log.warn({ err: error, albumMbid: album.mbid }, 'Could not download a new post');
         const rest = matches.slice(i).flatMap((m) => m.posts).filter((post) => !used.has(post));
-        return { grabbed, unfinished: new Set(rest.map(releaseId)), error: 'New posts were found but could not be sent to the download client.' };
+        for (const post of rest) unfinished.add(releaseId(post));
+        return { grabbed, unfinished, error: 'New posts were found but could not be sent to the download client.' };
       }
     }
-    return { grabbed, unfinished: new Set(), error: null };
+    return { grabbed, unfinished, error: null };
   }
 
   /** Every album a post would be welcome for, most pressing first, as far as the database knows it. */
