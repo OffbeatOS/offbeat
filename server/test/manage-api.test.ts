@@ -1,4 +1,4 @@
-import type { AlbumEditionView, AlbumFile, ArtistFolderView, CreatedUser, ImportAlbum, ImportFolders, ImportLook, RecycleView, RemovalPreview, RenamePlan } from '@offbeat/shared';
+import type { AlbumEditionView, AlbumFile, ArtistFolderView, CreatedUser, FileJobView, ImportAlbum, ImportFolders, ImportLook, MovePlan, RecycleView, RemovalPreview, RenamePlan } from '@offbeat/shared';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -268,4 +268,30 @@ describe('editing', () => {
     expect(tree(more)).toEqual(['NOFX/Punk in Drublic (1994)/01 - Linoleum.flac']);
     expect((await call('PUT', url, { rootFolderId: 999 })).statusCode).toBe(422);
   });
+});
+
+it('moves an artist to another music folder in the background', async () => {
+  const { app, call, base, music } = await setup();
+  const other = path.join(base, 'other');
+  mkdirSync(other);
+  const { id } = await app.fileStore.folders.add(other);
+  const url = `/manage/artists/${NOFX.mbid}/move`;
+  expect((await call('GET', '/manage/job')).json()).toEqual({ job: null });
+  expect((await call('GET', `${url}?to=99`)).statusCode).toBe(422);
+  expect((await call('GET', url)).statusCode).toBe(400);
+  const plan = (await call('GET', `${url}?to=${id}`)).json<MovePlan>();
+  expect(plan).toMatchObject({ to: other, files: 3, problem: null });
+
+  const finished = async (token: string) => {
+    const res = await call('POST', url, { rootFolderId: id, token });
+    expect([res.statusCode, res.json<FileJobView>().job]).toEqual([200, expect.objectContaining({ kind: 'move', mbid: NOFX.mbid, state: 'running' })]);
+    expect((await call('POST', url, { rootFolderId: id, token })).statusCode).toBe(422);
+    await app.fileStore.jobs.finished();
+    return (await call('GET', '/manage/job')).json<FileJobView>().job!;
+  };
+  expect(await finished('0'.repeat(64))).toMatchObject({ state: 'failed', error: expect.stringContaining('changed since this preview') });
+  expect(tree(other)).toEqual([]);
+  expect(await finished(plan.token)).toMatchObject({ state: 'done', done: 3, total: 3, leftOut: 0, error: null });
+  expect(tree(music)).toEqual([]);
+  expect(tree(other)).toHaveLength(3);
 });

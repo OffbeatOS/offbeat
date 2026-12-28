@@ -3,7 +3,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import type { AlbumFile, CurrentUser, ImportAlbum, ImportFile, ImportLook, RecycleView, RenamePlan } from '@offbeat/shared';
+import type { AlbumFile, ArtistFolderView, CurrentUser, FileJob, ImportAlbum, ImportFile, ImportLook, MovePlan, RecycleView, RenamePlan } from '@offbeat/shared';
 import { ADMIN, MEMBER, signIn } from '../../testing/users';
 import { ImportPage } from './import-page';
 import { ManageAlbum } from './manage-album';
@@ -115,6 +115,63 @@ it('goes to the library after an artist is removed', async () => {
   await page.click('Remove');
   expect(await page.answer('POST', 'manage/artists/ar/remove', { files: 0 })).toEqual({ withFiles: false });
   expect(go).toHaveBeenCalledWith(['/library']);
+});
+
+describe('moving an artist', () => {
+  const folders = (current: number, files: [number, number]): ArtistFolderView => ({ current, folders: [{ id: 1, path: '/music', files: files[0] }, { id: 2, path: '/big', files: files[1] }] });
+  const plan = (over: Partial<MovePlan> = {}): MovePlan => ({ token: 't', to: '/big', files: 4, bytes: 2e9, beside: 1, there: 0, copies: true, freeBytes: 5e11, staying: [], problem: null, ...over });
+  const job = (over: Partial<FileJob> = {}): FileJob => ({ kind: 'move', mbid: 'ar', state: 'running', done: 0, total: 0, left: [], leftOut: 0, error: null, ...over });
+
+  it('says how much will move and where, then follows it to the end', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout'], shouldAdvanceTime: true });
+    try {
+      const page = render(ManageArtist, { mbid: 'ar' });
+      await page.click('Music Folder');
+      await page.answer('GET', 'manage/artists/ar/folder', folders(1, [4, 0]));
+      await page.answer('GET', 'manage/job', { job: null });
+      expect(page.buttons()).not.toContain('Move 4 files There');
+      page.el.querySelectorAll<HTMLInputElement>('input[type=radio]')[1]!.click();
+      expect(await page.answer('PUT', 'manage/artists/ar/folder', folders(2, [4, 0]))).toEqual({ rootFolderId: 2 });
+      await page.click('Move 4 files There');
+      await page.answer('GET', 'manage/artists/ar/move?to=2', plan({ staying: [{ path: '/music/a.flac', problem: 'Another file already has this name there.' }] }));
+      expect(page.el.textContent).toContain('4 files and 1 other file beside them, like covers, (1.9 GB) will move to /big, which has 466 GB free. It is another disk');
+      expect(page.el.textContent).toContain('Stays where it is. Another file already has this name there.');
+      await page.click('Move 4 files');
+      expect(await page.answer('POST', 'manage/artists/ar/move', { job: job() })).toEqual({ rootFolderId: 2, token: 't' });
+      expect(page.el.textContent).toContain('Checking the files');
+      await vi.advanceTimersByTimeAsync(1000);
+      await page.answer('GET', 'manage/job', { job: job({ done: 3, total: 4 }) });
+      expect(page.el.textContent).toContain('Moving, 3 of 4 files');
+      await page.click('Stop');
+      await page.answer('POST', 'manage/job/stop', { job: job({ done: 3, total: 4 }) });
+      await vi.advanceTimersByTimeAsync(1000);
+      await page.answer('GET', 'manage/job', { job: job({ state: 'stopped', done: 3, total: 4 }) });
+      expect(page.el.textContent).toContain('3 files were moved. It was stopped before the rest (1 file).');
+      await page.answer('GET', 'manage/artists/ar/folder', folders(2, [1, 3]));
+      expect(page.buttons()).toContain('Move 1 file There');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not offer what cannot be done, and finds a move that is under way', async () => {
+    const page = render(ManageArtist, { mbid: 'ar' });
+    await page.click('Music Folder');
+    await page.answer('GET', 'manage/artists/ar/folder', folders(2, [4, 0]));
+    await page.answer('GET', 'manage/job', { job: null });
+    await page.click('Move 4 files There');
+    await page.answer('GET', 'manage/artists/ar/move?to=2', plan({ problem: 'There is not enough room in /big for these files.' }));
+    expect(page.el.querySelector('[role=alert]')!.textContent).toContain('not enough room');
+    expect(page.buttons()).not.toContain('Move 4 files');
+
+    TestBed.resetTestingModule();
+    const later = render(ManageArtist, { mbid: 'ar' });
+    await later.click('Music Folder');
+    await later.answer('GET', 'manage/artists/ar/folder', folders(2, [4, 0]));
+    await later.answer('GET', 'manage/job', { job: job({ done: 1, total: 4 }) });
+    expect(later.el.textContent).toContain('Moving, 1 of 4 files');
+    expect(later.buttons()).not.toContain('Move 4 files There');
+  });
 });
 
 it('counts again and warns before emptying the recycle folder', async () => {

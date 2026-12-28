@@ -136,6 +136,8 @@ export async function moveExact(from: string, to: string): Promise<void> {
   const { atime, mtime } = await lstat(from);
   const temp = await copyToTemp(from, path.dirname(to));
   try {
+    // The original is deleted after this, so its size alone does not prove the copy.
+    if (!(await sameContent(from, temp))) throw new IncompleteCopy(`${path.basename(from)} did not copy completely`);
     // A moved file keeps its time, so a scan still knows it. Not every disk allows it, and nothing depends on it.
     await utimes(temp, atime, mtime).catch(() => undefined);
     await renameNew(temp, to);

@@ -182,9 +182,61 @@ export interface AlbumEditionView {
   current: boolean;
 }
 
-/** `GET /manage/artists/:mbid/folder` (admins). `PUT` with a root folder id chooses where new albums go. */
+/** `GET /manage/artists/:mbid/folder` (admins). `PUT` with a root folder id chooses where new albums go. No file moves. */
 export interface ArtistFolderView {
   folders: { id: number; path: string; files: number }[];
   /** The music folder new albums go to, or null when Offbeat chooses. */
   current: number | null;
 }
+
+/** `GET /manage/artists/:mbid/move?to=` (admins): what moving an artist's files to another music folder would do. */
+export interface MovePlan {
+  /** Says which preview is meant when moving; another one is needed once files change. */
+  token: string;
+  /** Where the artist's files go. */
+  to: string;
+  /** How many files move, with those beside them, and their size together. */
+  files: number;
+  bytes: number;
+  /** Covers, lyrics, and other files beside the music that move along. */
+  beside: number;
+  /** Files that are in that music folder already. */
+  there: number;
+  /** Whether it is another disk, so everything has to be copied. */
+  copies: boolean;
+  /** Room on the disk they go to, when it can be told. */
+  freeBytes: number | null;
+  /** Files that stay where they are, and why. */
+  staying: { path: string; problem: string }[];
+  /** Why nothing can be moved at all, or null. */
+  problem: string | null;
+}
+
+/** `POST /manage/artists/:mbid/move`: moves as previewed, album by album, and answers with a FileJobView at once. */
+export interface MoveRequest {
+  rootFolderId: number;
+  token: string;
+}
+
+/** `GET /manage/job` (admins): the long change to files that is running, or the last one since Offbeat started. */
+export interface FileJobView {
+  job: FileJob | null;
+}
+
+export interface FileJob {
+  kind: 'move' | 'tags';
+  /** The artist or album it is about. */
+  mbid: string;
+  /** `stopped` when someone asked for that. What was done by then stays done. */
+  state: 'running' | 'done' | 'stopped' | 'failed';
+  /** Files, so far and in total. The total is 0 until it is known. */
+  done: number;
+  total: number;
+  /** Files that were left as they were, and why. At most 100 are named. */
+  left: { path: string; problem: string }[];
+  /** All that were left as they were. */
+  leftOut: number;
+  /** Why it ended early. */
+  error: string | null;
+}
+// `POST /manage/job/stop` (admins) ends it after the file or album it is on. Answers with FileJobView.

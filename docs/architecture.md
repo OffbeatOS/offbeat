@@ -167,7 +167,9 @@ Removing, renaming, importing by hand, and recycling all go through `music/chang
 - **Renaming** (`renaming.ts`, admins). The preview lists old and new names and conflicts, and has a token. Renaming with that token is refused when anything changed since. File ids stay, so plays and queues do too. Two files can trade names.
 - **Importing by hand** (`manual-import.ts`, admins). For a blocked download, or a folder in the root folders or finished downloads folders. Nothing outside those can be listed or read, also not through links (`places.ts`). Files in a root folder stay where they are and only change album. Others are moved in like any import.
 - **Recycle folder** (admins). Emptying it is the only thing that deletes music. It is refused when the folder holds more or less than the person was shown.
-- **Edition and root folder** (`editing.ts`, admins). Another edition changes the track list and matches the files to it again. Another root folder is for new albums only; files that are there stay.
+- **Edition and root folder** (`editing.ts`, admins). Another edition changes the track list and matches the files to it again. Another root folder is for new albums only; files that are there stay, until someone moves them.
+- **Moving an artist** (`moving.ts`, admins) to another root folder, with the names files have. The preview says how many files and bytes, whether they go to another disk, and what cannot move. Free space is checked before the start and before each album. Every album is one change, so a failure or a stop halfway leaves whole albums in both places, and moving again does the rest. On another disk, a copy is compared with the original byte for byte before the original goes.
+- **Long changes** (`file-job.ts`). Moving an artist goes on after the request that started it, one at a time. `GET /manage/job` says how far it is, and which files were left alone and why. It is not kept over a restart, and need not be: the files and the database agree at every point.
 - Offbeat does not write tags into files.
 
 ### Acquisition
@@ -296,7 +298,7 @@ All routes live under `/api/v1`. Implemented:
 - `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`
 - `GET` and `PUT /settings/library`, `POST /settings/library/folders`, `DELETE /settings/library/folders/:id` (admins only; all answer with the library settings)
 - `GET /manage/{artists,albums}/:mbid/removal` (what would happen), `POST /manage/{artists,albums}/:mbid/remove`, `GET /manage/albums/:mbid/files`, `POST /manage/files/remove` (delete permission)
-- `GET` (preview) and `POST /manage/{artists,albums}/:mbid/rename`, `GET /manage/albums/:mbid/editions`, `PUT /manage/albums/:mbid/edition`, `GET` and `PUT /manage/artists/:mbid/folder` (admins only)
+- `GET` (preview) and `POST /manage/{artists,albums}/:mbid/rename`, `GET /manage/albums/:mbid/editions`, `PUT /manage/albums/:mbid/edition`, `GET` and `PUT /manage/artists/:mbid/folder`, `GET` (preview) and `POST /manage/artists/:mbid/move`, `GET /manage/job`, `POST /manage/job/stop` (admins only)
 - `GET /manage/import/folders`, `POST /manage/import/look`, `POST /manage/import/match`, `POST /manage/import`, `GET /manage/recycle`, `POST /manage/recycle/empty` (admins only)
 - `POST /library/scan` and `GET /library/unmatched` (admins only), `GET /library/scan` (progress, any signed-in user)
 - `GET /settings/lastfm`, `PUT /settings/lastfm` (checked with Last.fm), `DELETE /settings/lastfm` (admin)

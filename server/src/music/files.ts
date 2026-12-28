@@ -5,9 +5,11 @@ import type { Db } from '../db/index.js';
 import type { SettingsStore } from '../settings/store.js';
 import type { Editions } from './albums.js';
 import { LibraryEditor } from './editing.js';
+import { FileJobs } from './file-job.js';
 import { Blocked, FileChanges } from './changes.js';
 import type { ImportResult, Metadata, MusicFileStore } from './contracts.js';
 import { type ImportInput, Importer } from './importer.js';
+import { ArtistMover } from './moving.js';
 import { RecycleFolder } from './recycle-folder.js';
 import { Removed } from './removed.js';
 import { Remover } from './removing.js';
@@ -44,6 +46,9 @@ export class FileStore implements MusicFileStore {
   readonly remover: Remover;
   readonly renamer: Renamer;
   readonly editor: LibraryEditor;
+  readonly mover: ArtistMover;
+  /** Changes that take longer than a request. */
+  readonly jobs: FileJobs;
   private readonly scanner: Scanner;
   readonly importer: Importer;
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -64,6 +69,8 @@ export class FileStore implements MusicFileStore {
     this.remover = new Remover(db, this.folders, this.changes, this.recycleFolder, removed);
     this.renamer = new Renamer(db, settings, this.folders, this.changes);
     this.editor = new LibraryEditor(db, settings, metadata, this.folders, this.changes);
+    this.mover = new ArtistMover(db, this.folders, this.changes);
+    this.jobs = new FileJobs(log);
     this.scanner = new Scanner(db, settings, metadata, this.folders, this.changes, removed, log, options.editions);
     this.importer = new Importer(db, settings, metadata, this.folders, this.changes, this.recycleFolder, log, options.editions);
   }
@@ -91,6 +98,7 @@ export class FileStore implements MusicFileStore {
     this.stopped = true;
     clearInterval(this.timer);
     this.scanner.stop();
+    this.jobs.stop();
   }
 
   /**

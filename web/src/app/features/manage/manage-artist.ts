@@ -8,7 +8,7 @@ import { RenamePanel } from './rename-panel';
 
 type Panel = 'rename' | 'folder' | 'remove';
 
-/** On the artist page: names of all their files, where new albums go, and removing them. Shows only what this person may do. */
+/** On the artist page: names of all their files, which music folder they are in, and removing them. Shows only what this person may do. */
 @Component({
   selector: 'ob-manage-artist',
   imports: [ArtistFolderPanel, RemovePanel, RenamePanel],

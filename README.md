@@ -103,7 +103,7 @@ Everything Offbeat stores (database, encryption key, image cache, logs) lives in
 - Artists found on disk are added with nothing monitored, so scanning never starts downloads by itself.
 - Files are matched by their tags. Settings, Library lists the ones that belong to no album; choose their album yourself, or correct their tags and scan again.
 - Removing an artist, an album, or single files moves files to the recycle folder, and only if you say so. Offbeat deletes music for good in one place: the Empty button of the recycle folder in Settings, Library.
-- You can add more than one folder. Removing one in Settings makes Offbeat forget it; nothing on disk is touched.
+- You can add more than one folder. Music Folder on an artist's page chooses where their new albums go, and can move the ones you have there too, also to another disk. Removing one in Settings makes Offbeat forget it; nothing on disk is touched.
 - On Unraid, add a Path to the Offbeat container: container path `/music`, host path your music share (for example `/mnt/user/data/media/music`), access mode Read/Write.
 - Browsers play FLAC, MP3, AAC, and more directly. Anything else (ALAC in Chrome, WMA, APE) is converted to MP3 with ffmpeg as it plays.
 - Playing needs the Stream permission, which Members have unless an admin turns it off.
