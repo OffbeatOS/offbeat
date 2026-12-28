@@ -222,7 +222,7 @@ export class AlbumReleasesPanel {
   /** Where the score comes from, and whether it keeps Offbeat from picking this one by itself. */
   protected scoring({ score }: FoundRelease): string {
     if (!score) return '';
-    const parts = score.rules.map((rule) => `${rule.name} ${rule.score === null ? 'never' : signed(rule.score)}`);
+    const parts = score.rules.map((rule) => `${rule.name} ${rule.score === null ? 'says never' : signed(rule.score)}`);
     const refused = { never: 'Not picked automatically because of a rule. ', 'too low': 'Not picked automatically, below your lowest score. ' };
     return `${score.refused ? refused[score.refused] : ''}Score ${score.total}${parts.length ? `: ${parts.join(', ')}` : ', no rule fits'}`;
   }

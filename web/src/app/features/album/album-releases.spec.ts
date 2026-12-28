@@ -99,7 +99,7 @@ describe('AlbumReleasesPanel', () => {
     await settle();
     expect([...el.querySelectorAll('.why')].map((line) => line.textContent)).toEqual([
       'Score 7: Web +10, Big -3',
-      'Not picked automatically because of a rule. Score 0: No torrents never',
+      'Not picked automatically because of a rule. Score 0: No torrents says never',
       'Not picked automatically, below your lowest score. Score 0, no rule fits',
     ]);
     expect(el.querySelectorAll('li button')).toHaveLength(3);
