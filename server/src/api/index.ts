@@ -4,6 +4,7 @@ import type { LoginLimiter } from '../auth/login-limiter.js';
 import { DEFAULT_SESSION_COOKIE, registerAuthGuard } from '../auth/guard.js';
 import { activityRoutes } from './activity.js';
 import { authRoutes } from './auth.js';
+import { calendarRoutes } from './calendar.js';
 import { catalogRoutes } from './catalog.js';
 import { discoverRoutes } from './discover.js';
 import { signInSettingsRoutes } from './sign-in-settings.js';
@@ -89,6 +90,7 @@ export const api: FastifyPluginAsync<ApiOptions> = async (
   await app.register(libraryRoutes);
   await app.register(catalogRoutes);
   await app.register(wantedRoutes);
+  await app.register(calendarRoutes);
   await app.register(profileRoutes);
   await app.register(activityRoutes);
   await app.register(discoverRoutes);

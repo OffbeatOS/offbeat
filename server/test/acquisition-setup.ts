@@ -52,7 +52,7 @@ export async function acquisitionApp(
     payload: { username: 'sam', password: randomBytes(12).toString('base64url') },
   });
   const cookie = `offbeat_session=${res.cookies.find((c) => c.name === 'offbeat_session')?.value}`;
-  const call = (method: 'GET' | 'PUT' | 'POST' | 'DELETE', url: string, payload: object = {}) =>
+  const call = (method: 'GET' | 'PUT' | 'POST' | 'PATCH' | 'DELETE', url: string, payload: object = {}) =>
     app.inject({ method, url: `/api/v1${url}`, headers: { cookie }, ...(method === 'GET' ? {} : { payload }) });
   const connectSab = (over: object = {}) =>
     call('PUT', '/settings/sabnzbd', { url: sab.url, apiKey: SABNZBD_KEY, category: 'music', ...over });

@@ -98,6 +98,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/wanted/wanted-page').then((m) => m.WantedPage),
       },
       {
+        path: 'calendar',
+        title: 'Calendar',
+        loadComponent: () => import('./features/calendar/calendar-page').then((m) => m.CalendarPage),
+      },
+      {
         path: 'settings',
         loadComponent: () =>
           import('./features/settings/settings-layout').then((m) => m.SettingsLayout),

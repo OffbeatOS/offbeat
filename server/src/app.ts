@@ -18,6 +18,7 @@ import type { Config } from './config.js';
 import { SecretBox } from './crypto/secret-box.js';
 import type { Db } from './db/index.js';
 import { ArtworkCache } from './library/artwork.js';
+import { ReleaseCalendar } from './library/calendar.js';
 import { ImageUrls } from './library/image-urls.js';
 import type { LastfmClient } from './integrations/lastfm/client.js';
 import { lastfmClientFor } from './integrations/lastfm/settings.js';
@@ -64,6 +65,7 @@ declare module 'fastify' {
     importer: Importer;
     acquisition: AlbumSearches;
     wanted: WantedAlbums;
+    calendar: ReleaseCalendar;
     /** Listening and similarity sources. Last.fm is null until an admin connects it. */
     sources: { lastfm: () => LastfmClient | null; listenbrainz: ListenBrainzClient };
   }
@@ -202,6 +204,7 @@ export async function buildApp({
   );
   if (!searchAlbums) app.catalog.whyNotSearch = (id) => app.acquisition.refusal(id);
   app.decorate('wanted', new WantedAlbums(db, settings, app.acquisition, imageUrls));
+  app.decorate('calendar', new ReleaseCalendar(db, settings, app.library, imageUrls));
   app.metadata.onNewAlbums = (ids) => app.acquisition.newAlbums(ids);
   app.addHook('onReady', async () => app.acquisition.start());
   app.addHook('onClose', async () => {

@@ -15,7 +15,7 @@ afterEach(async () => {
 
 async function setup() {
   const made = await acquisitionApp(cleanup);
-  const patch = (url: string, payload: object) => made.app.inject({ method: 'PATCH', url: `/api/v1${url}`, headers: { cookie: made.cookie }, payload });
+  const patch = (url: string, payload: object) => made.call('PATCH', url, payload);
   const create = async (over: object = {}) => (await made.call('POST', '/profiles', { name: 'Small files', qualities: ['mp3-v0', 'mp3-320'], upgradeUntil: 'mp3-320', ...over })).json<QualityProfile>();
   return { ...made, patch, create };
 }
