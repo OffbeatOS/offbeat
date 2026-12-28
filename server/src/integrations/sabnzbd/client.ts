@@ -4,6 +4,9 @@ import { ResponseTooLarge, fetchBuffered } from '../http.js';
 /** A SABnzbd call that failed, with a message written for the person configuring it. */
 export class SabnzbdError extends Error {}
 
+/** SABnzbd answered, but would not take this one release. Others may still work. */
+export class SabnzbdRefused extends SabnzbdError {}
+
 const DEFAULT_TIMEOUT_MS = 8000;
 /** Taking in a large NZB is slower than answering a question. */
 const ADD_TIMEOUT_MS = 30_000;
@@ -88,7 +91,7 @@ export class SabnzbdClient {
       { file, timeoutMs: this.options.timeoutMs ?? ADD_TIMEOUT_MS },
     );
     if (!nzo_ids?.[0]) {
-      throw new SabnzbdError('SABnzbd did not take this download. It may be a duplicate or a damaged file; its log says which.');
+      throw new SabnzbdRefused('SABnzbd did not take this download. It may be a duplicate or a damaged file; its log says which.');
     }
     return nzo_ids[0];
   }
@@ -132,6 +135,11 @@ export class SabnzbdClient {
   /** Stops a download that is still in the queue, and deletes what it had so far. */
   async remove(id: string): Promise<void> {
     await this.call({ mode: 'queue', name: 'delete', value: id, del_files: '1' }, z.unknown());
+  }
+
+  /** Clears a job from the history once its files are in the library. */
+  async forget(id: string): Promise<void> {
+    await this.call({ mode: 'history', name: 'delete', value: id }, z.unknown());
   }
 
   private async call<T extends z.ZodType>(

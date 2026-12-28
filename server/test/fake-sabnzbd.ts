@@ -20,7 +20,8 @@ export interface FakeJob {
 
 /** A stand-in for SABnzbd: takes NZB files and keeps them where the test puts them. */
 export async function startFakeSabnzbd(port = 0) {
-  const state = { jobs: [] as FakeJob[], addresses: [] as string[], paused: false, down: false, refuse: false };
+  const state = { jobs: [] as FakeJob[], addresses: [] as string[], paused: false, down: false, refuse: false, stall: false };
+  let added = 0;
   const server = createServer((req, res) => {
     void (async () => {
       const chunks: Buffer[] = [];
@@ -28,6 +29,7 @@ export async function startFakeSabnzbd(port = 0) {
       const send = (status: number, body: unknown) =>
         res.writeHead(status, { 'content-type': 'application/json' }).end(typeof body === 'string' ? body : JSON.stringify(body));
       state.addresses.push(req.url!);
+      if (state.stall) return; // no answer at all
       if (state.down) return void send(500, 'down');
       if (req.url !== '/api' && req.url !== '/sabnzbd/api') return void send(404, 'nope');
       const form = await new Response(Buffer.concat(chunks), { headers: { 'content-type': req.headers['content-type'] ?? '' } }).formData();
@@ -40,7 +42,7 @@ export async function startFakeSabnzbd(port = 0) {
           return void send(200, { categories: ['*', 'movies', 'music'] });
         case 'addfile': {
           if (state.refuse) return void send(200, { status: false, nzo_ids: [] });
-          const id = `SABnzbd_nzo_${state.jobs.length + 1}`;
+          const id = `SABnzbd_nzo_${++added}`;
           const nzb = await (form.get('name') as File).text();
           state.jobs.push({ id, name: get('nzbname'), category: get('cat'), nzb, status: 'Downloading', mb: 400, mbleft: 400 });
           return void send(200, { status: true, nzo_ids: [id] });
@@ -65,6 +67,10 @@ export async function startFakeSabnzbd(port = 0) {
             },
           });
         case 'history':
+          if (get('name') === 'delete') {
+            state.jobs = state.jobs.filter((j) => !j.finished || j.id !== get('value'));
+            return void send(200, { status: true });
+          }
           return void send(200, {
             history: {
               slots: mine(true).map((j) => ({
