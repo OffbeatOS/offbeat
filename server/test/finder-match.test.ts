@@ -47,6 +47,8 @@ describe('accepts the album however it is named', () => {
     'Massive_Attack-Blue_Lines-CD-FLAC-1991-GRP',
     'Massive.Attack.Blue.Lines.2012.Remastered.24bit.96kHz.FLAC',
     'massive attack blue lines mp3 320',
+    'Massive Attack - Blue Lines 2CD (1991) FLAC',
+    'Massive Attack - Blue Lines CD FLAC 1991',
   ])('%s', (title) => {
     expect(check(album(), title)).toMatchObject({ accepted: true });
   });
@@ -88,6 +90,8 @@ describe('rejects what is not the album, and says why', () => {
     ['Massive Attack - Mezzanine (1998) FLAC', 'A different album'],
     ['Massive Attack Discography incl Blue Lines FLAC', 'A collection, not this album on its own'],
     ['Massive Attack - Blue Lines Live 1991 FLAC', 'A live recording'],
+    ['Massive Attack - Blue Lines CD1 (1991) FLAC', 'Only one disc of the album'],
+    ['Massive Attack - Blue Lines (Disc 2) FLAC', 'Only one disc of the album'],
     ['Massive Attack - Blue Lines The Remixes', 'A remix release'],
     ['Massive.Attack.Blue.Lines.1080p.BluRay.x264', 'Not a music release'],
   ])('%s', (title, reason) => {
