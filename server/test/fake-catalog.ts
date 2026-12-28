@@ -1,464 +1,287 @@
-import { randomBytes } from 'node:crypto';
-import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
+import { type Server, type ServerResponse, createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-/** A stateful stand-in for Lidarr's catalog API plus MusicBrainz, for add flows. */
+/** Stand-ins for the public services the library is built from: MusicBrainz, Deezer, Wikidata, and Wikipedia. */
 export interface FakeCatalog {
-  lidarrUrl: string;
   musicbrainzUrl: string;
-  apiKey: string;
-  /** Artists currently in the fake Lidarr, by Lidarr id. */
-  library: Map<number, FakeArtist>;
-  /** Every write Lidarr received, in order. */
-  writes: { method: string; path: string; body: unknown }[];
-  /** Commands Lidarr was asked to run (for example AlbumSearch). */
-  commands: { name: string; albumIds?: number[] }[];
-  tags: { id: number; label: string }[];
-  /** Lidarr's download queue; tests push items in the shape Lidarr returns. */
-  queue: Record<string, unknown>[];
-  history: Record<string, unknown>[];
-  /** Lidarr's calendar (albums with their artist), served as is. */
-  calendar: Record<string, unknown>[];
-  /** Settings, Connect: notifications (webhooks) as Lidarr stores them. */
-  notifications: { id: number; name: string; implementation: string; fields: { name: string; value: unknown }[] }[];
-  /** Manual Import preview per download id: the files and why each would be rejected. */
-  manualImport: Map<string, { rejections: { reason: string }[] }[]>;
-  /** Queue removals, with the flags Offbeat sent. */
-  removals: { id: number; blocklist: boolean; skipRedownload: boolean }[];
-  /** Paths Lidarr received, for counting polls. */
+  deezerUrl: string;
+  wikidataUrl: string;
+  wikipediaUrl: string;
+  /** Every request, as `mb/release-group?artist=...` or `deezer/search/artist?q=...`. */
   hits: string[];
-  /** While true, queue requests get no answer at all (a stuck Lidarr). */
-  stallQueue: boolean;
-  /** While true, album lookups fail the way Lidarr does when its metadata service is down. */
-  failAlbumLookup: boolean;
+  /** While true, that service answers with an error. */
+  down: { musicbrainz: boolean; deezer: boolean; wikipedia: boolean };
   close(): Promise<void>;
 }
 
-export interface FakeArtist {
-  id: number;
-  artistName: string;
-  foreignArtistId: string;
-  monitored: boolean;
-  monitorNewItems: string;
-  tags: number[];
-  added: string;
-  albums: FakeAlbum[];
-  /** Albums become visible this long after adding, like Lidarr's refresh. */
-  albumsVisibleAt: number;
-}
-
-export interface FakeAlbum {
-  id: number;
+export interface CatalogTrack {
   title: string;
-  foreignAlbumId: string;
-  albumType: string;
-  releaseDate: string;
-  monitored: boolean;
-  trackFileCount: number;
-  trackCount: number;
+  durationMs: number;
+  recordingMbid: string;
 }
 
-interface CatalogArtist {
+export interface CatalogEdition {
+  mbid: string;
+  date: string;
+  status?: string;
+  format?: string;
+  /** Tracks per disc; the album's own tracks on one disc when left out. */
+  discs?: CatalogTrack[][];
+}
+
+export interface CatalogAlbum {
+  mbid: string;
+  title: string;
+  type: string;
+  secondaryTypes?: string[];
+  date: string;
+  tracks: CatalogTrack[];
+  /** One official CD with `tracks` when left out. */
+  editions?: CatalogEdition[];
+  /** Who it is credited to, when that is not the artist it is listed under. */
+  creditedTo?: { mbid: string; name: string };
+}
+
+export interface CatalogArtist {
   mbid: string;
   name: string;
-  albums: { mbid: string; title: string; type: string; date: string }[];
+  sortName?: string;
+  disambiguation?: string;
+  genres?: string[];
+  albums: CatalogAlbum[];
 }
+
+/** `11111111-0000-4000-8000-000000000001` with its second group changed, for ids that belong together. */
+const related = (mbid: string, group: string, suffix = '') => {
+  const parts = mbid.split('-');
+  parts[1] = group;
+  if (suffix) parts[4] = parts[4]!.slice(suffix.length) + suffix;
+  return parts.join('-');
+};
+
+export const track = (albumMbid: string, number: number, title: string, seconds: number): CatalogTrack => ({
+  title,
+  durationMs: seconds * 1000,
+  recordingMbid: related(albumMbid, '000a', String(number).padStart(2, '0')),
+});
+
+const album = (mbid: string, title: string, type: string, date: string, tracks: [string, number][]): CatalogAlbum => ({
+  mbid,
+  title,
+  type,
+  date,
+  tracks: tracks.map(([name, seconds], i) => track(mbid, i + 1, name, seconds)),
+});
 
 /** The world the fake knows about. */
 export const WORLD: CatalogArtist[] = [
   {
     mbid: '69158f97-4c07-4c4e-baf8-4e4ab1ed666e',
     name: 'Boards of Canada',
+    genres: ['idm', 'electronic'],
     albums: [
-      { mbid: '11111111-0000-4000-8000-000000000001', title: 'Music Has the Right to Children', type: 'Album', date: '1998-04-20' },
-      { mbid: '11111111-0000-4000-8000-000000000002', title: 'Geogaddi', type: 'Album', date: '2002-02-18' },
-      { mbid: '11111111-0000-4000-8000-000000000003', title: 'In a Beautiful Place Out in the Country', type: 'EP', date: '2000-11-27' },
+      album('11111111-0000-4000-8000-000000000001', 'Music Has the Right to Children', 'Album', '1998-04-20', [
+        ['Wildlife Analysis', 77],
+        ['An Eagle in Your Mind', 383],
+        ['Telephasic Workshop', 395],
+      ]),
+      album('11111111-0000-4000-8000-000000000002', 'Geogaddi', 'Album', '2002-02-18', [
+        ['Music Is Math', 321],
+        ['1969', 260],
+        ['Julie and Candy', 330],
+      ]),
+      album('11111111-0000-4000-8000-000000000003', 'In a Beautiful Place Out in the Country', 'EP', '2000-11-27', [
+        ['Kid for Today', 383],
+        ['Amo Bishop Roden', 376],
+        ['In a Beautiful Place Out in the Country', 367],
+      ]),
     ],
   },
   {
     mbid: '22222222-0000-4000-8000-000000000000',
     name: 'Bibio',
-    albums: [{ mbid: '22222222-0000-4000-8000-000000000001', title: 'Ambivalence Avenue', type: 'Album', date: '2009-06-22' }],
+    genres: ['folktronica'],
+    albums: [
+      album('22222222-0000-4000-8000-000000000001', 'Ambivalence Avenue', 'Album', '2009-06-22', [
+        ['Ambivalence Avenue', 236],
+        ['Jealous of Roses', 140],
+        ['All the Flowers', 88],
+      ]),
+    ],
   },
 ];
 
-export async function startFakeCatalog(
-  options: { albumDelayMs?: number; postAddDelayMs?: number } = {},
-): Promise<FakeCatalog> {
-  const albumDelayMs = options.albumDelayMs ?? 150;
-  // Like Lidarr, post-add actions run after the albums appear and reapply the
-  // add's monitor option, undoing any monitoring changed in between.
-  const postAddDelayMs = options.postAddDelayMs ?? 200;
-  const queue: {
-    id: number;
-    name: string;
-    status: string;
-    body: { artistIds?: number[]; albumIds?: number[]; isNewArtist?: boolean };
-  }[] = [];
-  const downloads: Record<string, unknown>[] = [];
-  const history: Record<string, unknown>[] = [];
-  const removals: FakeCatalog['removals'] = [];
-  const manualImport: FakeCatalog['manualImport'] = new Map();
-  const notifications: FakeCatalog['notifications'] = [];
-  const calendar: FakeCatalog['calendar'] = [];
-  const hits: string[] = [];
-  const control = { stallQueue: false, failAlbumLookup: false };
-  const apiKey = randomBytes(16).toString('hex');
-  const library = new Map<number, FakeArtist>();
-  const writes: FakeCatalog['writes'] = [];
-  const commands: FakeCatalog['commands'] = [];
-  const tags: FakeCatalog['tags'] = [];
-  let nextArtistId = 1;
-  let nextAlbumId = 100;
+/** The editions of an album, as `/release` lists them. */
+export const editionsOf = (al: CatalogAlbum): CatalogEdition[] => al.editions ?? [{ mbid: related(al.mbid, '000e'), date: al.date }];
 
-  const inLibrary = (mbid: string) => [...library.values()].find((a) => a.foreignArtistId === mbid);
-  const lookupResource = (artist: CatalogArtist) => {
-    const existing = inLibrary(artist.mbid);
+export async function startFakeCatalog({ world = WORLD }: { world?: CatalogArtist[] } = {}): Promise<FakeCatalog> {
+  const hits: string[] = [];
+  const down = { musicbrainz: false, deezer: false, wikipedia: false };
+  const albums = () => world.flatMap((artist) => artist.albums.map((al) => ({ artist, al })));
+
+  const artistResource = (artist: CatalogArtist) => ({
+    id: artist.mbid,
+    name: artist.name,
+    'sort-name': artist.sortName ?? artist.name,
+    disambiguation: artist.disambiguation ?? '',
+  });
+  const groupResource = ({ artist, al }: { artist: CatalogArtist; al: CatalogAlbum }) => {
+    const credit = al.creditedTo ?? artist;
     return {
-      ...(existing ? { id: existing.id } : {}),
-      artistName: artist.name,
-      foreignArtistId: artist.mbid,
-      disambiguation: '',
-      overview: `${artist.name} overview`,
-      genres: ['Electronic'],
-      images: [{ coverType: 'poster', remoteUrl: `https://images.lidarr.audio/cache/${artist.mbid}.jpg` }],
-      metadataOnlyField: 'kept when posting back',
+      id: al.mbid,
+      title: al.title,
+      'primary-type': al.type,
+      'secondary-types': al.secondaryTypes ?? [],
+      'first-release-date': al.date,
+      'artist-credit': [{ name: credit.name, joinphrase: '', artist: { id: credit.mbid, name: credit.name } }],
     };
   };
-  const artistResource = (a: FakeArtist) => ({
-    id: a.id,
-    artistName: a.artistName,
-    sortName: a.artistName.toLowerCase(),
-    foreignArtistId: a.foreignArtistId,
-    monitored: a.monitored,
-    monitorNewItems: a.monitorNewItems,
-    tags: a.tags,
-    added: a.added,
-    overview: `${a.artistName} overview`,
-    images: [],
-    statistics: { albumCount: a.albums.length, trackCount: 10, trackFileCount: 0, sizeOnDisk: 0 },
-  });
-  const owner = (album: FakeAlbum) => [...library.values()].find((a) => a.albums.includes(album));
-  const albumResource = (album: FakeAlbum) => ({
-    id: album.id,
-    title: album.title,
-    foreignAlbumId: album.foreignAlbumId,
-    albumType: album.albumType,
-    secondaryTypes: [],
-    releaseDate: album.releaseDate,
-    monitored: album.monitored,
-    // Like Lidarr: trackCount is 0 unless the artist is monitored; totalTrackCount is real.
-    statistics: {
-      trackFileCount: album.trackFileCount,
-      trackCount: owner(album)?.monitored ? album.trackCount : 0,
-      totalTrackCount: album.trackCount,
-    },
+  const releaseResource = (al: CatalogAlbum, edition: CatalogEdition, withTracks: boolean) => ({
+    id: edition.mbid,
+    title: al.title,
+    status: edition.status ?? 'Official',
+    date: edition.date,
+    media: (edition.discs ?? [al.tracks]).map((tracks, disc) => ({
+      position: disc + 1,
+      format: edition.format ?? 'CD',
+      'track-count': tracks.length,
+      ...(withTracks
+        ? {
+            tracks: tracks.map((t, i) => ({
+              position: i + 1,
+              number: String(i + 1),
+              title: t.title,
+              length: t.durationMs,
+              recording: { id: t.recordingMbid, title: t.title, length: t.durationMs },
+            })),
+          }
+        : {}),
+    })),
   });
 
-  const lidarr = createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://fake');
-    if (req.headers['x-api-key'] !== apiKey) return json(res, 401, {});
-    const path = url.pathname.replace(/^\/api\/v1\//, '');
-    hits.push(path);
-    const body = await readBody(req);
-    if (req.method !== 'GET') writes.push({ method: req.method ?? '', path, body });
-
-    if (path === 'system/status') return json(res, 200, { appName: 'Lidarr', version: '3.1.0' });
-    if (path === 'qualityprofile') return json(res, 200, [{ id: 1, name: 'Any' }]);
-    if (path === 'metadataprofile') return json(res, 200, [{ id: 1, name: 'Standard' }]);
-    if (path === 'rootfolder') return json(res, 200, [{ path: '/music', freeSpace: 1 }]);
-    if (path === 'wanted/missing') return json(res, 200, { totalRecords: 0, records: [] });
-    if (path === 'artist' && req.method === 'GET') return json(res, 200, [...library.values()].map(artistResource));
-
-    if (path === 'artist/lookup') {
-      const term = url.searchParams.get('term') ?? '';
-      const matches = term.startsWith('lidarr:')
-        ? WORLD.filter((a) => a.mbid === term.slice(7))
-        : WORLD.filter((a) => a.name.toLowerCase().includes(term.toLowerCase()));
-      return json(res, 200, matches.map(lookupResource));
+  function musicbrainz(path: string, params: URLSearchParams, res: ServerResponse) {
+    const page = <T>(items: T[]) => {
+      const offset = Number(params.get('offset') ?? 0);
+      return items.slice(offset, offset + Number(params.get('limit') ?? 25));
+    };
+    const query = params.get('query');
+    if (path === 'artist' && query) {
+      const found = byIds(query, 'arid', world, (a) => a.mbid) ?? world.filter((a) => alike(a.name, words(query)));
+      return json(res, 200, { count: found.length, artists: page(found).map((a) => ({ ...artistResource(a), score: 100 })) });
     }
-    if (path === 'album/lookup') {
-      if (control.failAlbumLookup) return json(res, 503, { message: 'metadata unavailable' });
-      const term = (url.searchParams.get('term') ?? '').toLowerCase();
-      const matches = WORLD.flatMap((a) =>
-        a.albums
-          .filter((al) => al.title.toLowerCase().includes(term))
-          .map((al) => ({
-            title: al.title,
-            foreignAlbumId: al.mbid,
-            albumType: al.type,
-            releaseDate: al.date,
-            images: [],
-            artist: { artistName: a.name, foreignArtistId: a.mbid },
-          })),
-      );
-      return json(res, 200, matches);
-    }
-    if (path === 'tag' && req.method === 'GET') return json(res, 200, tags);
-    if (path === 'tag' && req.method === 'POST') {
-      const tag = { id: tags.length + 1, label: (body as { label: string }).label };
-      tags.push(tag);
-      return json(res, 201, tag);
-    }
-    if (path === 'artist' && req.method === 'POST') {
-      const input = body as Record<string, unknown> & { foreignArtistId: string; addOptions: { monitor: string } };
-      if (inLibrary(input.foreignArtistId)) {
-        return json(res, 400, [{ propertyName: 'ForeignArtistId', errorMessage: 'This artist has already been added.' }]);
-      }
-      const known = WORLD.find((a) => a.mbid === input.foreignArtistId)!;
-      const artist: FakeArtist = {
-        id: nextArtistId++,
-        artistName: known.name,
-        foreignArtistId: known.mbid,
-        monitored: Boolean(input['monitored']),
-        monitorNewItems: String(input['monitorNewItems']),
-        tags: (input['tags'] as number[]) ?? [],
-        added: new Date().toISOString(),
-        albumsVisibleAt: Date.now() + albumDelayMs,
-        albums: known.albums.map((al) => ({
-          id: nextAlbumId++,
-          title: al.title,
-          foreignAlbumId: al.mbid,
-          albumType: al.type,
-          releaseDate: al.date,
-          monitored: input.addOptions.monitor === 'all',
-          trackFileCount: 0,
-          trackCount: 10,
-        })),
-      };
-      library.set(artist.id, artist);
-      const refresh = { id: queue.length + 1, name: 'RefreshArtist', status: 'started', body: { artistIds: [artist.id], isNewArtist: true } };
-      queue.push(refresh);
-      const monitorAll = input.addOptions.monitor === 'all';
-      setTimeout(() => {
-        for (const album of artist.albums) album.monitored = monitorAll;
-        // As seen on a real Lidarr: an artist added with no albums to monitor ends up unmonitored.
-        if (input.addOptions.monitor === 'none') artist.monitored = false;
-        refresh.status = 'completed';
-      }, albumDelayMs + postAddDelayMs);
-      return json(res, 201, artistResource(artist));
-    }
-    const artistMatch = path.match(/^artist\/(\d+)$/);
-    if (artistMatch) {
-      const artist = library.get(Number(artistMatch[1]));
-      if (!artist) return json(res, 404, {});
-      if (req.method === 'PUT') {
-        const update = body as { monitored: boolean; monitorNewItems?: string };
-        artist.monitored = Boolean(update.monitored);
-        if (update.monitorNewItems !== undefined) artist.monitorNewItems = update.monitorNewItems;
-        writes.push({ method: 'PUT', path, body });
-      }
-      return json(res, req.method === 'PUT' ? 202 : 200, artistResource(artist));
-    }
-    if (path === 'album' && req.method === 'GET') {
-      const artist = library.get(Number(url.searchParams.get('artistId')));
-      if (!artist || Date.now() < artist.albumsVisibleAt) return json(res, 200, []);
-      return json(res, 200, artist.albums.map(albumResource));
-    }
-    if (path === 'album/monitor' && req.method === 'PUT') {
-      const { albumIds, monitored } = body as { albumIds: number[]; monitored: boolean };
-      for (const artist of library.values()) {
-        for (const album of artist.albums) if (albumIds.includes(album.id)) album.monitored = monitored;
-      }
-      return json(res, 202, {});
-    }
-    if (path === 'command' && req.method === 'GET') return json(res, 200, queue);
-    if (path === 'queue') {
-      if (control.stallQueue) return; // never answer
-      return json(res, 200, { totalRecords: downloads.length, records: downloads });
-    }
-    if (path === 'history') return json(res, 200, { totalRecords: history.length, records: history });
-    if (path === 'calendar') return json(res, 200, calendar);
-    if (path === 'notification' && req.method === 'GET') return json(res, 200, notifications);
-    // Like Lidarr: names must be unique, on test and create, unless it is that notification itself.
-    const nameTaken = (candidate: { name?: string; id?: number }) =>
-      notifications.some((n) => n.name === candidate.name && n.id !== candidate.id);
-    if ((path === 'notification/test' || path === 'notification') && req.method === 'POST' && nameTaken(body as { name?: string; id?: number })) {
-      return json(res, 400, [{ propertyName: 'Name', errorMessage: 'Should be unique' }]);
-    }
-    if (path === 'notification/test' && req.method === 'POST') {
-      // Like Lidarr: call the webhook with its Basic auth and a Test event; fail if that fails.
-      const posted = body as { fields: { name: string; value: unknown }[] };
-      const field = (name: string) => posted.fields.find((x) => x.name === name)?.value as string;
-      try {
-        const answer = await fetch(field('url'), {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Basic ${Buffer.from(`${field('username')}:${field('password')}`).toString('base64')}`,
-          },
-          body: JSON.stringify({ eventType: 'Test', instanceName: 'Lidarr' }),
-          signal: AbortSignal.timeout(3000),
-        });
-        if (!answer.ok) return json(res, 400, [{ propertyName: 'Url', errorMessage: `Unable to send test message: ${answer.status}` }]);
-        return json(res, 200, {});
-      } catch {
-        return json(res, 400, [{ propertyName: 'Url', errorMessage: 'Unable to send test message: connection refused' }]);
-      }
-    }
-    if (path === 'notification' && req.method === 'POST') {
-      const created = { ...(body as object), id: notifications.length + 100 } as FakeCatalog['notifications'][number];
-      notifications.push(created);
-      return json(res, 201, created);
-    }
-    const notificationMatch = path.match(/^notification\/(\d+)$/);
-    if (notificationMatch) {
-      const index = notifications.findIndex((n) => n.id === Number(notificationMatch[1]));
-      if (index < 0) return json(res, 404, {});
-      if (req.method === 'PUT') {
-        notifications[index] = { ...(body as object), id: notifications[index]!.id } as FakeCatalog['notifications'][number];
-        return json(res, 202, notifications[index]);
-      }
-      if (req.method === 'DELETE') {
-        notifications.splice(index, 1);
-        return json(res, 200, {});
-      }
-    }
-    if (path === 'manualimport' && req.method === 'GET') {
-      return json(res, 200, manualImport.get(url.searchParams.get('downloadId') ?? '') ?? []);
-    }
-    const queueMatch = path.match(/^queue\/(\d+)$/);
-    if (queueMatch && req.method === 'DELETE') {
-      const index = downloads.findIndex((d) => d['id'] === Number(queueMatch[1]));
-      if (index < 0) return json(res, 404, {});
-      downloads.splice(index, 1);
-      removals.push({
-        id: Number(queueMatch[1]),
-        blocklist: url.searchParams.get('blocklist') === 'true',
-        skipRedownload: url.searchParams.get('skipRedownload') === 'true',
-      });
-      return json(res, 200, {});
-    }
-    const albumMatch = path.match(/^album\/(\d+)$/);
-    if (albumMatch) {
-      for (const artist of library.values()) {
-        const album = artist.albums.find((a) => a.id === Number(albumMatch[1]));
-        if (album) {
-          return json(res, 200, {
-            id: album.id,
-            title: album.title,
-            foreignAlbumId: album.foreignAlbumId,
-            artist: { artistName: artist.artistName, foreignArtistId: artist.foreignArtistId },
-          });
-        }
-      }
-      return json(res, 404, {});
-    }
-    if (path === 'command' && req.method === 'POST') {
-      commands.push(body as { name: string; albumIds?: number[] });
-      const posted = body as { name: string; albumIds?: number[] };
-      if (posted.name === 'AlbumSearch') {
-        queue.push({ id: queue.length + 1, name: 'AlbumSearch', status: 'started', body: { albumIds: posted.albumIds } });
-      }
-      return json(res, 201, { id: commands.length });
-    }
-    // An album with files on disk: a FLAC, an ALAC in .m4a, and a track still missing.
-    const withFiles = [...library.values()].flatMap((a) => a.albums).find((al) => al.id === Number(url.searchParams.get('albumId')) && al.trackFileCount > 0);
-    if (path === 'track' && withFiles) {
-      return json(res, 200, [
-        { id: 1, trackNumber: '1', title: 'Track one', duration: 200000, hasFile: true, trackFileId: 501 },
-        { id: 2, trackNumber: '2', title: 'Track two', duration: 181000, hasFile: true, trackFileId: 502 },
-        { id: 3, trackNumber: '3', title: 'Track three', duration: 95000, hasFile: false, trackFileId: 0 },
-      ]);
-    }
-    if (path === 'trackfile' && withFiles) {
-      return json(res, 200, [
-        { id: 501, albumId: withFiles.id, path: '/music/Artist/Album/01 Track one.flac', size: 20_000_000, mediaInfo: { audioCodec: 'FLAC' } },
-        { id: 502, albumId: withFiles.id, path: '/music/Artist/Album/02 Track two.m4a', size: 18_000_000, mediaInfo: { audioCodec: 'ALAC' } },
-      ]);
-    }
-    if (path === 'track') return json(res, 200, [{ id: 1, trackNumber: '1', title: 'Track one', duration: 200000, hasFile: false }]);
-    return json(res, 404, {});
-  });
-
-  const musicbrainz = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://fake');
-    if (!req.headers['user-agent']?.startsWith('Offbeat/')) return json(res, 403, {});
-    if (url.pathname === '/release-group' && url.searchParams.get('artist')) {
-      const artist = WORLD.find((a) => a.mbid === url.searchParams.get('artist'));
-      const groups = (artist?.albums ?? []).map((al) => ({
-        id: al.mbid,
-        title: al.title,
-        'primary-type': al.type,
-        'secondary-types': [],
-        'first-release-date': al.date,
-      }));
-      return json(res, 200, { 'release-group-count': groups.length, 'release-groups': groups });
-    }
-    const group = url.pathname.match(/^\/release-group\/(.+)$/);
-    if (group) {
-      for (const artist of WORLD) {
-        const al = artist.albums.find((a) => a.mbid === group[1]);
-        if (al) {
-          return json(res, 200, {
-            id: al.mbid,
-            title: al.title,
-            'primary-type': al.type,
-            'first-release-date': al.date,
-            'artist-credit': [{ name: artist.name, artist: { id: artist.mbid, name: artist.name } }],
-          });
-        }
-      }
-      return json(res, 404, {});
-    }
-    if (url.pathname === '/release') {
+    const artistId = path.match(/^artist\/(.+)$/)?.[1];
+    if (artistId) {
+      const artist = world.find((a) => a.mbid === artistId);
+      if (!artist) return json(res, 404, { error: 'Not Found' });
       return json(res, 200, {
-        releases: [{ id: 'r1', date: '1998-04-20', media: [{ position: 1, tracks: [{ number: '1', title: 'Wildlife Analysis', length: 77000 }] }] }],
+        ...artistResource(artist),
+        aliases: [],
+        genres: (artist.genres ?? []).map((name, i) => ({ name, count: 10 - i })),
+        relations: [{ type: 'wikidata', url: { resource: `https://www.wikidata.org/wiki/Q${world.indexOf(artist) + 1}` } }],
       });
+    }
+    if (path === 'release-group' && query) {
+      const title = query.match(/releasegroup:\(?"?([^")]+)/)?.[1] ?? '';
+      const artist = query.match(/artist(?:name)?:\(?"?([^")]+)/)?.[1] ?? '';
+      const found =
+        byIds(query, 'rgid', albums(), (x) => x.al.mbid) ??
+        albums().filter((x) => alike(x.al.title, words(title)) && (!artist || !/" AND | AND artist:"/.test(query) || alike(x.artist.name, words(artist))));
+      return json(res, 200, { count: found.length, 'release-groups': page(found).map((x) => ({ ...groupResource(x), score: 100, count: editionsOf(x.al).length })) });
+    }
+    if (path === 'release-group' && params.get('artist')) {
+      const type = params.get('type');
+      const found = albums().filter((x) => x.artist.mbid === params.get('artist') && (!type || x.al.type.toLowerCase() === type));
+      return json(res, 200, { 'release-group-count': found.length, 'release-groups': page(found).map(groupResource) });
+    }
+    const groupId = path.match(/^release-group\/(.+)$/)?.[1];
+    if (groupId) {
+      const found = albums().find((x) => x.al.mbid === groupId);
+      if (!found) return json(res, 404, { error: 'Not Found' });
+      return json(res, 200, {
+        ...groupResource(found),
+        genres: [],
+        releases: editionsOf(found.al).slice(0, 25).map((e) => releaseResource(found.al, e, false)),
+      });
+    }
+    if (path === 'release' && params.get('release-group')) {
+      const al = albums().find((x) => x.al.mbid === params.get('release-group'))?.al;
+      const editions = al ? editionsOf(al) : [];
+      return json(res, 200, { 'release-count': editions.length, releases: page(editions).map((e) => releaseResource(al!, e, (params.get('inc') ?? '').includes('recordings'))) });
+    }
+    const releaseId = path.match(/^release\/(.+)$/)?.[1];
+    for (const { artist, al } of releaseId ? albums() : []) {
+      const edition = editionsOf(al).find((e) => e.mbid === releaseId);
+      if (edition) return json(res, 200, { ...releaseResource(al, edition, true), 'release-group': groupResource({ artist, al }) });
+    }
+    return json(res, 404, { error: 'Not Found' });
+  }
+
+  /** Every artist is on Deezer once, numbered as in the world, with a photo. */
+  function deezer(path: string, params: URLSearchParams, res: ServerResponse) {
+    if (path === 'search/artist') {
+      const wanted = words(params.get('q') ?? '');
+      return json(res, 200, {
+        data: world.flatMap((a, i) => {
+          const picture = (size: number) => `https://cdn-images.dzcdn.net/images/artist/${i + 1}/${size}x${size}.jpg`;
+          return alike(a.name, wanted) ? [{ id: i + 1, name: a.name, nb_fan: 100, picture_big: picture(500), picture_xl: picture(1000) }] : [];
+        }),
+      });
+    }
+    const id = path.match(/^artist\/(\d+)\/albums$/)?.[1];
+    if (id) return json(res, 200, { data: (world[Number(id) - 1]?.albums ?? []).map((al, i) => ({ id: i + 1, title: al.title })) });
+    return json(res, 200, { error: { type: 'DataException', message: 'no data', code: 800 } });
+  }
+
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://fake');
+    const [service, ...rest] = url.pathname.slice(1).split('/');
+    const path = rest.join('/');
+    hits.push(`${service}/${path}${url.search}`);
+    // MusicBrainz and Wikimedia both turn away clients that do not say who they are.
+    if (!req.headers['user-agent']?.startsWith('Offbeat/')) return json(res, 403, {});
+    if (service === 'mb') return down.musicbrainz ? json(res, 503, {}) : musicbrainz(path, url.searchParams, res);
+    if (service === 'deezer') return down.deezer ? json(res, 500, {}) : deezer(path, url.searchParams, res);
+    if (down.wikipedia) return json(res, 500, {});
+    if (service === 'wikidata') {
+      const id = url.searchParams.get('ids') ?? '';
+      const artist = world[Number(id.slice(1)) - 1];
+      return json(res, 200, { entities: { [id]: { sitelinks: artist ? { enwiki: { title: artist.name } } : {} } } });
+    }
+    if (service === 'wikipedia') {
+      const title = url.searchParams.get('titles') ?? '';
+      return json(res, 200, { query: { pages: [{ title, extract: `${title} biography` }] } });
     }
     return json(res, 404, {});
   });
 
-  const [lidarrPort, mbPort] = await Promise.all([listen(lidarr), listen(musicbrainz)]);
+  const base = `http://127.0.0.1:${await listen(server)}`;
   return {
-    lidarrUrl: `http://127.0.0.1:${lidarrPort}`,
-    musicbrainzUrl: `http://127.0.0.1:${mbPort}`,
-    apiKey,
-    library,
-    writes,
-    commands,
-    tags,
-    queue: downloads,
-    history,
-    manualImport,
-    notifications,
-    calendar,
-    removals,
+    musicbrainzUrl: `${base}/mb`,
+    deezerUrl: `${base}/deezer`,
+    wikidataUrl: `${base}/wikidata`,
+    wikipediaUrl: `${base}/wikipedia`,
     hits,
-    get stallQueue() {
-      return control.stallQueue;
-    },
-    set stallQueue(value: boolean) {
-      control.stallQueue = value;
-    },
-    get failAlbumLookup() {
-      return control.failAlbumLookup;
-    },
-    set failAlbumLookup(value: boolean) {
-      control.failAlbumLookup = value;
-    },
-    close: async () => {
-      await Promise.all([close(lidarr), close(musicbrainz)]);
-    },
+    down,
+    close: () => close(server),
   };
+}
+
+/** The items a query like `rgid:(a OR b)` names, or null when it is not one. */
+function byIds<T>(query: string, field: string, items: T[], idOf: (item: T) => string): T[] | null {
+  const list = query.match(new RegExp(`^${field}:\\(([^)]*)\\)$`))?.[1];
+  return list ? items.filter((item) => list.split(' OR ').includes(idOf(item))) : null;
+}
+
+const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+/** Every word of one is in the other: close to how forgiving the real searches are. */
+function alike(name: string, wanted: string[]): boolean {
+  const own = words(name);
+  return own.length > 0 && wanted.length > 0 && (own.every((w) => wanted.includes(w)) || wanted.every((w) => own.includes(w)));
 }
 
 function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
-}
-
-function readBody(req: IncomingMessage): Promise<unknown> {
-  return new Promise((resolve) => {
-    let data = '';
-    req.on('data', (chunk: Buffer) => (data += chunk.toString()));
-    req.on('end', () => {
-      try {
-        resolve(data ? JSON.parse(data) : undefined);
-      } catch {
-        resolve(undefined);
-      }
-    });
-  });
 }
 
 async function listen(server: Server): Promise<number> {
