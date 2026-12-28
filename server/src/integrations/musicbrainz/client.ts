@@ -197,7 +197,8 @@ export const trackLabel = (track: { medium: number; number: string }, severalDis
 /**
  * MusicBrainz, within its rules: one request per second (shared by every
  * caller), a descriptive User-Agent, and an aggressive cache. A failed
- * request falls back to a stale cached copy when there is one.
+ * request falls back to a stale cached copy when there is one, and somebody who is waiting gets
+ * that copy at once while a new one is fetched.
  */
 export class MusicBrainzClient {
   private readonly limiter: Bottleneck;
@@ -208,7 +209,7 @@ export class MusicBrainzClient {
     private readonly db: Db,
     private readonly log: FastifyBaseLogger,
     private readonly baseUrl = MUSICBRAINZ_URL,
-    minTimeMs = 1100,
+    private readonly minTimeMs = 1100,
   ) {
     this.limiter = new Bottleneck({ maxConcurrent: 1, minTime: minTimeMs });
   }
@@ -461,6 +462,15 @@ export class MusicBrainzClient {
     const row = this.db.select().from(musicbrainzCache).where(eq(musicbrainzCache.path, path)).get();
     const cached = row ? schema.safeParse(JSON.parse(row.body)) : null;
     if (row && cached?.success && Date.now() - row.fetchedAt.getTime() < maxAgeMs) return cached.data;
+    // Somebody is waiting, and MusicBrainz can take minutes. A new album shows up the next time they look.
+    if (cached?.success && this.priority === INTERACTIVE && maxAgeMs === FRESH_FOR_MS) {
+      void this.background.get(path, schema).catch((error: unknown) => {
+        // Merged or removed there: whoever looks next is told so.
+        if (error instanceof MusicBrainzNotFound) this.db.delete(musicbrainzCache).where(eq(musicbrainzCache.path, path)).run();
+        else this.log.debug({ err: error, path }, 'Could not refresh a saved answer');
+      }).catch(() => undefined);
+      return cached.data;
+    }
 
     // Callers asking for the same thing at once share one request.
     let pending = this.inFlight.get(path);
@@ -492,6 +502,8 @@ export class MusicBrainzClient {
         return body;
       } catch (error) {
         if (attempt >= attempts || error instanceof MusicBrainzNotFound) throw error;
+        // Asking a busy server again at once mostly gets the same answer.
+        await new Promise((resolve) => setTimeout(resolve, this.minTimeMs * 2 * attempt));
       }
     }
   }

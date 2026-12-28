@@ -10,6 +10,7 @@ import { musicArtists } from '../src/db/schema.js';
 import { ArtworkCache } from '../src/library/artwork.js';
 import { ImageUrls } from '../src/library/image-urls.js';
 import { Library } from '../src/library/library.js';
+import { OtherCovers } from '../src/library/other-covers.js';
 import { type CatalogArtist, WORLD, track } from './fake-catalog.js';
 import { tmpImageDir } from './helpers.js';
 import { addToLibrary } from './library-fixture.js';
@@ -246,6 +247,51 @@ describe('album covers', () => {
     expect(await cache.album(MBID)).toBeNull();
     expect(await cache.album(MBID)).toBeNull();
     expect(asked).toHaveLength(1);
+  });
+
+  const DEEZER = 'https://cdn-images.dzcdn.net/images/cover/1/250x250.jpg';
+  const picture = (text: string) => new Response(Buffer.from(text), { headers: { 'content-type': 'image/jpeg' } });
+
+  it('come from elsewhere while Cover Art Archive is slow, whose own cover replaces that when it arrives', async () => {
+    let arrive = () => {};
+    vi.stubGlobal('fetch', (url: string) => (url === DEEZER ? Promise.resolve(picture('other')) : new Promise((resolve) => (arrive = () => resolve(picture('archive'))))));
+    const cache = new ArtworkCache(tmpImageDir(), silentLog, undefined, async () => DEEZER, 10);
+    expect((await cache.album(MBID))?.body.toString()).toBe('other');
+    arrive();
+    await vi.waitFor(async () => expect((await cache.album(MBID))?.body.toString()).toBe('archive'));
+  });
+
+  it('come from elsewhere when Cover Art Archive has none', async () => {
+    vi.stubGlobal('fetch', async (url: string) => (url === DEEZER ? picture('other') : new Response(null, { status: 404 })));
+    expect((await new ArtworkCache(tmpImageDir(), silentLog, undefined, async () => DEEZER).album(MBID))?.body.toString()).toBe('other');
+  });
+
+  it('are asked for again soon after a source was in trouble', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      let busy = true;
+      vi.stubGlobal('fetch', async () => (busy ? new Response(null, { status: 503 }) : picture('archive')));
+      const cache = new ArtworkCache(tmpImageDir(), silentLog);
+      expect(await cache.album(MBID)).toBeNull();
+      busy = false;
+      vi.setSystemTime(Date.now() + 31_000);
+      expect((await cache.album(MBID))?.body.toString()).toBe('archive');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('are found on Deezer by exactly this artist and title', async () => {
+    const asked: string[] = [];
+    const album = (title: string, name: string, cover: string) => ({ id: 1, title, artist: { name }, cover_medium: cover });
+    const covers = new OtherCovers(openDatabase(':memory:'), { searchAlbums: async (artist, title) => (asked.push(`${artist} ${title}`), [
+      album('Evil Empire', 'Somebody Else', 'wrong'), album('Evil Empire (Live)', 'Rage Against the Machine', 'live'), album('Evil Empire', 'Rage Against The Machine', 'right'),
+    ]) }, silentLog);
+    expect(await covers.find(MBID)).toBeNull();
+    covers.learn({ releases: [{ mbid: MBID, title: 'Evil Empire', artistName: 'Rage Against the Machine' }] });
+    expect(await covers.find(MBID)).toBe('right');
+    expect(await covers.find(MBID)).toBe('right');
+    expect(asked).toEqual(['Rage Against the Machine Evil Empire']);
   });
 
   it('warms every cover on a page at once, a few at a time', async () => {

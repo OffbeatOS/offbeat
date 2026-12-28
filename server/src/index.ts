@@ -3,6 +3,7 @@ import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { loadOrCreateSecretKey, prepareConfigDir } from './config-dir.js';
 import { openDatabase } from './db/index.js';
+import { LogStore } from './logs.js';
 import { VERSION } from './version.js';
 
 const WEB_ROOT = fileURLToPath(new URL('../../web/dist/web/browser', import.meta.url));
@@ -17,6 +18,7 @@ async function main() {
     config,
     db,
     secretKey,
+    logs: new LogStore(paths.logs),
     imageCacheDir: paths.imageCache,
     webRoot: WEB_ROOT,
   });

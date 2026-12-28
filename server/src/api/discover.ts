@@ -40,6 +40,7 @@ export const discoverRoutes: FastifyPluginAsync = async (app) => {
       return { ...current, refreshing: true };
     }
     const albums = app.catalog.withStatuses(current.albums);
+    app.otherCovers.learn(albums);
     app.artwork.warmAlbums(albums.map((a) => a.mbid));
     // Albums are only pending while a refresh runs; after a failed one, say so instead of waiting.
     return { ...current, albums, albumsPending: current.albumsPending && current.refreshing };
@@ -89,6 +90,7 @@ export const discoverRoutes: FastifyPluginAsync = async (app) => {
   app.get('/tags/:tag/albums', async (request): Promise<TagAlbums> => {
     const { tag } = parse(tagParams, request.params);
     const albums = app.catalog.withStatuses(await app.discovery.tagAlbums(tag));
+    app.otherCovers.learn(albums);
     app.artwork.warmAlbums(albums.map((a) => a.mbid));
     return { albums };
   });

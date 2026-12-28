@@ -1,3 +1,4 @@
+import type { LogLevel } from '@offbeat/shared';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import { Activity, type ActivityOptions } from './activity/activity.js';
 import { type ApiRouteInfo, api } from './api/index.js';
@@ -21,6 +22,8 @@ import { SecretBox } from './crypto/secret-box.js';
 import type { Db } from './db/index.js';
 import { ArtworkCache } from './library/artwork.js';
 import { ReleaseCalendar } from './library/calendar.js';
+import { OtherCovers } from './library/other-covers.js';
+import { LogStore } from './logs.js';
 import { ImageUrls } from './library/image-urls.js';
 import type { LastfmClient } from './integrations/lastfm/client.js';
 import { lastfmClientFor } from './integrations/lastfm/settings.js';
@@ -74,6 +77,9 @@ declare module 'fastify' {
     wanted: WantedAlbums;
     lists: Lists;
     calendar: ReleaseCalendar;
+    logs: LogStore;
+    logLevelName: LogLevel;
+    otherCovers: OtherCovers;
     /** Listening and similarity sources. Last.fm is null until an admin connects it. */
     sources: { lastfm: () => LastfmClient | null; listenbrainz: ListenBrainzClient };
   }
@@ -91,6 +97,8 @@ export interface AppOptions {
   /** Directory holding the built Angular app, or null to serve only the API. */
   webRoot: string | null;
   logger?: FastifyServerOptions['logger'];
+  /** Keeps what the logger writes for Settings, Logs. */
+  logs?: LogStore;
   /** Override in tests to exercise throttling without real time passing. */
   loginLimiter?: LoginLimiter;
   /** Override in tests so unreachable upstreams fail fast. */
@@ -133,6 +141,7 @@ export async function buildApp({
   imageCacheBytes,
   webRoot,
   logger,
+  logs = new LogStore(),
   loginLimiter,
   upstreamTimeoutMs,
   musicbrainz = { url: MUSICBRAINZ_URL, minTimeMs: 1100 },
@@ -154,11 +163,13 @@ export async function buildApp({
 }: AppOptions) {
   const proxies = config.trustProxy;
   const app = Fastify({
-    logger: logger ?? { level: config.logLevel },
+    logger: logger ?? { level: config.logLevel, stream: logs },
     trustProxy: proxies !== false && ((_address: string, hop: number) => hop < proxies),
   });
 
   app.decorate('db', db);
+  app.decorate('logs', logs);
+  app.decorate('logLevelName', config.logLevel);
   const settings = new SettingsStore(db, new SecretBox(secretKey));
   app.decorate('settings', settings);
   app.decorate('sources', {
@@ -169,7 +180,9 @@ export async function buildApp({
       timeoutMs: upstreamTimeoutMs,
     }),
   });
-  const artwork = new ArtworkCache(imageCacheDir, app.log, imageCacheBytes);
+  const deezer = new DeezerClient(sources.deezerUrl);
+  app.decorate('otherCovers', new OtherCovers(db, deezer, app.log));
+  const artwork = new ArtworkCache(imageCacheDir, app.log, imageCacheBytes, (mbid) => app.otherCovers.find(mbid));
   app.decorate('artwork', artwork);
   const imageUrls = new ImageUrls(secretKey);
   app.decorate('imageUrls', imageUrls);
@@ -177,7 +190,6 @@ export async function buildApp({
 
   // One client, so MusicBrainz's one request per second holds across every caller.
   const musicbrainzClient = new MusicBrainzClient(db, app.log, musicbrainz.url, musicbrainz.minTimeMs);
-  const deezer = new DeezerClient(sources.deezerUrl);
   const artistInfo = new ArtistInfo(db, deezer, new WikipediaClient(sources.wikipediaUrl, sources.wikidataUrl), app.log);
   app.decorate('metadata', new MusicMetadata(db, musicbrainzClient, artistInfo, app.log, metadata));
   app.addHook('onReady', async () => app.metadata.start());

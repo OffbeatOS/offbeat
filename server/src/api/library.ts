@@ -2,6 +2,7 @@ import type { LibraryResponse } from '@offbeat/shared';
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { MBID } from '../catalog/releases.js';
+import { within } from '../library/artist-info.js';
 import { imageVersion } from '../library/library.js';
 import { parse } from './errors.js';
 
@@ -25,6 +26,8 @@ function sendImage(reply: FastifyReply, artwork: { body: Buffer; contentType: st
     .send(artwork.body);
 }
 
+const COVER_WAIT_MS = 6000;
+
 /** Any signed-in user can browse the library. */
 export const libraryRoutes: FastifyPluginAsync = async (app) => {
   app.get('/library', async (): Promise<LibraryResponse> => app.library.read());
@@ -47,11 +50,12 @@ export const libraryRoutes: FastifyPluginAsync = async (app) => {
     return sendImage(reply, artwork, current ? IMMUTABLE : 'private, no-cache');
   });
 
-  /** Album covers, from Cover Art Archive. A 404 means use the placeholder. */
+  /** Album covers. A 404 means use the placeholder, for now or for good. */
   app.get('/images/album/:mbid', async (request, reply) => {
     const { mbid } = parse(albumImageParams, request.params);
-    const artwork = await app.artwork.album(mbid);
-    if (!artwork) return reply.code(404).header('Cache-Control', 'private, max-age=300').send();
+    // A browser asks for only a few things at a time, so a slow cover must not hold up the rest. It asks again later.
+    const artwork = await within(COVER_WAIT_MS, app.artwork.album(mbid));
+    if (!artwork) return reply.code(404).header('Cache-Control', 'no-store').send();
     // A cover can change, so cache for a day, not forever.
     return sendImage(reply, artwork, 'private, max-age=86400');
   });

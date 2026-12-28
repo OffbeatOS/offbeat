@@ -111,9 +111,9 @@ The shell has three regions: sidebar, main content, and a bottom bar (88px). The
 
 The MusicBrainz ID (MBID) is the join key across every service. Pages are routed by MBID, so the same page works before and after an artist is added.
 
-**MusicBrainz (built in, no key).** Artists, release groups, track lists, and the links to an artist's Wikipedia page. Hard limit of 1 request per second, shared by everything that asks, with a descriptive `User-Agent` (`Offbeat/<version> ( https://github.com/OffbeatOS/offbeat )`). Responses are cached in SQLite and served stale if MusicBrainz is unavailable.
+**MusicBrainz (built in, no key).** Artists, release groups, track lists, and the links to an artist's Wikipedia page. Hard limit of 1 request per second, shared by everything that asks, with a descriptive `User-Agent` (`Offbeat/<version> ( https://github.com/OffbeatOS/offbeat )`). Responses are cached in SQLite and served stale if MusicBrainz is unavailable. A saved answer is shown at once even when it is older than a week, and a new one is fetched behind it, so a slow MusicBrainz only holds up what nobody opened before. Background work waits for the new answer.
 
-**Cover Art Archive (built in, no key).** Album art by release group MBID, proxied and cached. When it has no cover, a flat placeholder shows.
+**Cover Art Archive (built in, no key).** Album art by release group MBID, proxied and cached. It hands requests on to archive.org, which can take many seconds, so after 0.8 s Deezer is asked for an album of exactly this artist and title as well, and the archive's own cover replaces that one if it still arrives. Only a clear "there is none" is remembered for an hour; trouble is forgotten after 30 seconds, and pages ask again for covers that were not there yet. When nobody has one, a flat placeholder shows.
 
 **Deezer (built in, no key).** Artist photos, and 30-second previews for artists not in the library (see Previews).
 
@@ -353,6 +353,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /albums/:mbid`, `POST /albums/:mbid` (add), `PATCH /albums/:mbid` (monitoring), `POST /albums/:mbid/search`
 - `GET /wanted?kind=missing|upgrade&q=&sort=&offset=&limit=`, `POST /wanted/search` (some albums, or all that match) and `DELETE /wanted/search` (add albums permission), `POST /wanted/unmonitor` (change monitoring permission)
 - `GET /profiles` (change monitoring permission), `POST /profiles`, `PUT` and `DELETE /profiles/:id` (admins); `PATCH /artists/:mbid` and `PATCH /artists` (several) take `profileId`
+- `GET /logs?level=&q=` and `GET /logs/file` (admins). `server/src/logs.ts` is where the logger writes: standard output, `logs/offbeat.log` in the config folder (5 MB, and the one before), and the last 2000 entries in memory. Successful requests only go to standard output, and what looks like a key or password is taken out of the rest.
 - `GET /about` (the version for everyone; database, disks, ffmpeg, and scheduled jobs for admins). Jobs note their last run and result in the `jobs` table through `library/jobs.ts`, without addresses
 - `GET /calendar`; `GET`, `POST`, and `DELETE /calendar/feed` (each user's own feed address); `GET /calendar/feed/:token.ics` (public: the secret in the address is the key. It is stored encrypted, compared in constant time, never logged by Offbeat, and stops working when the user's password changes. A reverse proxy that asks for a sign-in keeps calendar apps out unless this path is let through, and may write the address to its own log)
 - `GET /activity`, `POST /activity/:id/retry`, `DELETE /activity/:id` (cancel or dismiss a download, with `deleteFiles` to take a blocked one's files along), `POST /activity/:id/import` (import a blocked download anyway, admins only)

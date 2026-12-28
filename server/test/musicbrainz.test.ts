@@ -65,6 +65,28 @@ describe('MusicBrainz client', () => {
     expect(asked).toHaveLength(2);
   });
 
+  it('gives somebody who waits the saved answer at once, and fetches a new one meanwhile', async () => {
+    const db = openDatabase(':memory:');
+    const musicbrainz = client(db);
+    stub(() => Response.json(artist('Old')));
+    await musicbrainz.artist(MBID);
+    db.update(musicbrainzCache).set({ fetchedAt: new Date(0) }).run();
+    let answer: (() => void) | undefined;
+    vi.stubGlobal('fetch', () => new Promise((resolve) => (answer = () => resolve(Response.json(artist('New'))))));
+    expect((await musicbrainz.artist(MBID)).name).toBe('Old');
+    // Work nobody waits for wants what is true now.
+    const background = musicbrainz.background.artist(MBID);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    answer!();
+    expect((await background).name).toBe('New');
+    expect((await musicbrainz.artist(MBID)).name).toBe('New');
+    // Gone there: the next one to look hears it.
+    db.update(musicbrainzCache).set({ fetchedAt: new Date(0) }).run();
+    stub(() => new Response(null, { status: 404 }));
+    expect((await musicbrainz.artist(MBID)).name).toBe('New');
+    await vi.waitFor(() => expect(musicbrainz.artist(MBID)).rejects.toBeInstanceOf(MusicBrainzNotFound));
+  });
+
   it('shares overlapping requests, caches, and serves an old copy when MusicBrainz fails', async () => {
     const db = openDatabase(':memory:');
     const musicbrainz = client(db);
@@ -75,11 +97,11 @@ describe('MusicBrainz client', () => {
 
     db.update(musicbrainzCache).set({ fetchedAt: new Date(0) }).run();
     const failing = stub(() => new Response(null, { status: 503 }));
-    expect((await musicbrainz.artist(MBID)).name).toBe('Cached');
+    expect((await musicbrainz.background.artist(MBID)).name).toBe('Cached');
     expect(failing).toHaveLength(1); // no point in waiting for retries
     // Gone is an answer, not a failure.
     stub(() => new Response(null, { status: 404 }));
-    await expect(musicbrainz.artist(MBID)).rejects.toBeInstanceOf(MusicBrainzNotFound);
+    await expect(musicbrainz.background.artist(MBID)).rejects.toBeInstanceOf(MusicBrainzNotFound);
   });
 
   it('escapes what was typed', async () => {
