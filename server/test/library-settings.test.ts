@@ -32,7 +32,8 @@ async function setup() {
     activity: { autoStart: false },
     discovery: { schedule: null },
     files: { scanEveryMs: null },
-    metadata: new FakeMetadata(db, [DRUBLIC]),
+    metadata: { autoStart: false },
+    music: { library: new FakeMetadata(db, [DRUBLIC]) },
   });
   cleanup.push(async () => {
     await app.close();

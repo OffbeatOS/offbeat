@@ -6,7 +6,6 @@ import { recommendations, users } from '../src/db/schema.js';
 import { Discovery, type DiscoverySources } from '../src/discovery/discovery.js';
 import { SourceCache } from '../src/discovery/source-cache.js';
 import type { LastfmClient } from '../src/integrations/lastfm/client.js';
-import type { LidarrClient } from '../src/integrations/lidarr/client.js';
 import type { ListenBrainzClient } from '../src/integrations/listenbrainz/client.js';
 import type { MusicBrainzClient } from '../src/integrations/musicbrainz/client.js';
 import { ImageUrls } from '../src/library/image-urls.js';
@@ -40,7 +39,7 @@ function releaseGroupsOf(mbid: string) {
 function setup({ lastfm = false, listenbrainzFails = false } = {}) {
   const db = openDatabase(':memory:');
   const user = db.insert(users).values({ username: 'sam', passwordHash: 'x', role: 'admin', lastfmUsername: lastfm ? 'sam' : null }).returning().get();
-  const library = { read: () => ({ artists: [{ mbid: id('NOFX'), name: 'NOFX' }] }) } as unknown as Library;
+  const library = { names: () => [{ mbid: id('NOFX'), name: 'NOFX' }] } as unknown as Library;
   const listenbrainz = {
     similarArtists: vi.fn(async (mbid: string) => {
       if (listenbrainzFails) throw new Error('ListenBrainz is down');
@@ -80,7 +79,8 @@ function setup({ lastfm = false, listenbrainzFails = false } = {}) {
       { name: 'ska punk', count: 4 },
     ]),
   } as unknown as LastfmClient;
-  const musicbrainz = {
+  const lookups: string[] = [];
+  const client = {
     artistGenres: vi.fn(async () => [
       { name: 'punk rock', count: 5 },
       { name: 'skate punk', count: 3 },
@@ -92,33 +92,34 @@ function setup({ lastfm = false, listenbrainzFails = false } = {}) {
     artistsTagged: vi.fn(async () =>
       ['Operation Ivy', 'Lagwagon', 'NOFX'].map((name) => ({ mbid: id(name), name, disambiguation: null })),
     ),
-  } as unknown as MusicBrainzClient;
-  const lookups: string[] = [];
-  const lidarr = {
-    lookupArtists: vi.fn(async (term: string) => {
+    artistsById: vi.fn(async (ids: string[]) =>
+      ids.flatMap((mbid) => (byId.has(mbid) ? [{ mbid, name: byId.get(mbid)!, disambiguation: null, score: 100, tags: [] }] : [])),
+    ),
+    // Every search also finds a band with a longer name, which is never the one meant.
+    searchArtists: vi.fn(async (term: string) => {
       lookups.push(term);
-      const name = term.startsWith('lidarr:') ? byId.get(term.slice(7)) : NAMES.find((n) => n.toLowerCase() === term.toLowerCase());
-      if (!name) return [];
-      return [
-        {
-          artistName: name,
-          foreignArtistId: id(name),
-          disambiguation: '',
-          genres: ['Punk', 'Skate Punk'], // Lidarr's free-form tags: no longer used for display
-          images: [{ coverType: 'poster', remoteUrl: `https://images.lidarr.audio/cache/${encodeURIComponent(name)}.jpg` }],
-        },
-      ];
+      return [...NAMES.filter((n) => n.toLowerCase() === term.toLowerCase()), `${term} Tribute`].map((name) => ({
+        mbid: id(name),
+        name,
+        disambiguation: null,
+        score: 100,
+        tags: [],
+      }));
     }),
-  } as unknown as LidarrClient;
+  };
+  const musicbrainz = Object.assign(client, { background: client }) as unknown as MusicBrainzClient;
+  const info: DiscoverySources['info'] = {
+    photo: async (_mbid, name) => ({ imageUrl: `https://cdn-images.dzcdn.net/images/artist/${encodeURIComponent(name)}/500x500.jpg`, bannerUrl: null }),
+  };
   // Plays in Offbeat: NOFX a dozen times.
   const localPlays = { listened: vi.fn((_userId: number, _options: { skipSubmitted: boolean }) => [{ mbid: id('NOFX'), name: 'NOFX', plays: 12 }]) };
-  const sources: DiscoverySources = { listenbrainz, lastfm: () => (lastfm ? lastfmClient : null), lidarr: () => lidarr, musicbrainz, plays: localPlays };
+  const sources: DiscoverySources = { listenbrainz, lastfm: () => (lastfm ? lastfmClient : null), musicbrainz, info, plays: localPlays };
   const discovery = new Discovery(db, library, sources, new ImageUrls(randomBytes(32)), silentLog, { schedule: null });
   return { db, discovery, userId: user.id, listenbrainz, lastfmClient, lookups, musicbrainz, localPlays };
 }
 
 describe('Discovery', () => {
-  it('works with ListenBrainz alone: stores every mode, never recommends the library, and adds artwork from Lidarr', async () => {
+  it('works with ListenBrainz alone: stores every mode, never recommends the library, and adds photos', async () => {
     const { discovery, userId } = setup();
     await discovery.refresh(userId);
     const balanced = discovery.read(userId, 'balanced');
@@ -140,7 +141,7 @@ describe('Discovery', () => {
     expect(discovery.read(userId, 'safer').items.map((i) => i.name)).not.toContain('Operation Ivy');
   });
 
-  it('with Last.fm: blends both sources, resolves names without an MBID through Lidarr, and seeds from plays', async () => {
+  it('with Last.fm: blends both sources, resolves names without an MBID on MusicBrainz, and seeds from plays', async () => {
     const { discovery, userId, lookups } = setup({ lastfm: true });
     await discovery.refresh(userId);
     const balanced = discovery.read(userId, 'balanced');
@@ -153,7 +154,7 @@ describe('Discovery', () => {
     expect(balanced.items.find((i) => i.name === 'Lagwagon')?.sources).toEqual(['lastfm', 'listenbrainz']);
     // Last.fm's tags when connected, without opinions or weak tags.
     expect(balanced.items[0]?.genres).toEqual(['Punk']);
-    // Last.fm pointed Face to Face at the wrong band; the name check through Lidarr fixed it.
+    // Last.fm pointed Face to Face at the wrong band; the name check on MusicBrainz fixed it.
     const faceToFace = balanced.items.find((i) => i.name === 'Face to Face');
     expect(faceToFace?.mbid).toBe(id('Face to Face'));
     expect(balanced.items.map((i) => i.mbid)).not.toContain(WRONG_FACE_TO_FACE);

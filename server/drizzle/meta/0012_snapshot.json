@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "61ac4cec-7db0-4e2d-8761-efc51ccb1eca",
+  "id": "7e9fa62c-f767-4d61-9952-166be6c6ea56",
   "prevId": "09484cdc-d58e-4f22-8bd7-d1c1e0fb2f74",
   "tables": {
     "blocklist": {

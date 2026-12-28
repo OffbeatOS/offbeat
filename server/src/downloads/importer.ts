@@ -1,10 +1,7 @@
 import type { ReleaseQuality } from '@offbeat/shared';
-import { and, eq, gte } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { access } from 'node:fs/promises';
 import { HttpError } from '../api/errors.js';
-import type { Db } from '../db/index.js';
-import { musicAlbums, musicFiles } from '../db/schema.js';
 import { MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
 import type { Metadata, MusicFileStore } from '../music/contracts.js';
 import type { Download, Downloads } from './downloads.js';
@@ -32,7 +29,6 @@ export class Importer {
   private stopped = false;
 
   constructor(
-    private readonly db: Db,
     private readonly downloads: Downloads,
     private readonly files: Pick<MusicFileStore, 'importDownload'>,
     private readonly metadata: Pick<Metadata, 'ensureAlbum'>,
@@ -96,12 +92,8 @@ export class Importer {
 
     if (!row.path) return block(['SABnzbd did not say where it put the files']);
     if (!(await exists(localPath(row.path, this.downloadPath())))) {
-      if (this.alreadyThere(row)) {
-        this.tries.delete(row.id);
-        this.downloads.imported(row, false);
-        return;
-      }
-      // Past the wait, importing anyway gets the reason in the file store's own words.
+      // Past the wait, importing anyway gets the file store's own answer: it remembers imports it
+      // finished just before a restart, and otherwise says what is wrong.
       if (!force && waited < (this.options.appearMs ?? 15 * 60_000)) return wait('Waiting for the files to appear');
     }
 
@@ -131,19 +123,6 @@ export class Importer {
       if (tries.errors >= MAX_ERRORS) return block(["Something went wrong while importing. Offbeat's log says what"]);
       wait('Trying to import again soon', Math.min(MAX_WAIT_MS, (this.options.retryMs ?? 30_000) * 2 ** (tries.errors - 1)));
     }
-  }
-
-  /**
-   * The folder is gone and the album got files since: Offbeat stopped after moving them in and
-   * before writing that down.
-   */
-  private alreadyThere(row: Download): boolean {
-    return !!this.db
-      .select({ id: musicFiles.id })
-      .from(musicFiles)
-      .innerJoin(musicAlbums, eq(musicFiles.albumId, musicAlbums.id))
-      .where(and(eq(musicAlbums.mbid, row.albumMbid), gte(musicFiles.addedAt, row.finishedAt ?? row.createdAt)))
-      .get();
   }
 }
 

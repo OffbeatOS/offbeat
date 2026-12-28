@@ -2,7 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 
 /**
- * Deployment settings read from the environment. Everything else (Lidarr,
+ * Deployment settings read from the environment. Everything else (music folders,
  * API keys, discovery tuning) lives in the database and is edited in the UI.
  */
 export interface Config {

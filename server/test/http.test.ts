@@ -2,7 +2,7 @@ import { type Server, createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ResponseTooLarge, fetchBuffered } from '../src/integrations/http.js';
-import { LidarrClient, LidarrError } from '../src/integrations/lidarr/client.js';
+import { SabnzbdClient, SabnzbdError } from '../src/integrations/sabnzbd/client.js';
 
 const servers: Server[] = [];
 afterEach(async () => {
@@ -60,12 +60,12 @@ describe('fetchBuffered', () => {
   });
 });
 
-describe('Lidarr client', () => {
+describe('SABnzbd client', () => {
   it('gives up on a response that stalls mid-body, with a readable error', async () => {
     const url = await serve(stallsMidBody);
-    const client = new LidarrClient({ url, apiKey: 'k', timeoutMs: 300 });
-    const error = await client.queue().catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(LidarrError);
+    const client = new SabnzbdClient({ url, apiKey: 'k', timeoutMs: 300 });
+    const error = await client.categories().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SabnzbdError);
     expect((error as Error).message).toMatch(/did not respond/);
   });
 });

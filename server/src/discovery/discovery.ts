@@ -17,10 +17,10 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/index.js';
 import { blocklist, feedback, recommendations, users } from '../db/schema.js';
 import type { LastfmClient } from '../integrations/lastfm/client.js';
-import type { LidarrClient, LidarrLookupArtist } from '../integrations/lidarr/client.js';
 import type { ListenBrainzClient } from '../integrations/listenbrainz/client.js';
-import type { MusicBrainzClient } from '../integrations/musicbrainz/client.js';
+import type { MbArtistMatch, MusicBrainzClient } from '../integrations/musicbrainz/client.js';
 import { releaseType, yearOf } from '../catalog/releases.js';
+import { type ArtistInfo, within } from '../library/artist-info.js';
 import type { ImageUrls } from '../library/image-urls.js';
 import type { Library } from '../library/library.js';
 import type { Plays } from '../listening/plays.js';
@@ -55,9 +55,10 @@ export interface DiscoveryOptions {
 export interface DiscoverySources {
   lastfm: () => LastfmClient | null;
   listenbrainz: ListenBrainzClient;
-  lidarr: () => LidarrClient | null;
-  /** Curated genres when Last.fm is not connected. */
+  /** Names, albums, and curated genres when Last.fm is not connected. */
   musicbrainz: MusicBrainzClient;
+  /** Photos. */
+  info: Pick<ArtistInfo, 'photo'>;
   /** What each user played in Offbeat, counted per artist. */
   plays?: Pick<Plays, 'listened'>;
 }
@@ -71,8 +72,13 @@ export interface Computed {
 
 /** Deeper mode follows the similar artists of this many top first-hop picks. */
 const SECOND_HOP_PARENTS = 12;
-/** Name-only candidates (Last.fm without an MBID) resolved through Lidarr, best first. */
-const RESOLVE_LIMIT = 120;
+/**
+ * Names (Last.fm without an MBID) looked up on MusicBrainz per hop, best
+ * first. A second each, so a big library's take a few refreshes to all be known.
+ */
+const RESOLVE_LIMIT = 40;
+/** Longest a tag page waits for photos. Late ones are cached, so the next visit has them. */
+const TAG_PHOTOS_MS = 2000;
 /**
  * Without Last.fm, genres come from MusicBrainz at one request per second, so
  * only this many per mode are looked up in a refresh (cached for later ones).
@@ -94,8 +100,8 @@ const POPULARITY_LIMIT = 400;
 /**
  * Recommendations per user: seeds from the library and listening history,
  * similar artists from ListenBrainz (always) and Last.fm (when connected),
- * scored per mode by the engine, enriched with names, genres, and artwork
- * from Lidarr's artist lookup, and stored so Discover renders instantly.
+ * scored per mode by the engine, enriched with names, genres, and photos,
+ * and stored so Discover renders instantly.
  * Refreshed daily and on demand.
  */
 export class Discovery {
@@ -199,7 +205,7 @@ export class Discovery {
       .where(and(eq(recommendations.userId, userId), eq(recommendations.mode, mode)))
       .get();
     const stored = row ? (JSON.parse(row.payload) as StoredPayload) : null;
-    const library = new Set(this.library.read().artists.map((a) => a.mbid));
+    const library = new Set(this.library.names().map((a) => a.mbid));
     const ratings = new Map(
       this.db
         .select({ mbid: feedback.artistMbid, value: feedback.value })
@@ -244,16 +250,16 @@ export class Discovery {
    */
   async tag(userId: number, tag: string): Promise<{ artists: TagArtist[]; related: string[] }> {
     const ranked = await this.tagArtists(tag);
-    const library = new Set(this.library.read().artists.map((a) => a.mbid));
+    const library = new Set(this.library.names().map((a) => a.mbid));
     const recommended = new Set(MODES.flatMap((mode) => this.read(userId, mode).items.map((i) => i.mbid)));
     const artists = await Promise.all(
       ranked.map(async (a): Promise<TagArtist> => {
-        const lookup = await this.lookup(a.mbid);
+        const photo = await within(TAG_PHOTOS_MS, this.sources.info.photo(a.mbid, a.name));
         return {
           mbid: a.mbid,
-          name: lookup?.artistName ?? a.name,
-          disambiguation: lookup?.disambiguation || a.disambiguation,
-          imageUrl: this.images.remote(artistImage(lookup)),
+          name: a.name,
+          disambiguation: a.disambiguation,
+          imageUrl: this.images.remote(photo?.imageUrl),
           inLibrary: library.has(a.mbid),
           recommended: recommended.has(a.mbid),
         };
@@ -279,9 +285,7 @@ export class Discovery {
    * second each), so the page loads it after the artists.
    */
   async tagAlbums(tag: string): Promise<ReleaseSummary[]> {
-    const ranked = (await this.tagArtists(tag)).slice(0, STARTER_ALBUMS);
-    const named = await Promise.all(ranked.map(async (a) => ({ mbid: a.mbid, name: (await this.lookup(a.mbid))?.artistName ?? a.name })));
-    return this.starterAlbums(named);
+    return this.starterAlbums((await this.tagArtists(tag)).slice(0, STARTER_ALBUMS), this.sources.musicbrainz);
   }
 
   /** Artists MusicBrainz tags with this genre, the best known first. */
@@ -461,7 +465,7 @@ export class Discovery {
       );
       step(4, 'Finding albums to start with');
       const albums = {} as Record<DiscoveryMode, ReleaseSummary[]>;
-      for (const mode of MODES) albums[mode] = await this.starterAlbums(items[mode].slice(0, STARTER_ALBUMS));
+      for (const mode of MODES) albums[mode] = await this.starterAlbums(items[mode].slice(0, STARTER_ALBUMS), this.sources.musicbrainz.background);
       this.store(userId, generatedAt, (mode) => ({ ...base(mode), albums: albums[mode], albumsPending: false }));
       this.errors.delete(userId);
       this.log.info(
@@ -479,7 +483,7 @@ export class Discovery {
   /** Library artists, weighted by the user's ListenBrainz and Last.fm plays when they have added usernames. */
   async seedsFor(userId: number): Promise<Seed[]> {
     const user = this.db.select().from(users).where(eq(users.id, userId)).get();
-    const library = this.library.read().artists.map((a) => ({ mbid: a.mbid, name: a.name }));
+    const library = this.library.names();
     const listened: { mbid: string | null; name: string; plays: number }[] = [];
     if (user?.listenbrainzUsername) {
       const name = user.listenbrainzUsername;
@@ -499,9 +503,10 @@ export class Discovery {
     // Plays in Offbeat itself. Those already sent to ListenBrainz are counted there when its history is used.
     listened.push(...(this.sources.plays?.listened(userId, { skipSubmitted: !!user?.listenbrainzUsername }) ?? []));
     // Played artists Last.fm gave no MBID for: resolve by name so they can seed too.
-    for (const artist of listened) {
-      if (!artist.mbid) artist.mbid = (await this.resolveName(artist.name))?.foreignArtistId ?? null;
-    }
+    // buildSeeds knows the library's by name already.
+    const known = new Set(library.map((a) => normalizeName(a.name)));
+    const nameless = listened.filter((a) => !a.mbid && !known.has(normalizeName(a.name))).sort((a, b) => b.plays - a.plays);
+    for (const artist of nameless.slice(0, RESOLVE_LIMIT)) artist.mbid = (await this.resolveName(artist.name))?.mbid ?? null;
     return buildSeeds(library, listened);
   }
 
@@ -528,12 +533,12 @@ export class Discovery {
     await this.verifyNames(pool);
 
     const exclude = new Set([
-      ...this.library.read().artists.map((a) => a.mbid),
+      ...this.library.names().map((a) => a.mbid),
       ...seeds.map((s) => s.mbid),
       ...excluded,
       VARIOUS_ARTISTS,
     ]);
-    const excludeNames = new Set(this.library.read().artists.map((a) => normalizeName(a.name)));
+    const excludeNames = new Set(this.library.names().map((a) => normalizeName(a.name)));
 
     // Deeper: follow the similar artists of its own first-hop picks (popularity already penalized),
     // so the second hop leads away from the artists everyone plays rather than back to them.
@@ -566,8 +571,8 @@ export class Discovery {
    * Last.fm names need care: some come without an MBID, and some MBIDs point
    * at a different artist of the same name (there are several bands called
    * Face to Face). A Last.fm suggestion ListenBrainz does not corroborate is
-   * checked by name through Lidarr's lookup, and the first exact match wins,
-   * since Lidarr ranks the best-known artist first. Strongest first, bounded.
+   * checked by name on MusicBrainz, and the best-known exact match wins.
+   * Strongest first, bounded.
    */
   private async verifyNames(pool: Map<string, Candidate>) {
     const unverified = [...pool.values()]
@@ -577,54 +582,51 @@ export class Discovery {
     await Promise.all(
       unverified.map(async (c) => {
         const found = await this.resolveName(c.name);
-        this.verified.add(found?.foreignArtistId ?? c.key);
-        if (found) resolveCandidate(pool, c.key, found.foreignArtistId, found.artistName);
+        this.verified.add(found?.mbid ?? c.key);
+        if (found) resolveCandidate(pool, c.key, found.mbid, found.name);
       }),
     );
   }
 
-  /** Names, genres, and artwork from Lidarr's artist lookup (Last.fm has no real artist images). */
+  /** Names, genres, and photos for what was picked. */
   async enrich(computed: Computed): Promise<Record<DiscoveryMode, Recommendation[]>> {
-    const mbids = new Set(MODES.flatMap((mode) => computed.modes[mode].map((r) => r.mbid)));
-    const lookups = new Map<string, LidarrLookupArtist | null>();
-    await Promise.all([...mbids].map(async (mbid) => lookups.set(mbid, await this.lookup(mbid))));
-    const genres = await this.genres(computed, lookups);
+    const picked = new Map(MODES.flatMap((mode) => computed.modes[mode].map((r) => [r.mbid, r.name] as const)));
+    const known = await this.artistNames([...picked.keys()]);
+    const nameOf = (mbid: string) => known.get(mbid)?.name ?? picked.get(mbid)!;
+    const photos = new Map(
+      await Promise.all([...picked.keys()].map(async (mbid) => [mbid, await this.sources.info.photo(mbid, nameOf(mbid))] as const)),
+    );
+    const genres = await this.genres(computed, nameOf);
     const result = {} as Record<DiscoveryMode, Recommendation[]>;
     for (const mode of MODES) {
-      result[mode] = computed.modes[mode].map((r) => {
-        const artist = lookups.get(r.mbid) ?? null;
-        const image = artistImage(artist);
-        return {
-          mbid: r.mbid,
-          name: artist?.artistName ?? r.name,
-          disambiguation: artist?.disambiguation || null,
-          genres: genres.get(r.mbid) ?? [],
-          imageUrl: this.images.remote(image),
-          score: r.score,
-          reason: r.reason,
-          seeds: r.seeds,
-          sources: r.sources,
-          listeners: r.listeners,
-        };
-      });
+      result[mode] = computed.modes[mode].map((r) => ({
+        mbid: r.mbid,
+        name: nameOf(r.mbid),
+        disambiguation: known.get(r.mbid)?.disambiguation ?? null,
+        genres: genres.get(r.mbid) ?? [],
+        imageUrl: this.images.remote(photos.get(r.mbid)?.imageUrl),
+        score: r.score,
+        reason: r.reason,
+        seeds: r.seeds,
+        sources: r.sources,
+        listeners: r.listeners,
+      }));
     }
     return result;
   }
 
   /**
    * Genres per recommendation: Last.fm's tags when connected (filtered to real
-   * genres), otherwise MusicBrainz's curated genres. Not Lidarr's free-form
-   * tags, which include things that are not genres at all.
+   * genres), otherwise MusicBrainz's curated genres.
    */
-  private async genres(computed: Computed, lookups: Map<string, LidarrLookupArtist | null>): Promise<Map<string, string[]>> {
+  private async genres(computed: Computed, nameOf: (mbid: string) => string): Promise<Map<string, string[]>> {
     const result = new Map<string, string[]>();
-    const nameOf = (mbid: string, fallback: string) => lookups.get(mbid)?.artistName ?? fallback;
     const lastfm = computed.sources.lastfm ? this.sources.lastfm() : null;
     if (lastfm) {
-      const all = new Map(MODES.flatMap((mode) => computed.modes[mode].map((r) => [r.mbid, r.name] as const)));
+      const all = new Set(MODES.flatMap((mode) => computed.modes[mode].map((r) => r.mbid)));
       await Promise.all(
-        [...all].map(async ([mbid, name]) => {
-          const artist = { mbid, name: nameOf(mbid, name) };
+        [...all].map(async (mbid) => {
+          const artist = { mbid, name: nameOf(mbid) };
           const tags = await this.cache
             .get(`lf:tags:${mbid}`, MAX_AGE.lookup, () => lastfm.artistTopTags(artist))
             .catch(() => []);
@@ -633,12 +635,10 @@ export class Discovery {
       );
       return result;
     }
-    const wanted = new Map(
-      MODES.flatMap((mode) => computed.modes[mode].slice(0, MUSICBRAINZ_GENRE_LIMIT).map((r) => [r.mbid, r.name] as const)),
-    );
-    for (const [mbid, name] of wanted) {
-      const found = await this.sources.musicbrainz.artistGenres(mbid).catch(() => []);
-      result.set(mbid, pickGenres(found, { artistName: nameOf(mbid, name), source: 'musicbrainz' }));
+    const wanted = new Set(MODES.flatMap((mode) => computed.modes[mode].slice(0, MUSICBRAINZ_GENRE_LIMIT).map((r) => r.mbid)));
+    for (const mbid of wanted) {
+      const found = await this.sources.musicbrainz.background.artistGenres(mbid).catch(() => []);
+      result.set(mbid, pickGenres(found, { artistName: nameOf(mbid), source: 'musicbrainz' }));
     }
     return result;
   }
@@ -647,10 +647,10 @@ export class Discovery {
    * Each artist's most played album (ListenBrainz listeners) among its
    * studio albums on MusicBrainz, one per artist, in the artists' order.
    */
-  private async starterAlbums(artists: { mbid: string; name: string }[]): Promise<ReleaseSummary[]> {
+  private async starterAlbums(artists: { mbid: string; name: string }[], musicbrainz: MusicBrainzClient): Promise<ReleaseSummary[]> {
     const uncached = artists.filter((a) => this.cache.peek(`start:${a.mbid}`, MAX_AGE.similar) === undefined);
-    const quick = await this.quickStarterAlbums(uncached);
-    const found = await Promise.all(artists.map((artist) => this.starterAlbum(artist, quick)));
+    const quick = await this.quickStarterAlbums(uncached, musicbrainz);
+    const found = await Promise.all(artists.map((artist) => this.starterAlbum(artist, quick, musicbrainz)));
     return artists.flatMap((artist, i): ReleaseSummary[] => {
       const album = found[i];
       if (!album) return [];
@@ -676,7 +676,7 @@ export class Discovery {
    * on MusicBrainz instead takes a second or more per artist. Artists this
    * cannot settle are left out, and starterAlbum browses for them.
    */
-  private async quickStarterAlbums(artists: { mbid: string }[]): Promise<Map<string, StarterAlbum>> {
+  private async quickStarterAlbums(artists: { mbid: string }[], musicbrainz: MusicBrainzClient): Promise<Map<string, StarterAlbum>> {
     const result = new Map<string, StarterAlbum>();
     if (!artists.length) return result;
     const candidates = await Promise.all(
@@ -688,7 +688,7 @@ export class Discovery {
       ),
     );
     if (!candidates.some((c) => c.length)) return result;
-    const groups = await this.sources.musicbrainz.releaseGroupsById(candidates.flat()).catch(() => []);
+    const groups = await musicbrainz.releaseGroupsById(candidates.flat()).catch(() => []);
     const byId = new Map(groups.map((g) => [g.id, g]));
     artists.forEach((artist, i) => {
       const best = candidates[i]!
@@ -700,12 +700,12 @@ export class Discovery {
   }
 
   /** One artist's starter album: from quickStarterAlbums, or by browsing MusicBrainz. */
-  private starterAlbum(artist: { mbid: string }, quick: Map<string, StarterAlbum>) {
+  private starterAlbum(artist: { mbid: string }, quick: Map<string, StarterAlbum>, musicbrainz: MusicBrainzClient) {
     return this.cache
       .get(`start:${artist.mbid}`, MAX_AGE.similar, async (): Promise<StarterAlbum | null> => {
         const known = quick.get(artist.mbid);
         if (known) return known;
-        const groups = (await this.sources.musicbrainz.releaseGroups(artist.mbid, { albumsOnly: true })).filter(
+        const groups = (await musicbrainz.releaseGroups(artist.mbid, { albumsOnly: true })).filter(
           (g) => releaseType(g['primary-type'], g['secondary-types']) === 'Album' && g['first-release-date'],
         );
         if (!groups.length) return null;
@@ -766,32 +766,45 @@ export class Discovery {
     return result;
   }
 
-  /** Lidarr's lookup for an artist by MBID: canonical name, disambiguation, genres, artwork. */
-  private lookup(mbid: string): Promise<LidarrLookupArtist | null> {
-    const lidarr = this.sources.lidarr();
-    if (!lidarr) return Promise.resolve(null);
-    return this.cache
-      .get(`lidarr:artist:${mbid}`, MAX_AGE.lookup, async () => (await lidarr.lookupArtists(`lidarr:${mbid}`))[0] ?? null)
-      .catch(() => null);
+  /** MusicBrainz's names, cached per artist and fetched in batches. Unknown artists are left out. */
+  private async artistNames(mbids: string[]): Promise<Map<string, ArtistName>> {
+    const result = new Map<string, ArtistName>();
+    const missing: string[] = [];
+    for (const mbid of mbids) {
+      const hit = this.cache.peek<ArtistName>(`mb:artist:${mbid}`, MAX_AGE.lookup);
+      if (hit) result.set(mbid, hit);
+      else missing.push(mbid);
+    }
+    try {
+      for (const { mbid, name, disambiguation } of missing.length ? await this.sources.musicbrainz.background.artistsById(missing) : []) {
+        this.cache.put(`mb:artist:${mbid}`, { name, disambiguation });
+        result.set(mbid, { name, disambiguation });
+      }
+    } catch (error) {
+      this.log.warn({ err: error }, 'Artist names unavailable; using the ones the sources gave');
+    }
+    return result;
   }
 
   /**
-   * An artist's MBID from its name, through Lidarr's lookup: only an exact
-   * match (ignoring case, accents, and "The") counts, first in Lidarr's
-   * relevance order, so an unrelated artist is never picked on similarity.
+   * An artist by name: only an exact match (ignoring case, accents, and
+   * "The") counts, so an unrelated artist is never picked on similarity. Of
+   * several with the name, the one most people listen to.
    */
-  private resolveName(name: string): Promise<LidarrLookupArtist | null> {
-    const lidarr = this.sources.lidarr();
-    if (!lidarr) return Promise.resolve(null);
+  private resolveName(name: string): Promise<Pick<MbArtistMatch, 'mbid' | 'name'> | null> {
     const wanted = normalizeName(name);
     return this.cache
-      .get(`lidarr:name:${wanted}`, MAX_AGE.lookup, async () => {
-        const results = await lidarr.lookupArtists(name);
-        return results.find((a) => normalizeName(a.artistName) === wanted) ?? null;
+      .get(`mb:name:${wanted}`, MAX_AGE.lookup, async () => {
+        const exact = (await this.sources.musicbrainz.background.searchArtists(name)).filter((a) => normalizeName(a.name) === wanted);
+        const listeners = exact.length > 1 ? await this.popularity(exact.map((a) => a.mbid)) : new Map<string, number>();
+        const best = exact.sort((a, b) => (listeners.get(b.mbid) ?? 0) - (listeners.get(a.mbid) ?? 0))[0];
+        return best ? { mbid: best.mbid, name: best.name } : null;
       })
       .catch(() => null);
   }
 }
+
+type ArtistName = Pick<MbArtistMatch, 'name' | 'disambiguation'>;
 
 /** What a refresh stores per user and mode. */
 interface StoredPayload {
@@ -802,12 +815,6 @@ interface StoredPayload {
   tags: string[];
   seedCount: number;
   sources: { listenbrainz: boolean; lastfm: boolean };
-}
-
-/** An artist's picture from Lidarr's lookup: the poster, else the fanart. */
-function artistImage(artist: LidarrLookupArtist | null | undefined): string | null {
-  const image = artist?.images?.find((i) => i.coverType === 'poster') ?? artist?.images?.find((i) => i.coverType === 'fanart');
-  return image?.remoteUrl ?? null;
 }
 
 /** Explore by Tag: genres across the recommendations, weighted by each pick's score. */

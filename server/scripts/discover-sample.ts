@@ -1,7 +1,7 @@
 /**
  * Prints a readable sample of recommendations for reviewing quality, per
- * mode and per source mix, without storing anything or touching Lidarr's
- * library (it only uses Lidarr's artist lookup).
+ * mode and per source mix, without storing recommendations or touching the
+ * library.
  *
  *   CONFIG_DIR=./config npx tsx server/scripts/discover-sample.ts [--seeds "Artist, Artist"] [--user 1] [--top 15]
  *
@@ -15,7 +15,7 @@ import { loadConfig } from '../src/config.js';
 import { loadOrCreateSecretKey, prepareConfigDir } from '../src/config-dir.js';
 import { openDatabase } from '../src/db/index.js';
 import { type Ranked, type Seed, MODES, normalizeName } from '../src/discovery/engine.js';
-import { currentClient } from '../src/integrations/lidarr/settings.js';
+import { MusicBrainzClient } from '../src/integrations/musicbrainz/client.js';
 
 const { values } = parseArgs({
   options: { seeds: { type: 'string' }, user: { type: 'string', default: '1' }, top: { type: 'string', default: '15' } },
@@ -34,12 +34,11 @@ const app = await buildApp({
 });
 
 async function seedsFromNames(names: string[]): Promise<Seed[]> {
-  const lidarr = currentClient(app.settings)();
-  if (!lidarr) throw new Error('Lidarr is not connected in this config');
+  const musicbrainz = new MusicBrainzClient(app.db, app.log);
   const seeds: Seed[] = [];
   for (const name of names) {
-    const found = (await lidarr.lookupArtists(name)).find((a) => normalizeName(a.artistName) === normalizeName(name));
-    if (found) seeds.push({ mbid: found.foreignArtistId, name: found.artistName, weight: 1, inLibrary: true, plays: 0 });
+    const found = (await musicbrainz.searchArtists(name)).find((a) => normalizeName(a.name) === normalizeName(name));
+    if (found) seeds.push({ mbid: found.mbid, name: found.name, weight: 1, inLibrary: true, plays: 0 });
     else console.error(`No exact match for seed "${name}"; skipped`);
   }
   return seeds;

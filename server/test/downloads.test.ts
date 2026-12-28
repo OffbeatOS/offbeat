@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { downloads, musicAlbums, musicFiles, musicHistory, releaseBlocklist, settings } from '../src/db/schema.js';
+import { downloads, musicAlbums, musicHistory, releaseBlocklist, settings } from '../src/db/schema.js';
 import { localPath } from '../src/downloads/importer.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../src/integrations/musicbrainz/client.js';
 import { saveDownloadPath } from '../src/music/options.js';
@@ -222,22 +222,25 @@ describe('importing', () => {
     expect(localPath('/x', { remote: '/', local: '/data' })).toBe('/data/x');
   });
 
-  it('picks up after a restart, without importing twice what was already moved in', async () => {
-    const { app, db, poll, fake } = await setup();
+  it('picks up after a restart, and leaves it to the file store to say whether a vanished download was imported', async () => {
+    const { app, db, poll, fake } = await setup({ importer: { retryMs: 0, appearMs: 50 } });
     const row = { albumMbid: GEOGADDI, albumTitle: 'Geogaddi', artistMbid: 'x', artistName: 'Boards of Canada', releaseTitle: 'X', indexer: 'A', quality: 'lossless', status: 'completed', finishedAt: new Date(Date.now() - 60_000) } as const;
     db.insert(downloads).values({ ...row, jobId: 'a', path: tmpdir() }).run();
     await poll();
     expect(fake.imports).toHaveLength(1);
 
-    // Its folder is gone and the album has newer files: stopped between moving and writing that down.
-    const album = seedAlbum(db, GEOGADDI_OTHER, { tracks: 1, files: 1 });
+    // Its folder is gone. New files on the album are no proof they came from it, so the file store
+    // is asked: it remembers what it finished.
+    seedAlbum(db, GEOGADDI_OTHER, { tracks: 1, files: 1 });
     db.insert(downloads).values({ ...row, jobId: 'b', albumMbid: GEOGADDI_OTHER, path: MISSING }).run();
     await poll();
-    expect(fake.imports).toHaveLength(1);
+    expect(db.select().from(downloads).all().map((d) => d.status)).toEqual(['imported', 'completed']);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    await poll();
+    expect(fake.imports).toHaveLength(2);
     expect(db.select().from(downloads).all().map((d) => d.status)).toEqual(['imported', 'imported']);
-    expect(db.select().from(musicFiles).all().every((f) => f.albumId === album.id)).toBe(true);
     await Promise.all([app.importer.run(), app.importer.run()]);
-    expect(fake.imports).toHaveLength(1);
+    expect(fake.imports).toHaveLength(2);
   });
 
   it('tries again after an error, and stops after a few', async () => {

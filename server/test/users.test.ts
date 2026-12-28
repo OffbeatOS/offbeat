@@ -27,6 +27,8 @@ async function setup() {
     webRoot: null,
     logger: false,
     activity: { autoStart: false },
+    metadata: { autoStart: false },
+    musicbrainz: { url: 'http://127.0.0.1:9', minTimeMs: 0 },
     discovery: { schedule: null, feedbackRefreshMs: -1 },
     routeTable,
   });
@@ -146,8 +148,8 @@ describe('permissions', () => {
   it('a granted permission lets the request through to the handler, and changes apply without signing in again', async () => {
     const { call, admin, member } = await setup();
     const bob = await member('bob', ['add-artists']);
-    // Past the guard: Lidarr is not connected, so the handler answers 409.
-    expect((await call(bob.cookie, 'POST', `/artists/${MBID}`)).statusCode).toBe(409);
+    // Past the guard: MusicBrainz cannot be reached in tests, so the handler answers 503.
+    expect((await call(bob.cookie, 'POST', `/artists/${MBID}`)).statusCode).toBe(503);
     expect((await call(bob.cookie, 'POST', `/albums/${MBID}`, { artistMbid: MBID })).statusCode).toBe(403);
 
     await call(admin, 'PATCH', `/users/${bob.id}`, { permissions: ['add-albums'] });
@@ -258,7 +260,7 @@ describe('managing users', () => {
   it('removing a user signs them out and drops their own Discover data, but keeps their name on requests', async () => {
     const { call, admin, member, app } = await setup();
     const bob = await member('bob', ['add-albums']);
-    app.db.insert(requests).values({ userId: bob.id, requestedBy: 'bob', artistMbid: MBID, albumMbid: MBID, lidarrAlbumId: 5 }).run();
+    app.db.insert(requests).values({ userId: bob.id, requestedBy: 'bob', artistMbid: MBID, albumMbid: MBID }).run();
     app.db.insert(feedback).values({ userId: bob.id, artistMbid: MBID, name: 'X', value: -1, genres: '[]' }).run();
     app.db.insert(blocklist).values({ userId: bob.id, kind: 'tag', key: 'pop', name: 'Pop', source: 'settings' }).run();
 

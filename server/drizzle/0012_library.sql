@@ -123,6 +123,4 @@ CREATE TABLE `root_folders` (
 	`path` text NOT NULL
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `root_folders_path_unique` ON `root_folders` (`path`);--> statement-breakpoint
--- These ids were Lidarr's. 0 means no file; a scan links plays to Offbeat's own files again.
-UPDATE `plays` SET `track_file_id` = 0;
+CREATE UNIQUE INDEX `root_folders_path_unique` ON `root_folders` (`path`);

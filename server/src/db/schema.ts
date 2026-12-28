@@ -34,35 +34,6 @@ export const users = sqliteTable('users', {
     .default(sql`(unixepoch())`),
 });
 
-/**
- * Cached copy of Lidarr's artist list, so the Library renders instantly and
- * survives Lidarr being down. Replaced wholesale on each sync.
- */
-export const libraryArtists = sqliteTable(
-  'library_artists',
-  {
-    lidarrId: integer('lidarr_id').primaryKey(),
-    mbid: text('mbid').notNull(),
-    name: text('name').notNull(),
-    /** Lidarr's sort name, so "The Cure" sorts under C. */
-    sortName: text('sort_name').notNull(),
-    monitored: integer('monitored', { mode: 'boolean' }).notNull(),
-    addedAt: integer('added_at', { mode: 'timestamp' }).notNull(),
-    albumCount: integer('album_count').notNull().default(0),
-    trackCount: integer('track_count').notNull().default(0),
-    trackFileCount: integer('track_file_count').notNull().default(0),
-    sizeOnDisk: integer('size_on_disk').notNull().default(0),
-    /** Monitored albums with no files, from Lidarr's wanted/missing list. */
-    missingAlbums: integer('missing_albums').notNull().default(0),
-    genres: text('genres').notNull().default('[]'),
-    /** Lidarr MediaCover path, including its lastWrite stamp. Needs the API key to fetch. */
-    imagePath: text('image_path'),
-    /** Public fallback (fanart.tv and similar) when Lidarr has no local copy. */
-    imageRemoteUrl: text('image_remote_url'),
-  },
-  (table) => [index('library_artists_mbid_idx').on(table.mbid)],
-);
-
 /** Last run of each background job, for status display and staleness checks. */
 export const jobs = sqliteTable('jobs', {
   name: text('name').primaryKey(),
@@ -81,7 +52,7 @@ export const musicbrainzCache = sqliteTable('musicbrainz_cache', {
   fetchedAt: integer('fetched_at', { mode: 'timestamp' }).notNull(),
 });
 
-/** Who asked Offbeat to add what, so Lidarr adds can be attributed to users. */
+/** Who asked Offbeat to add what, so what is added can be attributed to users. */
 export const requests = sqliteTable(
   'requests',
   {
@@ -91,8 +62,6 @@ export const requests = sqliteTable(
     requestedBy: text('requested_by'),
     artistMbid: text('artist_mbid').notNull(),
     albumMbid: text('album_mbid'),
-    lidarrArtistId: integer('lidarr_artist_id'),
-    lidarrAlbumId: integer('lidarr_album_id'),
     createdAt: integer('created_at', { mode: 'timestamp' })
       .notNull()
       .default(sql`(unixepoch())`),
@@ -118,7 +87,7 @@ export const sessions = sqliteTable(
 
 /**
  * Upstream data for discovery (similar artists, popularity, tags, listening
- * stats, Lidarr lookups), keyed by source and request. Served stale when a
+ * stats, photos, biographies), keyed by source and request. Served stale when a
  * source is down, and refreshed after a per-kind age.
  */
 export const sourceCache = sqliteTable('source_cache', {
@@ -213,7 +182,7 @@ export const deliveries = sqliteTable(
 /**
  * What each user played in Offbeat, for Discover seeds, Now Playing's
  * History, and ListenBrainz. Recorded once a track has been listened to for
- * half its length or 4 minutes; details come from Lidarr, not the browser.
+ * half its length or 4 minutes; details come from the library, not the browser.
  */
 export const plays = sqliteTable(
   'plays',
