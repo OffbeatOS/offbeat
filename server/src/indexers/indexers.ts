@@ -19,6 +19,17 @@ export interface IndexersOptions {
 /** What one source came back with. */
 export type Answer = { source: IndexerSource; posts: IndexerPost[] } | { source: IndexerSource; error: IndexerError };
 
+const MAX_POSTS = 2000;
+const MAX_TITLE = 300;
+const MAX_GUID = 2000;
+
+/** Names are compared with care, which takes long for very long ones, so what a stranger sends is kept to a sensible size. */
+const sane = (posts: IndexerPost[]): IndexerPost[] =>
+  posts
+    .slice(0, MAX_POSTS)
+    .filter((post) => post.guid.length <= MAX_GUID)
+    .map((post) => (post.title.length > MAX_TITLE ? { ...post, title: post.title.slice(0, MAX_TITLE) } : post));
+
 /** Everywhere Offbeat looks for music: Prowlarr and the indexers added here, asked side by side. */
 export class Indexers {
   readonly state: SourceState;
@@ -81,7 +92,7 @@ export class Indexers {
 
   private async answer(source: IndexerSource, run: (source: IndexerSource) => Promise<IndexerPost[]>, evenIfFailing: boolean): Promise<Answer> {
     try {
-      return { source, posts: await this.ask(source, 'search', () => run(source), evenIfFailing) };
+      return { source, posts: sane(await this.ask(source, 'search', () => run(source), evenIfFailing)) };
     } catch (error) {
       if (!(error instanceof IndexerError)) throw error;
       return { source, error };

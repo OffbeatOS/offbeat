@@ -152,9 +152,10 @@ export async function buildApp({
   files = {},
   routeTable,
 }: AppOptions) {
+  const proxies = config.trustProxy;
   const app = Fastify({
     logger: logger ?? { level: config.logLevel },
-    trustProxy: config.trustProxy,
+    trustProxy: proxies !== false && ((_address: string, hop: number) => hop < proxies),
   });
 
   app.decorate('db', db);

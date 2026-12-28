@@ -125,6 +125,10 @@ describe('FLAC tags', () => {
     await expect(inspect(make(content))).rejects.toThrow(reason);
   });
 
+  it('gives up on a file that is mostly empty blocks, which would take all memory', async () => {
+    await expect(inspect(make(flacOf([INFO, ...Array.from({ length: 1000 }, () => padding(0))])))).rejects.toThrow('damaged');
+  });
+
   it('refuses tags that are too large for the format', async () => {
     await expect(tag(make(flacOf([INFO])), { cover: { body: Buffer.alloc(17_000_000, 1), mime: 'image/jpeg' } })).rejects.toThrow('larger than a FLAC file allows');
   });

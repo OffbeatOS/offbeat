@@ -41,9 +41,10 @@ export interface MusicFileStore {
   /**
    * Moves a finished download into the library. `path` is as the download client sees it, and `pathMap`
    * says where that is for Offbeat (left out when it is the same). `force` accepts a poor match.
+   * `title` is what the job was called there: in a folder without that name, only the music is cleaned up.
    * `shared` files are left exactly as they are, because a torrent client goes on sharing them.
    */
-  importDownload(input: { path: string; pathMap?: PathMap | null; albumMbid: string; quality: ReleaseQuality; force?: boolean; shared?: boolean }): Promise<ImportResult>;
+  importDownload(input: { path: string; title: string; pathMap?: PathMap | null; albumMbid: string; quality: ReleaseQuality; force?: boolean; shared?: boolean }): Promise<ImportResult>;
 }
 
 /** Finding and fetching what is wanted (`acquisition.ts`). */

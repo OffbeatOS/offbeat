@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { DownloadClient } from '../src/downloads/client.js';
+import { join } from '../src/integrations/torrent-http.js';
 import { torrentIds } from '../src/downloads/torrent-file.js';
 import { DelugeClient, normalizeDelugeUrl } from '../src/integrations/deluge/client.js';
 import { QbittorrentClient, normalizeQbittorrentUrl } from '../src/integrations/qbittorrent/client.js';
@@ -193,6 +194,11 @@ describe('what only one of them does', () => {
     fake.state.hosts = [];
     fake.state.cookies.clear();
     await expect(client.categories()).rejects.toThrow('Connection Manager');
+  });
+
+  it('gives no path for a name that leads out of the folder', () => {
+    expect(join('/downloads', 'Album')).toBe('/downloads/Album');
+    for (const name of ['', '.', '..', '../books', 'a/b', 'a\\b']) expect(join('/downloads', name), name).toBeNull();
   });
 
   it('finds the API at the address a person would paste', () => {

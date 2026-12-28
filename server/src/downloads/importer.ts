@@ -115,6 +115,7 @@ export class Importer {
       const result = await this.files.importDownload({
         // The client's own path, the same in every attempt: the file store remembers imports by it.
         path: row.path,
+        title: row.releaseTitle,
         pathMap,
         albumMbid: row.albumMbid,
         quality: row.quality as ReleaseQuality,

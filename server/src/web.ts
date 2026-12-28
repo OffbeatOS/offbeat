@@ -37,7 +37,13 @@ export async function registerWeb(app: FastifyInstance, webRoot: string, baseUrl
   });
 
   const sendIndex = (reply: FastifyReply) =>
-    reply.type('text/html').header('Cache-Control', 'no-cache').send(indexHtml);
+    reply
+      .type('text/html')
+      .header('Cache-Control', 'no-cache')
+      // Another website must not show Offbeat inside itself and have people click in it unknowingly.
+      .header('Content-Security-Policy', "frame-ancestors 'self'")
+      .header('X-Frame-Options', 'SAMEORIGIN')
+      .send(indexHtml);
 
   // The static plugin answers directory URLs with 403 when `index` is off.
   app.get(`${baseUrl}/`, (_request, reply) => sendIndex(reply));

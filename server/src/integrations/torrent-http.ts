@@ -94,8 +94,9 @@ export function clock(seconds: number | null | undefined): string | null {
   return `${two(seconds / 3600)}:${two((seconds / 60) % 60)}:${two(seconds % 60)}`;
 }
 
-/** A client's folder and a name in it, written the way that folder is. */
-export function join(folder: string, name: string): string {
+/** A client's folder and a name in it, written the way that folder is. Null for a name that leads elsewhere: whoever made the torrent chose it. */
+export function join(folder: string, name: string): string | null {
+  if (!name || name === '.' || name === '..' || /[\\/]/.test(name)) return null;
   const separator = folder.includes('\\') && !folder.includes('/') ? '\\' : '/';
   return `${folder.replace(/[\\/]+$/, '')}${separator}${name}`;
 }

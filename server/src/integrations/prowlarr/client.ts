@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { ReleaseFile } from '../../downloads/release-file.js';
 import { IndexerError, type IndexerPost } from '../../indexers/source.js';
 import { follow, torrentFile } from '../../indexers/torrent-file.js';
-import { ResponseTooLarge, fetchBuffered } from '../http.js';
+import { ResponseTooLarge, fetchBuffered, theirWords } from '../http.js';
 
 /** A Prowlarr call that failed, with a message written for the person configuring it. */
 export class ProwlarrError extends IndexerError {}
@@ -119,7 +119,7 @@ export class ProwlarrClient {
     const content = new Uint8Array(await response.arrayBuffer());
     // Indexers report trouble, such as a used up daily limit, as a small XML file.
     const reason = beginning(content).match(/<error\b[^>]*\bdescription="([^"]{1,200})"/i)?.[1];
-    if (reason) throw new ProwlarrError(`The indexer refused this download: ${reason}`);
+    if (reason) throw new ProwlarrError(`The indexer refused this download: ${theirWords(reason, this.options.apiKey)}`);
     if (!response.ok) throw new ProwlarrError(`The indexer did not hand over this release (HTTP ${response.status})`);
     return { content };
   }

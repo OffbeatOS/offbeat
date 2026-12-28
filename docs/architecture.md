@@ -52,7 +52,7 @@ Environment variables cover deployment only. Everything else (music folders, lib
 | `BASE_URL` | Subpath for reverse proxies, for example `/music` |
 | `PUID` / `PGID` | Container user and group (Docker only) |
 | `TZ` | Timezone for schedules |
-| `TRUST_PROXY` | Trust `X-Forwarded-*` headers |
+| `TRUST_PROXY` | Trust `X-Forwarded-*` headers from one proxy (`true`), or from this many in a row |
 | `LOG_LEVEL` | `debug`, `info`, `warn`, `error` |
 | `SESSION_COOKIE` | Session cookie name (default `offbeat_session`); set a different one per instance when several share a host |
 
@@ -103,7 +103,7 @@ The shell has three regions: sidebar, main content, and a bottom bar (88px). The
 - **Admin CLI.** `offbeat reset-password`, `list-users`, and `make-admin` (`server/src/cli.ts`; `docker exec -it offbeat offbeat ...` in the container, which drops to PUID:PGID) recover access when no admin can sign in. They work while the server runs, since SQLite is in WAL mode with a busy timeout, and refuse to run when there is no database at `CONFIG_DIR` rather than creating an empty one.
 - Sessions are random tokens in HTTP-only, `SameSite=Lax` cookies scoped to `BASE_URL`, stored server side only as SHA-256 hashes. `Secure` is set when the request arrived over HTTPS through a trusted proxy.
 - State-changing requests must be `application/json`, which cross-site forms cannot send.
-- Failed logins are throttled per client address (proxy aware when `TRUST_PROXY` is set). Unknown usernames take as long as wrong passwords.
+- Failed logins are throttled per client address, counted before the password is checked so that many at once do not slip through. With `TRUST_PROXY`, the address is the one the nearest proxy wrote, since a visitor can put any before it. Unknown usernames take as long as wrong passwords.
 - API keys (Prowlarr, indexers, SABnzbd, Last.fm) and NZBGet's password never reach the browser; Settings shows only the last four characters of keys, and nothing of the password. Artwork is proxied: remote addresses are HMAC-signed and limited to an allowlist of hosts, re-checked on every redirect.
 - Upstream failures are returned as readable 422 or 503 errors, never 401, so they cannot look like an expired session.
 
@@ -354,7 +354,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /wanted?kind=missing|upgrade&q=&sort=&offset=&limit=`, `POST /wanted/search` (some albums, or all that match) and `DELETE /wanted/search` (add albums permission), `POST /wanted/unmonitor` (change monitoring permission)
 - `GET /profiles` (change monitoring permission), `POST /profiles`, `PUT` and `DELETE /profiles/:id` (admins); `PATCH /artists/:mbid` and `PATCH /artists` (several) take `profileId`
 - `GET /about` (the version for everyone; database, disks, ffmpeg, and scheduled jobs for admins). Jobs note their last run and result in the `jobs` table through `library/jobs.ts`, without addresses
-- `GET /calendar`; `GET`, `POST`, and `DELETE /calendar/feed` (each user's own feed address); `GET /calendar/feed/:token.ics` (public: the secret in the address is the key. It is stored encrypted, compared in constant time, and never logged by Offbeat. A reverse proxy that asks for a sign-in keeps calendar apps out unless this path is let through, and may write the address to its own log)
+- `GET /calendar`; `GET`, `POST`, and `DELETE /calendar/feed` (each user's own feed address); `GET /calendar/feed/:token.ics` (public: the secret in the address is the key. It is stored encrypted, compared in constant time, never logged by Offbeat, and stops working when the user's password changes. A reverse proxy that asks for a sign-in keeps calendar apps out unless this path is let through, and may write the address to its own log)
 - `GET /activity`, `POST /activity/:id/retry`, `DELETE /activity/:id` (cancel or dismiss a download, with `deleteFiles` to take a blocked one's files along), `POST /activity/:id/import` (import a blocked download anyway, admins only)
 - `GET /events` (Server-Sent Events: `activity` snapshots and `add-result`)
 - `GET /images/artist/:id`, `GET /images/album/:mbid`, `GET /images/remote` (signed)

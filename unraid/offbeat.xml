@@ -19,7 +19,7 @@
   <Config Name="Downloads" Target="/downloads" Default="" Mode="rw" Description="Where your download client puts finished downloads, separate from your music. Easiest is to give that client the same folder as /downloads too. Leave empty if you have no download client." Type="Path" Display="always" Required="false" Mask="false"/>
   <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="The user Offbeat runs as. 99 is Unraid's nobody. It needs to be able to write to your music and downloads." Type="Variable" Display="advanced" Required="true" Mask="false">99</Config>
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="The group Offbeat runs as. 100 is Unraid's users." Type="Variable" Display="advanced" Required="true" Mask="false">100</Config>
-  <Config Name="Trust proxy" Target="TRUST_PROXY" Default="false|true" Mode="" Description="Set to true only when Offbeat is behind a reverse proxy." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="Trust proxy" Target="TRUST_PROXY" Default="false|true" Mode="" Description="Set to true only when Offbeat is behind one reverse proxy." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="Base URL" Target="BASE_URL" Default="" Mode="" Description="Only when a reverse proxy serves Offbeat from a subpath, for example /offbeat. Add it to the WebUI address above too." Type="Variable" Display="advanced" Required="false" Mask="false"/>
   <Config Name="Log level" Target="LOG_LEVEL" Default="info|debug|warn|error" Mode="" Description="How much Offbeat writes to its log." Type="Variable" Display="advanced" Required="false" Mask="false">info</Config>
 </Container>

@@ -108,6 +108,11 @@ describe('MP3 tags', () => {
     expect(id3Parts(cleared.bytes).rest.equals(MP3_SOUND)).toBe(true);
   });
 
+  it('gives up on a pile of tags, which would take forever', async () => {
+    await expect(inspect(make(MP3_SOUND, ...Array.from({ length: 12 }, () => ape({}))))).rejects.toThrow('pile of tags');
+    await expect(inspect(make(id3(4, Buffer.concat(Array.from({ length: 10_001 }, () => frame(4, 'PRIV', Buffer.alloc(0))))), MP3_SOUND))).rejects.toThrow('damaged');
+  });
+
   it('keeps lyrics at the end, and bytes it does not know', async () => {
     const body = 'LYRICSBEGININD0000200';
     const lyrics = latin(`${body}${String(body.length).padStart(6, '0')}LYRICS200`);

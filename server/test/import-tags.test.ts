@@ -22,7 +22,7 @@ function putDownload(lib: Library, make: (i: number) => Buffer = bytesOf, ext = 
   TITLES.forEach((_, i) => put(path.join(folder, `${i + 1}.${ext}`), make(i)));
   return folder;
 }
-const importIt = (store: FileStore, lib: Library, more: object = {}) => store.importDownload({ path: path.join(lib.downloads, 'NOFX-Punk'), albumMbid: DRUBLIC.mbid, quality: 'lossless', force: true, ...more });
+const importIt = (store: FileStore, lib: Library, more: object = {}) => store.importDownload({ path: path.join(lib.downloads, 'NOFX-Punk'), title: 'NOFX-Punk', albumMbid: DRUBLIC.mbid, quality: 'lossless', force: true, ...more });
 const read = (file: string) => commentList(flacParts(readFileSync(file)).blocks.find((b) => b.type === 4)!.body);
 const sound = (bytes: Buffer) => flacParts(bytes).sound.toString('base64');
 

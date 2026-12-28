@@ -44,6 +44,16 @@ describe('reading XML from an indexer', () => {
     expect(root.children[0]!.attrs.get('url')).toBe('x?a=1&b=>');
   });
 
+  it('gives up quickly on what is meant to keep it busy', () => {
+    const started = Date.now();
+    expect(parseXml(`<rss ${'a'.repeat(5_000_000)}></rss>`)).toBeNull();
+    expect(parseXml('<a>'.repeat(3_000_000))).toBeNull();
+    expect(parseXml(`<rss>${'<a/>'.repeat(3_000_000)}</rss>`)).toBeNull();
+    // As long as a tag may be, and the names of its attributes never end.
+    expect(parseXml(`<rss>${`<b ${'a'.repeat(60_000)}/>`.repeat(50)}</rss>`)!.children).toHaveLength(50);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
   it('answers null for what is cut off or not XML, however large', () => {
     for (const text of ['', 'hello', '<rss><channel>', '<rss', '<a></b>', '<!--', '<a><![CDATA[x</a>', '<!--'.repeat(200_000)]) expect(parseXml(text)).toBeNull();
   });

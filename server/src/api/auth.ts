@@ -37,10 +37,13 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, { c
       .where(sql`${users.username} = ${username} collate nocase`)
       .get();
 
+    // Counted before the slow check, or many at once would all get through. The right password takes it back.
+    limiter.fail(request.ip);
     if (!(await verifyPassword(user?.passwordHash ?? null, password)) || !user) {
-      limiter.fail(request.ip);
       throw new HttpError(401, 'Incorrect username or password');
     }
+
+    limiter.succeed(request.ip);
 
     // Checked only after the password matched, so it reveals nothing about unknown accounts.
     if (user.role !== 'admin' && !loadSignIn(app.settings).localAccounts) {
@@ -48,7 +51,6 @@ export const authRoutes: FastifyPluginAsync<AuthRoutesOptions> = async (app, { c
     }
     if (temporaryExpired(user)) throw new HttpError(401, TEMPORARY_EXPIRED);
 
-    limiter.succeed(request.ip);
     deleteExpiredSessions(app.db);
     const session = createSession(app.db, user.id);
     app.db.update(users).set({ lastSeenAt: new Date() }).where(eq(users.id, user.id)).run();

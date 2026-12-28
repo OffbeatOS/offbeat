@@ -1,5 +1,6 @@
 import type { FoundRelease, ReleaseQuality } from '@offbeat/shared';
 import { eq } from 'drizzle-orm';
+import { withoutPlace } from '../src/music/acquisition.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { downloads, musicAlbums } from '../src/db/schema.js';
 import type { PickRules } from '../src/music/pick.js';
@@ -143,6 +144,11 @@ describe('what a search came to', () => {
     expect(db.select().from(downloads).all()).toHaveLength(1);
     expect(row().searchNote).toBe('Nothing found.');
     expect(Math.floor(row().searchedAt!.getTime() / 1000)).toBe(Math.floor(searchedAt.getTime() / 1000));
+  });
+
+  it('does not say where a service runs', () => {
+    expect(withoutPlace('Could not connect to Prowlarr at 10.0.0.5:9696. Check the address.')).toBe('Could not connect to Prowlarr. Check the address.');
+    expect(withoutPlace('No Prowlarr API at that address. Check it.')).toBe('No Prowlarr API at that address. Check it.');
   });
 
   it('names an indexer that could not be searched, since that one may have it', async () => {

@@ -4,6 +4,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { constants } from 'node:fs';
 import { access, lstat, opendir, realpath, rm, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { isOwnFolder } from '../downloads/discard.js';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import { musicAlbums, musicArtists, musicFiles, musicTracks, plays } from '../db/schema.js';
@@ -117,8 +118,13 @@ const doneSchema = z.array(
 );
 type Done = z.infer<typeof doneSchema>[number];
 
+/** The largest box sets have a few hundred. Matching far more would keep the whole server waiting. */
+const MAX_FILES = 1000;
+
 export interface ImportInput {
   path: string;
+  /** What the job was called in the download client. A folder without that name may hold other things too. */
+  title: string;
   /** Where the download client's folder is for Offbeat, when the two see it at different paths. */
   pathMap?: PathMap | null;
   albumMbid: string;
@@ -184,8 +190,8 @@ export class Importer {
       });
   }
 
-  private async run({ path: remote, pathMap = null, albumMbid, quality, force = false, shared = false }: ImportInput): Promise<ImportResult> {
-    const before = await this.finishEarlier(remote, albumMbid, pathMap, shared);
+  private async run({ path: remote, title, pathMap = null, albumMbid, quality, force = false, shared = false }: ImportInput): Promise<ImportResult> {
+    const before = await this.finishEarlier(remote, title, albumMbid, pathMap, shared);
     if (before) return before;
     const source = await this.find(remote, pathMap);
     const incoming = await this.readDownload(source);
@@ -223,7 +229,7 @@ export class Importer {
       if (!plan.length) throw new Blocked(['What the library has is already as good as this download.']);
       const note = (await this.carryOut(plan, { remote, albumMbid: album.mbid, incoming }, () => shared))!;
       done = true;
-      await this.finish(source, note, replacedBy(plan), shared);
+      await this.finish(source, note, replacedBy(plan), shared, isOwnFolder(source.path, source.isFile, title));
       return { status: 'imported', files: plan.length, upgraded: note.upgraded };
     } finally {
       if (!done) {
@@ -253,7 +259,7 @@ export class Importer {
       const isShared = (file: Incoming) => download?.shared ?? mayBeShared(this.settings, file.path);
       const done = await this.carryOut(plan, download ? { ...download, incoming: outside } : null, isShared);
       const replaced = replacedBy(plan);
-      if (download?.isOwnFolder && done) await this.finish(download.source, done, replaced, download.shared);
+      if (download?.isOwnFolder && done) await this.finish(download.source, done, replaced, download.shared, true);
       else await this.finishAssigned(outside.filter((file) => !isShared(file)), replaced);
       return { files: plan.length, upgraded: replaced.length > 0 };
     });
@@ -307,7 +313,7 @@ export class Importer {
   }
 
   /** The answer for a download that is in the library already, after finishing what was left to do. Null for a new one. */
-  private async finishEarlier(remote: string, albumMbid: string, mapping: PathMap | null, shared: boolean): Promise<ImportResult | null> {
+  private async finishEarlier(remote: string, title: string, albumMbid: string, mapping: PathMap | null, shared: boolean): Promise<ImportResult | null> {
     const done = (this.settings.get(DONE_KEY, doneSchema) ?? []).find((d) => d.path === remote && d.albumMbid === albumMbid);
     if (!done) return null;
     // Replaced or removed since: whatever this is, it is not that import.
@@ -319,7 +325,7 @@ export class Importer {
       const left = source.isFile ? [await foundFile(source.path)] : (await walk(source.path, { wanted: isAudio })).files;
       const known = new Set(done.source.map(fingerprint));
       if (!left.every((file) => known.has(fingerprint(file)))) return null;
-      await this.finish(source, done, [], shared);
+      await this.finish(source, done, [], shared, isOwnFolder(source.path, source.isFile, title));
     }
     return { status: 'imported', files: done.fileIds.length, upgraded: done.upgraded };
   }
@@ -367,6 +373,7 @@ export class Importer {
       files = found.files;
     }
     if (!files.length) throw new Blocked(['There is no music in this download.']);
+    if (files.length > MAX_FILES) throw new Blocked([`There are ${files.length} music files here, more than one album has.`]);
     const incoming: Incoming[] = [];
     for (const file of files) {
       try {
@@ -574,7 +581,7 @@ export class Importer {
   // Afterwards ----------------------------------------------------------------
 
   /** Covers, plays, and cleaning up. The music is in the library by now, so nothing here can fail the import. */
-  private async finish(source: Source, done: Done, replaced: MusicFile[], shared: boolean): Promise<void> {
+  private async finish(source: Source, done: Done, replaced: MusicFile[], shared: boolean, isOwn: boolean): Promise<void> {
     const attempt = async (failure: string, work: () => unknown) => {
       try {
         await work();
@@ -583,12 +590,12 @@ export class Importer {
       }
     };
     await attempt('Could not link earlier plays', () => linkPlays(this.db));
-    if (!source.isFile) await attempt('Could not bring a cover image along', () => bringCover(source.folder, done.folder));
+    // Without a folder per job, this is the one with everybody's downloads: only the music that was imported may go.
+    const isAlone = isOwn && !downloadFolders(this.settings).some((folder) => isSame(folder, source.folder) || isInside(folder, source.folder));
+    if (!source.isFile && isAlone) await attempt('Could not bring a cover image along', () => bringCover(source.folder, done.folder));
     await attempt('Could not tidy up after replaced files', () => this.changes.tidy(replaced.map((file) => path.dirname(file.path))));
     if (shared) return;
-    // Without a folder per job, this is the one with everybody's downloads.
-    const isShared = downloadFolders(this.settings).some((folder) => isSame(folder, source.folder) || isInside(folder, source.folder));
-    await attempt('Could not clean up a finished download', () => cleanUp({ ...source, isFile: source.isFile || isShared }, done.source));
+    await attempt('Could not clean up a finished download', () => cleanUp({ ...source, isFile: source.isFile || !isAlone }, done.source));
   }
 
   /** After files from a folder a person pointed at: only those files are cleaned up, whatever else is there. */

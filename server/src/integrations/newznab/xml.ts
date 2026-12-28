@@ -17,12 +17,17 @@ function decode(text: string): string {
   });
 }
 
+/** Far more than any real answer has. Parsing cannot be interrupted, so a hostile answer is given up on early. */
+const MAX_TAG = 64 * 1024;
+const MAX_DEPTH = 50;
+const MAX_NODES = 300_000;
+
 const localName = (name: string) => name.slice(name.indexOf(':') + 1).toLowerCase();
 
 /** Where a tag ends, minding that an attribute's value may hold ">". */
 function tagEnd(text: string, from: number): number {
   let quote = '';
-  for (let i = from; i < text.length; i++) {
+  for (let i = from; i < Math.min(text.length, from + MAX_TAG); i++) {
     const c = text[i]!;
     if (quote) {
       if (c === quote) quote = '';
@@ -34,13 +39,15 @@ function tagEnd(text: string, from: number): number {
 
 /**
  * Reads the small, plain XML that indexers send: elements, attributes, text, and CDATA. It
- * fetches nothing and knows no custom entities, so a hostile answer can do no harm. Null when
- * the text is not XML or was cut off.
+ * fetches nothing and knows no custom entities, and gives up on what is
+ * too large or too deep, so a hostile answer can do no harm. Null when the text is not XML, was cut
+ * off, or was given up on.
  */
 export function parseXml(text: string): XmlNode | null {
   const top: XmlNode = { name: '', attrs: new Map(), text: '', children: [] };
   const open = [top];
   let at = 0;
+  let nodes = 0;
   while (at < text.length) {
     const here = open[open.length - 1]!;
     const start = text.indexOf('<', at);
@@ -69,9 +76,11 @@ export function parseXml(text: string): XmlNode | null {
       const name = inside.match(/^[^\s/>]+/)?.[0];
       if (!name) return null;
       const attrs = new Map<string, string>();
-      for (const [, key, double, single] of inside.slice(name.length).matchAll(/([^\s=/"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+      for (const [, key, double, single] of inside.slice(name.length).matchAll(/(?<=[\s"'])([^\s=/"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
+        if (++nodes > MAX_NODES) return null;
         attrs.set(localName(key!), decode(double ?? single ?? ''));
       }
+      if (++nodes > MAX_NODES || open.length > MAX_DEPTH) return null;
       const node: XmlNode = { name: localName(name), attrs, text: '', children: [] };
       here.children.push(node);
       if (!inside.endsWith('/')) open.push(node);

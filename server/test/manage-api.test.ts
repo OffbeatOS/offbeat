@@ -264,7 +264,7 @@ describe('editing', () => {
     expect((await call('PUT', url, { rootFolderId: id })).json()).toMatchObject({ current: id });
     expect(tree(music)).toHaveLength(3);
     put(path.join(finished, 'x', '1.flac'), flac({ title: 'Linoleum', artist: 'NOFX', album: 'Punk in Drublic', track: 1 }, { fill: 80 }));
-    expect(await app.fileStore.importDownload({ path: path.join(finished, 'x'), albumMbid: DRUBLIC.mbid, quality: 'lossless', force: true })).toMatchObject({ status: 'imported' });
+    expect(await app.fileStore.importDownload({ path: path.join(finished, 'x'), title: 'x', albumMbid: DRUBLIC.mbid, quality: 'lossless', force: true })).toMatchObject({ status: 'imported' });
     expect(tree(more)).toEqual(['NOFX/Punk in Drublic (1994)/01 - Linoleum.flac']);
     expect((await call('PUT', url, { rootFolderId: 999 })).statusCode).toBe(422);
   });

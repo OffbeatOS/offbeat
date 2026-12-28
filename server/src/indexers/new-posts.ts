@@ -83,6 +83,8 @@ export class NewPosts {
   /** One check. Never throws: trouble ends up in `status()`. */
   check(): Promise<void> {
     if (this.stopped) return Promise.resolve();
+    // Before asking, so that an answer Offbeat cannot survive is not asked for again right after a restart.
+    if (!this.running) this.began();
     return (this.running ??= this.run()
       .then(
         (error) => this.ran(error),
@@ -201,6 +203,11 @@ export class NewPosts {
       this.log.warn({ err: error, albumMbid: mbid }, 'Could not load the tracks of an album before downloading it');
       return target;
     }
+  }
+
+  private began() {
+    const lastRunAt = new Date();
+    this.db.insert(jobs).values({ name: JOB, lastRunAt }).onConflictDoUpdate({ target: jobs.name, set: { lastRunAt } }).run();
   }
 
   private ran(error: string | null) {

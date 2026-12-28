@@ -15,7 +15,7 @@ import { library, tree } from './music-helpers.js';
 vi.mock('node:fs/promises', async (original) => (await import('./broken-disk.js')).breakable(await original()));
 
 const importIt = (store: FileStore, folder: string, more: object = {}) =>
-  store.importDownload({ path: folder, albumMbid: DRUBLIC.mbid, quality: 'lossless', shared: true, ...more });
+  store.importDownload({ path: folder, title: path.basename(folder), albumMbid: DRUBLIC.mbid, quality: 'lossless', shared: true, ...more });
 
 /** A torrent's folder: the album, and what came along with it. */
 function putTorrent(lib: Pick<Library, 'downloads'>, name = 'NOFX - Punk in Drublic') {
@@ -31,7 +31,8 @@ const look = (folder: string) =>
     const { mtimeMs, ino } = statSync(path.join(folder, name));
     return [name, readFileSync(path.join(folder, name)).toString('base64'), mtimeMs, ino];
   });
-const sameFile = (a: string, b: string) => statSync(a).ino === statSync(b).ino;
+// As bigint: a file's number on Windows is larger than a plain number holds exactly, so two files could look like one.
+const sameFile = (a: string, b: string) => statSync(a, { bigint: true }).ino === statSync(b, { bigint: true }).ino;
 const noLinksBetween = (lib: Pick<Library, 'downloads'>, code: string) => (op: string, from?: string) => {
   if (op === 'link' && from!.startsWith(lib.downloads)) fail(code);
 };

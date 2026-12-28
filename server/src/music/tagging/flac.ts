@@ -150,6 +150,9 @@ export function pictureBlock({ body, mime }: NonNullable<Edit['cover']>): Buffer
 }
 
 /** A FLAC file: "fLaC", blocks that describe it, then the sound. */
+/** Real files have about five. Each takes memory, however small it is. */
+const MAX_BLOCKS = 1000;
+
 export async function readFlac(file: FileHandle, size: number): Promise<Layout> {
   const mark = await readExactly(file, 0, 4);
   if (mark?.toString('latin1', 0, 3) === 'ID3') throw new Unusual('It is a FLAC file with an ID3 tag in front, which is not usual, so it was left alone.');
@@ -167,7 +170,7 @@ export async function readFlac(file: FileHandle, size: number): Promise<Layout> 
     // The room left for tags says nothing, and can be large.
     const body = type === PADDING ? Buffer.alloc(0) : await readExactly(file, at + 4, length);
     if (!body) throw damaged();
-    blocks.push({ type, body });
+    if (blocks.push({ type, body }) > MAX_BLOCKS) throw damaged();
     at += 4 + length;
   }
   const sync = await readExactly(file, at, 2);

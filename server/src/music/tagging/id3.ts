@@ -91,6 +91,10 @@ function open(version: Version, flags: number, body: Buffer): Buffer | null {
 
 const damaged = () => new Unusual('Its ID3 tag is damaged, so it was left alone.');
 
+/** Real tags have a few dozen. Each takes memory, however small it is. */
+const MAX_FRAMES = 10_000;
+const MAX_TRAILERS = 10;
+
 function parseFrames(version: Version, tag: Buffer, isUnsynced: boolean): Frame[] {
   const frames: Frame[] = [];
   let at = 0;
@@ -105,6 +109,7 @@ function parseFrames(version: Version, tag: Buffer, isUnsynced: boolean): Frame[
       raw = Buffer.from(raw);
       raw[9]! |= 0x02;
     }
+    if (frames.length >= MAX_FRAMES) throw damaged();
     frames.push({ id, raw, body: open(version, raw[9]!, raw.subarray(10)) });
     at += 10 + size;
   }
@@ -250,6 +255,7 @@ async function readTrailers(file: FileHandle, start: number, size: number): Prom
   };
   for (let again = true; again; ) {
     again = false;
+    if (trailers.length > MAX_TRAILERS) throw new Unusual('It has a pile of tags at its end, which is not usual, so it was left alone.');
     const last = end - start >= 128 ? (await readExactly(file, end - 128, 128))! : null;
     if (!last) break;
     if (last.toString('latin1', 118, 121) === '3DI') throw new Unusual('It has an ID3 tag at its end, which is not usual, so it was left alone.');

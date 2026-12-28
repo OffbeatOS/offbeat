@@ -157,7 +157,7 @@ Integrations and add behavior are configured in the web UI. Environment variable
 | `BASE_URL` | none | Subpath when behind a reverse proxy, for example `/music` |
 | `PUID` / `PGID` | `1000` | User and group the container runs as |
 | `TZ` | `UTC` | Timezone for schedules |
-| `TRUST_PROXY` | `false` | Trust `X-Forwarded-*` headers (set this behind a reverse proxy) |
+| `TRUST_PROXY` | `false` | Trust `X-Forwarded-*` headers. Set it to `true` behind a reverse proxy, or to how many there are when several are chained (for example `2`) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
 | `SESSION_COOKIE` | `offbeat_session` | Session cookie name. Give each instance its own when several share a host, since browsers share cookies across ports |
 | `FFMPEG_PATH` | `ffmpeg` | ffmpeg, for formats a browser cannot play. Included in the Docker image; on bare metal, install ffmpeg (4.0 or later, with libmp3lame) or point this at it |

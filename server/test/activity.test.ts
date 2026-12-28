@@ -1,10 +1,11 @@
 import type { ActivitySnapshot } from '@offbeat/shared';
 import { randomBytes } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { forMembers } from '../src/api/activity.js';
 import { formatTimeLeft } from '../src/activity/mapping.js';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
-import { downloads, musicHistory, requests } from '../src/db/schema.js';
+import { downloads, musicHistory, requests, sessions } from '../src/db/schema.js';
 import { BOC, GEOGADDI, acquisitionApp } from './acquisition-setup.js';
 import { seedAlbum } from './fake-music.js';
 import { tmpImageDir } from './helpers.js';
@@ -29,6 +30,19 @@ async function setup(activity: NonNullable<Parameters<typeof acquisitionApp>[1]>
   const polls = () => Math.floor(made.sab.state.addresses.length / 2);
   return { ...made, going, polls };
 }
+
+describe('what members see of Activity', () => {
+  it('leaves out folders of the server and addresses of other services', () => {
+    const item = { id: 'download:1', reason: 'Offbeat cannot find /downloads/x, where it was finished.', messages: ['/downloads/x: no access', 'C:\\music is full', 'AC/DC has 3 tracks too few'] };
+    const { error, attention } = forMembers({
+      attention: [item, { ...item, reason: 'Downloaded, but 3 tracks are missing.' }],
+      inProgress: [], completed: [], updatedAt: null, error: 'Could not connect to SABnzbd at 10.0.0.5:8080',
+    } as unknown as ActivitySnapshot);
+    expect(error).not.toContain('10.0.0.5');
+    expect(attention.map((i) => i.reason)).toEqual(['Something went wrong. An admin can see more here.', 'Downloaded, but 3 tracks are missing.']);
+    expect(attention[0]!.messages).toEqual(['AC/DC has 3 tracks too few']);
+  });
+});
 
 describe('activity snapshot', () => {
   it('says how far a download is, and who asked for its album', async () => {
@@ -225,6 +239,25 @@ describe('server-sent events', () => {
     expect((pushed.data as ActivitySnapshot).inProgress[0]).toMatchObject({ id: `search:${album.id}`, state: 'searching' });
     controller.abort();
     await app.acquisition.idle();
+  });
+
+  it('ends when whoever opened it is signed out', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { app, db, cookie } = await setup();
+      const address = await app.listen({ port: 0, host: '127.0.0.1' });
+      const reader = (await fetch(`${address}/api/v1/events`, { headers: { cookie } })).body!.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      while (!text.includes('event: activity')) text += decoder.decode((await reader.read()).value);
+      vi.advanceTimersByTime(25_000);
+      while (!text.includes(': ping')) text += decoder.decode((await reader.read()).value);
+      db.delete(sessions).run();
+      vi.advanceTimersByTime(25_000);
+      while (!(await reader.read()).done);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('needs a session', async () => {

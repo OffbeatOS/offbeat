@@ -100,7 +100,7 @@ export const api: FastifyPluginAsync<ApiOptions> = async (
   await app.register(calendarRoutes);
   await app.register(profileRoutes);
   await app.register(listRoutes);
-  await app.register(activityRoutes);
+  await app.register(activityRoutes, { cookieName: sessionCookie });
   await app.register(discoverRoutes);
   await app.register(userRoutes, { cookie });
   await app.register(signInSettingsRoutes);

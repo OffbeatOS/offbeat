@@ -120,6 +120,12 @@ describe('the same torrent on several indexers', () => {
     ]);
     expect(groups.map((g) => g.map((p) => p.indexer))).toEqual([['B', 'A'], ['C']]);
   });
+
+  it('is compared quickly, whatever an indexer calls it', () => {
+    const started = Date.now();
+    mergePosts([post({ guid: `${'?'.repeat(200_000)}x` }), post({ indexerKey: 'b', guid: 'b' })]);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
 });
 
 describe('Torznab in the settings', () => {

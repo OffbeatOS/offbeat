@@ -76,7 +76,11 @@ export const librarySettingsRoutes: FastifyPluginAsync = async (app) => {
     return app.fileStore.scanStatus();
   });
 
-  app.get('/library/scan', async (): Promise<ScanStatus> => app.fileStore.scanStatus());
+  app.get('/library/scan', async (request): Promise<ScanStatus> => {
+    const status = app.fileStore.scanStatus();
+    // It names folders on the server.
+    return status.error && request.user!.role !== 'admin' ? { ...status, error: 'The scan had a problem. An admin can see more in Settings.' } : status;
+  });
 
   app.get('/library/unmatched', admin, async (): Promise<UnmatchedFile[]> =>
     app.db

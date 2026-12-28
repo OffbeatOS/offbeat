@@ -58,6 +58,7 @@ describe.each(['', '/music'])('with BASE_URL %j', (baseUrl) => {
       const res = await app.inject({ url, headers: html });
       expect(res.statusCode, url).toBe(200);
       expect(res.body).toContain(`<base href="${baseUrl}/">`);
+      expect(res.headers['content-security-policy'], 'other websites cannot show it inside themselves').toBe("frame-ancestors 'self'");
       expect(res.headers['cache-control']).toBe('no-cache');
     }
   });

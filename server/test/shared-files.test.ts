@@ -20,7 +20,8 @@ const look = (folder: string) =>
     const { mtimeMs, ino, mode } = statSync(path.join(folder, name));
     return [name, readFileSync(path.join(folder, name)).toString('base64'), mtimeMs, ino, mode];
   });
-const sameFile = (a: string, b: string) => statSync(a).ino === statSync(b).ino;
+// As bigint: a file's number on Windows is larger than a plain number holds exactly, so two files could look like one.
+const sameFile = (a: string, b: string) => statSync(a, { bigint: true }).ino === statSync(b, { bigint: true }).ino;
 const quiet: Progress = { total: () => undefined, done: () => undefined, leave: () => undefined, stopping: () => false };
 const artist = (lib: Library) => lib.db.select().from(musicArtists).get()!;
 const all = (lib: Library) => ({ artist: artist(lib), album: null });
@@ -80,7 +81,7 @@ describe('files a torrent client is still sharing stay exactly as they are', () 
     const odd = Buffer.concat([Buffer.from('ID3'), Buffer.from([4, 0, 0, 0, 0, 0, 0]), flac(tagsFor(2))]);
     [0, 1, 2].forEach((i) => put(path.join(torrent, `${i + 1}.flac`), i === 2 ? odd : flac(tagsFor(i), { fill: 40 + i })));
     const before = look(torrent);
-    const importIt = () => lib.store.importDownload({ path: torrent, albumMbid: DRUBLIC.mbid, quality: 'lossless', force: true, shared: true });
+    const importIt = () => lib.store.importDownload({ path: torrent, title: path.basename(torrent), albumMbid: DRUBLIC.mbid, quality: 'lossless', force: true, shared: true });
     expect(await importIt()).toMatchObject({ status: 'imported', files: 3 });
     expect(look(torrent)).toEqual(before);
     const files = lib.files();

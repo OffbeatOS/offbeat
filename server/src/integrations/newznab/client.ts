@@ -3,7 +3,7 @@ import type { ReleaseFile } from '../../downloads/release-file.js';
 import { IndexerError, IndexerLimited, type IndexerPost } from '../../indexers/source.js';
 import { type Fetched, follow } from '../../indexers/torrent-file.js';
 import { USER_AGENT } from '../../version.js';
-import { ResponseTooLarge, fetchBuffered } from '../http.js';
+import { ResponseTooLarge, fetchBuffered, theirWords } from '../http.js';
 import { type XmlNode, childrenOf, parseXml, textOf } from './xml.js';
 
 /** An indexer call that failed. Messages name the indexer. */
@@ -162,11 +162,7 @@ export class NewznabClient {
   /** An indexer's own words, short, and without the key should it repeat it. */
   private clean(text: string): string {
     const { apiKey } = this.options;
-    return (apiKey ? text.replaceAll(apiKey, '(key)') : text)
-      .replace(/(?:https?:\/\/|magnet:)\S+/gi, '(address)')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 200);
+    return theirWords(text, apiKey);
   }
 
   protected toPost(item: XmlNode): NewznabPost[] {

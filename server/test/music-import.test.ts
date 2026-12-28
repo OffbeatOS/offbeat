@@ -21,7 +21,7 @@ function putDownload(lib: Library, name = 'NOFX-Punk', make: (i: number) => Buff
   TITLES.forEach((_, i) => put(path.join(folder, `${i + 1}.${ext}`), make(i)));
   return folder;
 }
-const importIt = (lib: Library, folder: string, more: object = {}) => lib.store.importDownload({ path: folder, albumMbid: DRUBLIC.mbid, quality: 'lossless', ...more });
+const importIt = (lib: Library, folder: string, more: object = {}) => lib.store.importDownload({ path: folder, title: path.basename(folder), albumMbid: DRUBLIC.mbid, quality: 'lossless', ...more });
 
 /** A library that already holds the album as low quality MP3s. */
 async function withOldAlbum() {
@@ -62,6 +62,28 @@ describe('importing a download', () => {
     expect(lib.files()).toEqual(before);
   });
 
+  it('takes only the music from a folder that may hold more than this download', async () => {
+    // A client without a folder per job names the one all its downloads are in, or one of a category.
+    for (const [from, more] of [['', {}], ['music', {}], ['music', { mapped: true }]] as const) {
+      const lib = await library();
+      putDownload(lib, 'music/NOFX-Punk');
+      const others = ['holiday/photo.jpg', 'taxes.xml', 'notes.txt', 'NOFX-Punk/release.nfo'].map((name) => put(path.join(lib.downloads, 'music', name), 'mine'));
+      const remote = 'mapped' in more ? `/complete/${from}` : path.join(lib.downloads, from);
+      const pathMap = 'mapped' in more ? { remote: '/complete', local: lib.downloads } : null;
+      expect(await importIt(lib, remote, { title: 'NOFX-Punk', pathMap })).toMatchObject({ status: 'imported', files: 3 });
+      for (const other of others) expect(existsSync(other), other).toBe(true);
+      expect(tree(lib.downloads)).toHaveLength(others.length);
+      expect(tree(lib.music)).toEqual(TARGETS.map((t) => `${t}.flac`));
+    }
+  });
+
+  it('refuses more files than an album can have, before reading them', async () => {
+    const lib = await library();
+    const folder = path.join(lib.downloads, 'x');
+    for (let i = 0; i < 1001; i++) put(path.join(folder, `${i}.mp3`), 'x');
+    expect(await importIt(lib, folder)).toMatchObject({ status: 'blocked', reasons: [expect.stringContaining('1001 music files')] });
+  });
+
   it('finds the download where SABnzbd says, through the mapping, and only inside it', async () => {
     const lib = await library();
     putDownload(lib, 'music/NOFX-Punk');
@@ -94,7 +116,7 @@ describe('importing a download', () => {
     const lib = await library();
     const folder = path.join(lib.downloads, 'wall');
     WALL.releases[0]!.tracks.forEach((t, i) => put(path.join(folder, `CD${t.disc}`, `0${(i % 2) + 1} - ${t.title.replace('?', '')}.flac`), flac()));
-    expect(await lib.store.importDownload({ path: folder, albumMbid: WALL.mbid, quality: 'lossless' })).toMatchObject({ status: 'imported', files: 4 });
+    expect(await lib.store.importDownload({ path: folder, title: path.basename(folder), albumMbid: WALL.mbid, quality: 'lossless' })).toMatchObject({ status: 'imported', files: 4 });
     expect(tree(lib.music)).toEqual(['101 - In the Flesh', '102 - The Thin Ice', '201 - Hey You', '202 - Is There Anybody Out There'].map((n) => `Pink Floyd/The Wall (1979)/${n}.flac`));
 
     const single = put(path.join(lib.downloads, 'one.flac'), flac(tagsFor(0)));
@@ -110,7 +132,7 @@ describe('importing a download', () => {
     await lib.store.scan();
     const folder = path.join(lib.downloads, 'wall');
     WALL.releases[0]!.tracks.forEach((t, i) => put(path.join(folder, `${i}.flac`), flac({ title: t.title, disc: t.disc, track: (i % 2) + 1 }, { fill: 9 })));
-    expect(await lib.store.importDownload({ path: folder, albumMbid: WALL.mbid, quality: 'lossless', force: true })).toMatchObject({ status: 'imported' });
+    expect(await lib.store.importDownload({ path: folder, title: path.basename(folder), albumMbid: WALL.mbid, quality: 'lossless', force: true })).toMatchObject({ status: 'imported' });
     expect(tree(lib.music).filter((f) => !f.startsWith('.')).every((f) => f.startsWith('Floyd, Pink/The Wall (1979)/'))).toBe(true);
   });
 
@@ -377,7 +399,7 @@ describe('importing again after Offbeat was stopped halfway', () => {
       const lib = await withOldAlbum();
       const folder = putDownload(lib);
       const before = snapshot(lib);
-      expect(await killedAt(lib.another(), op, n, (dying) => dying.importDownload({ path: folder, albumMbid: DRUBLIC.mbid, quality: 'lossless' }))).toBe(true);
+      expect(await killedAt(lib.another(), op, n, (dying) => dying.importDownload({ path: folder, title: path.basename(folder), albumMbid: DRUBLIC.mbid, quality: 'lossless' }))).toBe(true);
       expect(snapshot(lib)).not.toEqual(before);
       // The next start puts everything back.
       await lib.another().changes.exclusive(async () => undefined);

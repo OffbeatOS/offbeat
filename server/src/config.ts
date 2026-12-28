@@ -11,7 +11,8 @@ export interface Config {
   configDir: string;
   /** Subpath for reverse proxies, normalized to `''` or `/segment` with no trailing slash. */
   baseUrl: string;
-  trustProxy: boolean;
+  /** How many proxies in front of Offbeat to believe about where a request comes from, or false for none. */
+  trustProxy: number | false;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
   /** Session cookie name, for running several instances on one host. */
   sessionCookie: string;
@@ -23,12 +24,18 @@ const booleanish = z
   .enum(['true', 'false', '1', '0', 'yes', 'no', ''])
   .transform((value) => value === 'true' || value === '1' || value === 'yes');
 
+/**
+ * "true" is one proxy. Only as many as there are may be believed: visitors can write addresses in
+ * front of the ones that proxies add, and so get around the limit on wrong passwords.
+ */
+const proxies = z.union([z.string().regex(/^[2-9]$/).transform(Number), booleanish.transform((yes) => (yes ? 1 : (false as const)))]);
+
 const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   HOST: z.string().min(1).default('0.0.0.0'),
   CONFIG_DIR: z.string().min(1).default('./config'),
   BASE_URL: z.string().default(''),
-  TRUST_PROXY: booleanish.default(false),
+  TRUST_PROXY: proxies.default(false),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   SESSION_COOKIE: z
     .string()

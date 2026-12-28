@@ -4,7 +4,11 @@ import { nameKey } from './match.js';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** The details address with the person's key taken out, so two accounts or a proxy do not make it look different. */
-const plainGuid = (guid: string) => guid.replace(/([?&])(apikey|api_key|jackett_apikey|passkey|authkey|torrent_pass|r|i)=[^&]*/gi, '$1').replace(/[?&]+$/, '');
+const plainGuid = (guid: string) =>
+  guid
+    .replace(/([?&])(apikey|api_key|jackett_apikey|passkey|authkey|torrent_pass|r|i)=[^&]*/gi, '$1')
+    // Only a run's own start is tried, or a long one would take forever.
+    .replace(/(?<![?&])[?&]+$/, '');
 
 /** Whether two posts with the same name are one post on Usenet, or one torrent, seen twice. */
 function samePost(a: IndexerPost, b: IndexerPost): boolean {

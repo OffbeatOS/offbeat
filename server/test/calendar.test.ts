@@ -1,6 +1,7 @@
 import type { CalendarFeed, CalendarResponse } from '@offbeat/shared';
 import { eq } from 'drizzle-orm';
 import { Writable } from 'node:stream';
+import { hashPassword } from '../src/auth/password.js';
 import { afterEach, describe, expect, it } from 'vitest';
 import { settings, users } from '../src/db/schema.js';
 import { BOC, GEOGADDI, acquisitionApp } from './acquisition-setup.js';
@@ -88,6 +89,14 @@ describe('the calendar feed', () => {
     const { app, db, call } = await setup();
     const { path } = (await call('POST', '/calendar/feed')).json<CalendarFeed>();
     db.delete(users).where(eq(users.id, 1)).run();
+    expect((await app.inject({ method: 'GET', url: `/${path}` })).statusCode).toBe(404);
+  });
+
+  it('stops when its user gets another password', async () => {
+    const { app, call } = await setup();
+    const { path } = (await call('POST', '/calendar/feed')).json<CalendarFeed>();
+    app.db.update(users).set({ passwordHash: await hashPassword('the old password') }).where(eq(users.id, 1)).run();
+    expect((await call('PUT', '/account/password', { currentPassword: 'the old password', newPassword: 'quite another password' })).statusCode).toBe(204);
     expect((await app.inject({ method: 'GET', url: `/${path}` })).statusCode).toBe(404);
   });
 

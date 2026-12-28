@@ -413,7 +413,7 @@ export class AlbumSearches implements Acquisition {
     try {
       const { nothing } = await this.download(now, releases, reason);
       // An indexer that did not answer may be the one that has it.
-      this.note(id, nothing && [nothing, ...problems.slice(0, 2)].join(' '));
+      this.note(id, nothing && [nothing, ...problems.slice(0, 2).map(withoutPlace)].join(' '));
     } catch (error) {
       // Not the album's fault, so this search should not lengthen its wait.
       if (error instanceof DownloadClientError) this.searched(id, album.searchedAt);
@@ -545,6 +545,9 @@ export class AlbumSearches implements Acquisition {
     });
   }
 }
+
+/** Everybody can read these notes, and where a service runs is only for admins. */
+export const withoutPlace = (sentence: string) => sentence.replace(/ at \S+\.(?=\s|$)/g, '.');
 
 /** Without the message of an indexer or download client that cannot be reached, which can hold its address. */
 function troubleNote(error: unknown): string {

@@ -1,5 +1,5 @@
 import type { CurrentUser } from '@offbeat/shared';
-import { and, eq, lt, ne } from 'drizzle-orm';
+import { and, eq, gt, lt, ne } from 'drizzle-orm';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Db } from '../db/index.js';
 import { sessions, users } from '../db/schema.js';
@@ -62,6 +62,10 @@ export function resolveSession(db: Db, token: string, now = new Date()): Resolve
   }
   return { user: toCurrentUser(row.user), expiresAt: row.expiresAt, refreshed: false };
 }
+
+/** Whether a session still holds, without extending it or counting as use. */
+export const isSignedIn = (db: Db, token: string, now = new Date()): boolean =>
+  !!db.select({ id: sessions.id }).from(sessions).where(and(eq(sessions.id, hashToken(token)), gt(sessions.expiresAt, now))).get();
 
 /** Records that someone used Offbeat, at most every few minutes. */
 export function touchLastSeen(db: Db, user: { id: number; lastSeenAt: Date | null }, now = new Date()) {

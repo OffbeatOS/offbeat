@@ -148,6 +148,26 @@ describe('GET /stream/:trackFileId', () => {
     expect((await get(admin, '/stream/7?transcode=wav')).statusCode).toBe(400);
   });
 
+  it('converts only so many tracks at once for one person, and counts down when they end', async () => {
+    const { app, get, admin } = await setup(audioFile('track.ape'));
+    const children: ReturnType<typeof spawn>[] = [];
+    vi.spyOn(app.transcoder, 'start').mockImplementation(async () => {
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      children.push(child);
+      await new Promise((resolve) => child.once('spawn', resolve));
+      return child;
+    });
+    const going = Array.from({ length: 6 }, () => get(admin, '/stream/7?transcode=mp3'));
+    await vi.waitFor(() => expect(children).toHaveLength(6));
+    expect((await get(admin, '/stream/7?transcode=mp3')).statusCode).toBe(429);
+    for (const child of children.slice()) child.kill();
+    await Promise.allSettled(going);
+    const again = get(admin, '/stream/7?transcode=mp3');
+    await vi.waitFor(() => expect(children).toHaveLength(7));
+    children[6]!.kill();
+    await again;
+  });
+
   it('says plainly when ffmpeg is missing', async () => {
     const { app, get, admin } = await setup(audioFile('track.ape'));
     vi.spyOn(app.transcoder, 'start').mockRejectedValue(new TranscoderUnavailable('ffmpeg could not start: spawn ffmpeg ENOENT'));
