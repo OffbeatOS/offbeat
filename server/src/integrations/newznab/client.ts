@@ -1,6 +1,7 @@
 import type { IndexerCategory } from '@offbeat/shared';
+import type { ReleaseFile } from '../../downloads/release-file.js';
 import { IndexerError, IndexerLimited, type IndexerPost } from '../../indexers/source.js';
-import { unsafeUrl } from '../../notifications/channels.js';
+import { type Fetched, follow } from '../../indexers/torrent-file.js';
 import { USER_AGENT } from '../../version.js';
 import { ResponseTooLarge, fetchBuffered } from '../http.js';
 import { type XmlNode, childrenOf, parseXml, textOf } from './xml.js';
@@ -11,7 +12,6 @@ export class NewznabError extends IndexerError {}
 const TIMEOUT_MS = 30_000;
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_POSTS = 500;
-const MAX_REDIRECTS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long to wait when a limit is hit and the indexer does not say. A burst passes sooner than a daily limit. */
 const BUSY_MS = 10 * 60 * 1000;
@@ -26,15 +26,15 @@ export interface NewznabOptions {
   timeoutMs?: number;
 }
 
-export type NewznabPost = Pick<IndexerPost, 'guid' | 'title' | 'sizeBytes' | 'postedAt' | 'ageDays' | 'downloadUrl'>;
+export type NewznabPost = Pick<IndexerPost, 'guid' | 'title' | 'sizeBytes' | 'postedAt' | 'ageDays' | 'downloadUrl'> & Partial<Pick<IndexerPost, 'seeders' | 'magnetUrl' | 'infoHash'>>;
 
 /** `http(s)://host[:port][/base]`, from whatever was pasted, without `/api` and anything after it. */
-export function normalizeNewznabUrl(raw: string): string {
+export function normalizeNewznabUrl(raw: string, example = 'https://api.indexer.example'): string {
   let url: URL;
   try {
     url = new URL(raw.trim());
   } catch {
-    throw new NewznabError('Enter a full address, for example https://api.indexer.example');
+    throw new NewznabError(`Enter a full address, for example ${example}`);
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new NewznabError('The address must start with http:// or https://');
   return `${url.origin}${url.pathname.replace(/\/+$/, '').replace(/\/api$/i, '')}`;
@@ -46,8 +46,11 @@ export function normalizeNewznabUrl(raw: string): string {
  */
 export class NewznabClient {
   readonly baseUrl: string;
+  /** What the API is called, for messages. */
+  protected readonly api: string = 'Newznab';
+  protected readonly defaultTimeoutMs: number = TIMEOUT_MS;
 
-  constructor(private readonly options: NewznabOptions) {
+  constructor(protected readonly options: NewznabOptions) {
     this.baseUrl = normalizeNewznabUrl(options.url);
   }
 
@@ -68,7 +71,7 @@ export class NewznabClient {
 
   /** The music categories it has, for choosing. */
   async musicCategories(): Promise<IndexerCategory[]> {
-    const caps = await this.api({ t: 'caps' });
+    const caps = await this.ask({ t: 'caps' });
     return childrenOf(childrenOf(caps, 'categories')[0], 'category')
       .flatMap((c) => [c, ...childrenOf(c, 'subcat').map((sub) => ({ attrs: new Map([...sub.attrs, ['parent', c.attrs.get('id') ?? '']]) }))])
       .map(({ attrs }) => ({ id: Number(attrs.get('id')), name: attrs.get('name') ?? '', parent: Number(attrs.get('parent') ?? attrs.get('id')) }))
@@ -76,32 +79,43 @@ export class NewznabClient {
       .map(({ id, name }) => ({ id, name: this.clean(name) }));
   }
 
-  /** The NZB file of a post. */
-  async nzb(post: Pick<IndexerPost, 'downloadUrl'>): Promise<Uint8Array<ArrayBuffer>> {
+  /** The file of a post: an NZB here. */
+  async file(post: Pick<IndexerPost, 'downloadUrl' | 'magnetUrl'>): Promise<ReleaseFile> {
     const { name } = this.options;
     if (!post.downloadUrl) throw new NewznabError(`${name} gave no download for this release`);
-    const response = await this.follow(post.downloadUrl);
-    const body = new Uint8Array(await response.arrayBuffer());
-    const start = Buffer.from(body.subarray(0, 4096)).toString('utf8');
-    const refused = start.match(/<error\b[^>]*>/i)?.[0];
-    this.refuse(response, refused ? (parseXml(refused.replace(/\/?>$/, '/>')) ?? undefined) : undefined, 'download');
-    if (!/<nzb\b/i.test(start)) throw new NewznabError(`${name} did not send an NZB file for this release. Choose another.`);
-    return body;
+    const got = await this.download(post.downloadUrl);
+    if (!('content' in got) || !/<nzb\b/i.test(beginning(got.content))) throw new NewznabError(`${name} did not send an NZB file for this release. Choose another.`);
+    return { kind: 'nzb', content: got.content };
+  }
+
+  /** What an address the indexer gave leads to. Throws when the indexer refuses. */
+  protected async download(address: string): Promise<{ content: Uint8Array<ArrayBuffer> } | { magnet: string }> {
+    const got: Fetched = await follow(
+      address,
+      new URL(this.baseUrl).origin,
+      (url) => this.fetch(url),
+      (why) => new NewznabError(why === 'unsafe' ? `${this.options.name} gave a download address Offbeat cannot use` : `${this.options.name} keeps sending this download to another address`),
+    );
+    if ('magnet' in got) return got;
+    const content = new Uint8Array(await got.response.arrayBuffer());
+    const refused = beginning(content).match(/<error\b[^>]*>/i)?.[0];
+    this.refuse(got.response, refused ? (parseXml(refused.replace(/\/?>$/, '/>')) ?? undefined) : undefined, 'download');
+    return { content };
   }
 
   private async posts(params: Record<string, string>, limit = 100): Promise<NewznabPost[]> {
     const { categories, name } = this.options;
-    const root = await this.api({ t: 'search', ...params, cat: categories.join(','), extended: '1', limit: String(limit), offset: '0' });
-    if (root.name !== 'rss') throw new NewznabError(`${name} answered, but not like a Newznab indexer. Check the address.`);
-    return childrenOf(childrenOf(root, 'channel')[0], 'item').slice(0, MAX_POSTS).flatMap(toPost);
+    const root = await this.ask({ t: 'search', ...params, cat: categories.join(','), extended: '1', limit: String(limit), offset: '0' });
+    if (root.name !== 'rss') throw new NewznabError(`${name} answered, but not like a ${this.api} indexer. Check the address.`);
+    return childrenOf(childrenOf(root, 'channel')[0], 'item').slice(0, MAX_POSTS).flatMap((item) => this.toPost(item));
   }
 
-  private async api(params: Record<string, string>): Promise<XmlNode> {
+  private async ask(params: Record<string, string>): Promise<XmlNode> {
     const { name, apiKey } = this.options;
-    const response = await this.fetch(`${this.baseUrl}/api?${new URLSearchParams({ ...params, o: 'xml', apikey: apiKey })}`);
+    const response = await this.fetch(`${this.baseUrl}/api?${new URLSearchParams({ ...params, o: 'xml', ...(apiKey ? { apikey: apiKey } : {}) })}`);
     const root = parseXml(await response.text());
     this.refuse(response, root?.name === 'error' ? root : undefined, 'search');
-    if (!root) throw new NewznabError(`${name} answered, but not like a Newznab indexer. Check the address.`);
+    if (!root) throw new NewznabError(`${name} answered, but not like a ${this.api} indexer. Check the address.`);
     return root;
   }
 
@@ -127,28 +141,12 @@ export class NewznabClient {
     if (response.status >= 300 && response.status < 400) {
       throw new NewznabError(`${name} sends visitors to another address. Use that one, often the same with https:// or api. in front.`);
     }
-    if (response.status === 404 && what === 'search') throw new NewznabError(`${name} has no Newznab API at that address`);
+    if (response.status === 404 && what === 'search') throw new NewznabError(`${name} has no ${this.api} API at that address`);
     throw new NewznabError(`${name} returned an error (HTTP ${response.status})`);
   }
 
-  /** Fetches a file, which can be on another server than the indexer. */
-  private async follow(address: string): Promise<Response> {
-    const { name } = this.options;
-    let next = address;
-    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-      const sameServer = URL.canParse(next) && new URL(next).origin === new URL(this.baseUrl).origin;
-      // The indexer chose this address, so it must not lead Offbeat to a cloud metadata service.
-      if (!sameServer && (await unsafeUrl(next))) throw new NewznabError(`${name} gave a download address Offbeat cannot use`);
-      const response = await this.fetch(next);
-      const location = response.headers.get('location');
-      if (response.status < 300 || response.status >= 400 || !location || !URL.canParse(location, next)) return response;
-      next = new URL(location, next).href;
-    }
-    throw new NewznabError(`${name} keeps sending this download to another address`);
-  }
-
   private async fetch(url: string): Promise<Response> {
-    const { name, timeoutMs = TIMEOUT_MS } = this.options;
+    const { name, timeoutMs = this.defaultTimeoutMs } = this.options;
     try {
       return await fetchBuffered(url, { headers: { 'User-Agent': USER_AGENT }, timeoutMs, maxBytes: MAX_BYTES, redirect: 'manual' });
     } catch (error) {
@@ -165,34 +163,40 @@ export class NewznabClient {
   private clean(text: string): string {
     const { apiKey } = this.options;
     return (apiKey ? text.replaceAll(apiKey, '(key)') : text)
-      .replace(/https?:\/\/\S+/gi, '(address)')
+      .replace(/(?:https?:\/\/|magnet:)\S+/gi, '(address)')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 200);
   }
+
+  protected toPost(item: XmlNode): NewznabPost[] {
+    const title = textOf(item, 'title');
+    if (!title) return [];
+    const extra = attributesOf(item);
+    const enclosure = childrenOf(item, 'enclosure')[0]?.attrs;
+    const link = enclosure?.get('url') || textOf(item, 'link') || null;
+    const size = Number(extra.get('size') || enclosure?.get('length') || 0);
+    // The date on Usenet says how old it is; the item's own is when the indexer listed it.
+    const dates = [extra.get('usenetdate'), textOf(item, 'pubdate')].map((d) => Date.parse(d ?? '')).filter((d) => !Number.isNaN(d));
+    const postedAt = dates[0] ?? null;
+    return [
+      {
+        guid: textOf(item, 'guid') || extra.get('guid') || title,
+        title,
+        sizeBytes: size > 0 ? size : null,
+        postedAt,
+        ageDays: postedAt === null ? null : Math.max(0, Math.floor((Date.now() - postedAt) / DAY_MS)),
+        downloadUrl: link,
+      },
+    ];
+  }
 }
 
-function toPost(item: XmlNode): NewznabPost[] {
-  const title = textOf(item, 'title');
-  if (!title) return [];
-  const extra = new Map(childrenOf(item, 'attr').map((a) => [a.attrs.get('name')?.toLowerCase() ?? '', a.attrs.get('value') ?? '']));
-  const enclosure = childrenOf(item, 'enclosure')[0]?.attrs;
-  const link = enclosure?.get('url') || textOf(item, 'link') || null;
-  const size = Number(extra.get('size') || enclosure?.get('length') || 0);
-  // The date on Usenet says how old it is; the item's own is when the indexer listed it.
-  const dates = [extra.get('usenetdate'), textOf(item, 'pubdate')].map((d) => Date.parse(d ?? '')).filter((d) => !Number.isNaN(d));
-  const postedAt = dates[0] ?? null;
-  return [
-    {
-      guid: textOf(item, 'guid') || extra.get('guid') || title,
-      title,
-      sizeBytes: size > 0 ? size : null,
-      postedAt,
-      ageDays: postedAt === null ? null : Math.max(0, Math.floor((Date.now() - postedAt) / DAY_MS)),
-      downloadUrl: link,
-    },
-  ];
-}
+/** The extra facts of a post: `<newznab:attr name="" value="">`, or `torznab:attr`. */
+export const attributesOf = (item: XmlNode): Map<string, string> =>
+  new Map(childrenOf(item, 'attr').map((a) => [a.attrs.get('name')?.toLowerCase() ?? '', a.attrs.get('value') ?? '']));
+
+const beginning = (content: Uint8Array) => Buffer.from(content.subarray(0, 4096)).toString('utf8');
 
 /** Seconds, or a date. */
 function retryAfter(header: string | null): number | null {

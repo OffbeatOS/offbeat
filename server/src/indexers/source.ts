@@ -34,9 +34,13 @@ export interface IndexerPost {
   seeders: number | null;
   /** Can hold the user's key: never log it or send it to the browser. */
   downloadUrl: string | null;
+  /** Torrents: a magnet link, or an address that leads to one. As private as `downloadUrl`. */
+  magnetUrl?: string | null;
+  /** Torrents: what the torrent is known by everywhere, in lower case. */
+  infoHash?: string | null;
 }
 
-/** Somewhere to look for music: Prowlarr, or an indexer added in Offbeat. */
+/** Somewhere to look for music: Prowlarr, or an indexer added in Offbeat, for Usenet or torrents. */
 export interface IndexerSource {
   readonly key: string;
   readonly name: string;

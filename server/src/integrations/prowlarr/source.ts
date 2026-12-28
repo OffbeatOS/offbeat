@@ -21,8 +21,8 @@ export class ProwlarrSource implements IndexerSource {
     return this.search('');
   }
 
-  async file(post: IndexerPost): Promise<ReleaseFile> {
-    return { kind: 'nzb', content: await this.client.nzb(post) };
+  file(post: IndexerPost): Promise<ReleaseFile> {
+    return this.client.file(post);
   }
 }
 
@@ -44,6 +44,7 @@ function toPost(release: ProwlarrRelease): IndexerPost[] {
       ageDays: release.age ?? null,
       seeders: protocol === 'torrent' ? (release.seeders ?? null) : null,
       downloadUrl: release.downloadUrl ?? null,
+      ...(protocol === 'torrent' ? { magnetUrl: release.magnetUrl ?? null, infoHash: release.infoHash?.toLowerCase() || null } : {}),
     },
   ];
 }

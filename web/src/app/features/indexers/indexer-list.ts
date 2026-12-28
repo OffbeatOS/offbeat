@@ -157,7 +157,7 @@ export class IndexerList implements OnInit {
   }
 
   protected facts(indexer: IndexerView): string {
-    return [indexer.enabled ? '' : 'Off', new URL(indexer.url).host, `key ending in ${indexer.keyEnding}`, `priority ${indexer.priority}`].filter(Boolean).join(', ');
+    return [indexer.enabled ? '' : 'Off', indexer.kind === 'torznab' ? 'Torrents' : '', new URL(indexer.url).host, indexer.keyEnding ? `key ending in ${indexer.keyEnding}` : 'no key', `priority ${indexer.priority}`].filter(Boolean).join(', ');
   }
 
   protected pauseLine({ until, reason }: { until: string; reason: string }): string {

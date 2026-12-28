@@ -10,6 +10,8 @@ export async function startFakeProwlarr(port = 0) {
     keys: [] as string[],
     /** What the indexer hands over for a download. */
     nzb: '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>',
+    /** Sends downloads on to another address, as for torrents that only have a magnet link. */
+    redirect: null as string | null,
     downloads: [] as string[],
     /** What a search answers with; a number is an HTTP error. */
     results: (() => []) as (query: string) => object[] | number,
@@ -21,6 +23,7 @@ export async function startFakeProwlarr(port = 0) {
     // As in Prowlarr, a download carries the key in its address.
     if (url.pathname === '/1/download' && url.searchParams.get('apikey') === PROWLARR_KEY) {
       state.downloads.push(url.searchParams.get('file') ?? '');
+      if (state.redirect) return void res.writeHead(301, { location: state.redirect }).end();
       return void res.writeHead(200, { 'content-type': 'application/x-nzb' }).end(state.nzb);
     }
     state.keys.push(String(req.headers['x-api-key']));

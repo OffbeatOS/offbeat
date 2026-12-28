@@ -8,10 +8,11 @@ const KEY = 'indexers';
 
 const storedIndexerSchema = z.object({
   id: z.string(),
-  /** The API it speaks. Torznab can become a second one. */
-  kind: z.enum(['newznab']),
+  /** The API it speaks: Newznab for Usenet, Torznab for torrents. */
+  kind: z.enum(['newznab', 'torznab']),
   name: z.string(),
   url: z.string(),
+  /** Empty for a Torznab service that needs none. */
   apiKey: z.string(),
   categories: z.array(z.number()),
   enabled: z.boolean(),
@@ -24,6 +25,7 @@ export const loadIndexers = (store: SettingsStore): StoredIndexer[] => store.get
 export const saveIndexers = (store: SettingsStore, value: StoredIndexer[]) => store.set(KEY, value, { encrypted: true });
 
 export const newIndexerId = () => randomBytes(6).toString('hex');
+/** The same for both kinds: ids are never used twice. */
 export const sourceKey = (id: string) => `newznab:${id}`;
 
 export function toIndexerView({ apiKey, ...indexer }: StoredIndexer, pause: Pause | null): IndexerView {

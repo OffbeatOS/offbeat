@@ -1,6 +1,7 @@
-import { ChangeDetectionStrategy, Component, type OnInit, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, type OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import type { IndexerRequest, IndexerTestRequest, IndexerTestResult, IndexerView, IndexersView } from '@offbeat/shared';
+import type { IndexerKind, IndexerRequest, IndexerTestRequest, IndexerTestResult, IndexerView, IndexersView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { FormField } from '../../shared/form-field/form-field';
 import { Icon } from '../../shared/icon/icon';
@@ -58,20 +59,30 @@ function categoriesFrom(text: string): number[] | null {
   `,
   template: `
     <form [formGroup]="form" (ngSubmit)="save()" novalidate>
+      @if (!indexer()) {
+        <ob-field label="Type" hint="Newznab is for Usenet, Torznab for torrents. Jackett and Prowlarr have a Torznab address for each torrent site">
+          <span class="select">
+            <select class="input" formControlName="kind">
+              <option value="newznab">Newznab (Usenet)</option>
+              <option value="torznab">Torznab (torrents)</option>
+            </select>
+          </span>
+        </ob-field>
+      }
       <ob-field label="Name">
         <input class="input" formControlName="name" autocomplete="off" maxlength="60" />
       </ob-field>
-      <ob-field label="URL" hint="The address of its Newznab API, for example https://api.indexer.example">
+      <ob-field label="URL" [hint]="torrents() ? TORZNAB_URL : 'The address of its Newznab API, for example https://api.indexer.example'">
         <input class="input" formControlName="url" autocomplete="off" spellcheck="false" />
       </ob-field>
-      <ob-field label="API Key" hint="Usually on your profile page at the indexer">
+      <ob-field label="API Key" [hint]="torrents() ? 'The key of Jackett or Prowlarr. Leave empty if the address needs none' : 'Usually on your profile page at the indexer'">
         <input
           class="input"
           type="password"
           formControlName="apiKey"
           autocomplete="off"
           spellcheck="false"
-          [placeholder]="indexer() ? 'Leave empty to keep the saved key' : ''"
+          [placeholder]="indexer()?.keyEnding ? 'Leave empty to keep the saved key' : ''"
         />
       </ob-field>
       <div class="pair">
@@ -109,7 +120,9 @@ export class IndexerForm implements OnInit {
   protected readonly busy = signal<'save' | 'test' | null>(null);
   protected readonly error = signal('');
   protected readonly tested = signal<IndexerTestResult | null>(null);
+  protected readonly TORZNAB_URL = 'Its Torznab feed, for example http://jackett:9117/api/v2.0/indexers/name/results/torznab or http://prowlarr:9696/1';
   protected readonly form = inject(FormBuilder).nonNullable.group({
+    kind: ['newznab' as IndexerKind],
     name: ['', Validators.required],
     url: ['', Validators.required],
     apiKey: [''],
@@ -117,11 +130,14 @@ export class IndexerForm implements OnInit {
     priority: [25, [Validators.required, Validators.min(1), Validators.max(50)]],
   });
 
+  private readonly kind = toSignal(this.form.controls.kind.valueChanges, { initialValue: 'newznab' as IndexerKind });
+  protected readonly torrents = computed(() => (this.indexer()?.kind ?? this.kind()) === 'torznab');
+
   ngOnInit() {
     const indexer = this.indexer();
     if (!indexer) return;
-    const { name, url, categories, priority } = indexer;
-    this.form.reset({ name, url, apiKey: '', categories: categories.join(', '), priority });
+    const { kind, name, url, categories, priority } = indexer;
+    this.form.reset({ kind, name, url, apiKey: '', categories: categories.join(', '), priority });
   }
 
   protected describe({ hasPosts, categories }: IndexerTestResult): string {
@@ -146,7 +162,7 @@ export class IndexerForm implements OnInit {
 
   private async run(kind: 'save' | 'test', action: (body: IndexerRequest) => Promise<void>) {
     if (this.form.invalid || this.busy()) return;
-    const { name, url, apiKey, categories: text, priority } = this.form.getRawValue();
+    const { kind: type, name, url, apiKey, categories: text, priority } = this.form.getRawValue();
     this.error.set('');
     this.tested.set(null);
     const categories = categoriesFrom(text);
@@ -157,6 +173,7 @@ export class IndexerForm implements OnInit {
     this.busy.set(kind);
     try {
       await action({
+        ...(this.indexer() ? {} : { kind: type }),
         name: name.trim(),
         url: url.trim(),
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
