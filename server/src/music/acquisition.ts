@@ -8,6 +8,7 @@ import { downloads as downloadRows, musicAlbums, musicArtists, releaseBlocklist 
 import type { Download, Downloads } from '../downloads/downloads.js';
 import type { Finder } from '../finder/finder.js';
 import { IndexerError } from '../indexers/source.js';
+import { recordJob } from '../library/jobs.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
 import { DownloadClientError, DownloadRefused } from '../downloads/client.js';
 import type { SettingsStore } from '../settings/store.js';
@@ -350,6 +351,7 @@ export class AlbumSearches implements Acquisition {
       let asked = false;
       try {
         asked = await this.searchOne(id, reason);
+        if (asked) recordJob(this.db, 'album-searches', null);
         this.hadItsTurn(id);
       } catch (error) {
         // While something is down it keeps its place; an album that fails by itself would hold up the rest.
@@ -452,6 +454,7 @@ export class AlbumSearches implements Acquisition {
   /** Answers with whether something is down that every other album needs too. */
   private trouble(id: number, error: unknown): boolean {
     const note = troubleNote(error);
+    recordJob(this.db, 'album-searches', note);
     this.note(id, note);
     if (error instanceof IndexerError || error instanceof DownloadClientError) {
       // Whoever asked for the others would otherwise never hear that nothing happened.

@@ -74,6 +74,7 @@ const ANY_SIGNED_IN = new Set([
   'GET /albums/:mbid',
   'GET /library',
   'GET /wanted',
+  'GET /about',
   'GET /calendar',
   'GET /calendar/feed',
   'POST /calendar/feed',

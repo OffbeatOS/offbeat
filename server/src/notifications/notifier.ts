@@ -11,6 +11,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import { deliveries, musicAlbums, musicArtists } from '../db/schema.js';
+import { recordJob } from '../library/jobs.js';
 import { type DownloadEvent, sentences } from '../downloads/downloads.js';
 import { releaseTime } from '../music/pick.js';
 import type { SettingsStore } from '../settings/store.js';
@@ -113,6 +114,7 @@ export class Notifier {
       const check = () => {
         try {
           this.checkNewReleases();
+          recordJob(this.db, 'release-check', null);
         } catch (error) {
           this.log.warn({ err: error }, 'Could not check for new releases');
         }

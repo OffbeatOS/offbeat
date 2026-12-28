@@ -304,6 +304,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /albums/:mbid`, `POST /albums/:mbid` (add), `PATCH /albums/:mbid` (monitoring), `POST /albums/:mbid/search`
 - `GET /wanted?kind=missing|upgrade&q=&sort=&offset=&limit=`, `POST /wanted/search` (some albums, or all that match) and `DELETE /wanted/search` (add albums permission), `POST /wanted/unmonitor` (change monitoring permission)
 - `GET /profiles` (change monitoring permission), `POST /profiles`, `PUT` and `DELETE /profiles/:id` (admins); `PATCH /artists/:mbid` and `PATCH /artists` (several) take `profileId`
+- `GET /about` (the version for everyone; database, disks, ffmpeg, and scheduled jobs for admins). Jobs note their last run and result in the `jobs` table through `library/jobs.ts`, without addresses
 - `GET /calendar`; `GET`, `POST`, and `DELETE /calendar/feed` (each user's own feed address); `GET /calendar/feed/:token.ics` (public: the secret in the address is the key. It is stored encrypted, compared in constant time, and never logged by Offbeat. A reverse proxy that asks for a sign-in keeps calendar apps out unless this path is let through, and may write the address to its own log)
 - `GET /activity`, `POST /activity/:id/retry`, `DELETE /activity/:id` (cancel or dismiss a download, with `deleteFiles` to take a blocked one's files along), `POST /activity/:id/import` (import a blocked download anyway, admins only)
 - `GET /events` (Server-Sent Events: `activity` snapshots and `add-result`)
