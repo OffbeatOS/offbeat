@@ -1,5 +1,4 @@
 import type {
-  ActivityItem,
   ChannelKind,
   Delivery,
   DeliveryResult,
@@ -7,12 +6,13 @@ import type {
   WebhookPayload,
 } from '@offbeat/shared';
 import { NOTIFICATION_EVENTS } from '@offbeat/shared';
-import { desc, eq, lt } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, lte } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
-import { deliveries } from '../db/schema.js';
-import type { LidarrCalendarAlbum, LidarrClient, LidarrHistoryItem } from '../integrations/lidarr/client.js';
+import { deliveries, musicAlbums, musicArtists } from '../db/schema.js';
+import { type DownloadEvent, sentences } from '../downloads/downloads.js';
+import { releaseTime } from '../music/pick.js';
 import type { SettingsStore } from '../settings/store.js';
 import { type Message, PermanentError, RetryableError, sendDiscord, sendWebhook } from './channels.js';
 
@@ -41,25 +41,25 @@ export const notificationSettingsSchema = z.object({
 export type NotificationSettings = z.infer<typeof notificationSettingsSchema>;
 
 const stateSchema = z.object({
-  /** The newest Lidarr history entry already considered; null until the first look (which only records it). */
-  lastHistoryId: z.number().nullable().default(null),
-  /** Calendar albums already seen; null until the first check (which only records them). */
-  knownReleases: z.array(z.number()).nullable().default(null),
+  /** Release groups that are recent or due and were already seen; null until the first check (which only records them). */
+  knownAlbums: z.array(z.string()).nullable().default(null),
 });
 
 export interface NotifierOptions {
   /** Waits before each retry of a failed send. */
   retryDelaysMs?: number[];
-  /** How often to look at Lidarr's calendar for new releases; null turns it off (tests). */
+  /** How often to look for new releases; null turns it off (tests). */
   releaseCheckMs?: number | null;
 }
 
 const DEFAULT_RETRIES_MS = [30_000, 120_000, 600_000];
 const RELEASE_CHECK_MS = 15 * 60_000;
-/** History older than this is not news (for example after Offbeat was down for a day). */
-const HISTORY_MAX_AGE_MS = 6 * 3600_000;
-/** An artist's albums only count as new releases after its first day in Lidarr. */
-const NEW_ARTIST_GRACE_MS = 24 * 3600_000;
+const DAY_MS = 24 * 3600_000;
+/** Albums that came out this recently, or are due this soon, can be news. */
+const RECENT_MS = 7 * DAY_MS;
+const AHEAD_MS = 90 * DAY_MS;
+/** An artist's albums only count as new releases after its first day in the library. */
+const NEW_ARTIST_GRACE_MS = DAY_MS;
 const KEEP_DELIVERIES = 200;
 
 const TITLES: Record<NotificationEvent | 'test', string> = {
@@ -79,25 +79,21 @@ interface Subject {
 }
 
 /**
- * Tells Discord and generic webhooks about downloads and releases. Sources:
- * Lidarr's history (album imported, download failed; one message per album
- * download, however many tracks), Activity (an import newly blocked or
- * stuck), and Lidarr's calendar (a monitored artist's album appearing that
- * was not there before). Sending never blocks anything else: it runs in the
+ * Tells Discord and generic webhooks about downloads (imported, failed, or
+ * blocked, one message each) and about releases (a monitored artist's album
+ * appearing that was not there before). Sending never blocks anything else: it runs in the
  * background, retries a few times, and records every attempt.
  */
 export class Notifier {
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   /** One send at a time per channel, so a burst does not trip Discord's rate limit. */
   private readonly lanes = new Map<ChannelKind, Promise<void>>();
-  private attentionSeen: Set<string> | null = null;
   private releaseTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly db: Db,
     private readonly settings: SettingsStore,
     private readonly log: FastifyBaseLogger,
-    private readonly lidarr: () => LidarrClient | null,
     private readonly options: NotifierOptions = {},
   ) {}
 
@@ -114,8 +110,15 @@ export class Notifier {
     }
     const every = this.options.releaseCheckMs === undefined ? RELEASE_CHECK_MS : this.options.releaseCheckMs;
     if (every) {
-      void this.checkNewReleases().catch(() => undefined);
-      this.releaseTimer = setInterval(() => void this.checkNewReleases().catch(() => undefined), every);
+      const check = () => {
+        try {
+          this.checkNewReleases();
+        } catch (error) {
+          this.log.warn({ err: error }, 'Could not check for new releases');
+        }
+      };
+      check();
+      this.releaseTimer = setInterval(check, every);
       this.releaseTimer.unref();
     }
   }
@@ -135,7 +138,7 @@ export class Notifier {
   }
 
   private state() {
-    return this.settings.get(STATE, stateSchema) ?? { lastHistoryId: null, knownReleases: null };
+    return this.settings.get(STATE, stateSchema) ?? { knownAlbums: null };
   }
 
   private setState(change: Partial<z.infer<typeof stateSchema>>) {
@@ -144,79 +147,49 @@ export class Notifier {
 
   // Sources --------------------------------------------------------------------
 
-  /** New Lidarr history since the last look: imported and failed downloads, one message per album. */
-  noticeHistory(records: LidarrHistoryItem[], now = Date.now()) {
-    if (!records.length) return;
-    const newest = Math.max(...records.map((r) => r.id));
-    const { lastHistoryId } = this.state();
-    if (lastHistoryId === null) {
-      this.setState({ lastHistoryId: newest }); // the first look only records where things stand
-      return;
-    }
-    if (newest <= lastHistoryId) return;
-    this.setState({ lastHistoryId: newest });
-
-    const groups = new Map<string, LidarrHistoryItem>();
-    for (const r of records) {
-      if (r.id <= lastHistoryId || now - Date.parse(r.date) > HISTORY_MAX_AGE_MS) continue;
-      if (r.eventType !== 'downloadImported' && r.eventType !== 'downloadFailed') continue;
-      // Several entries for one download (or album) are one message.
-      const key = `${r.eventType}:${r.downloadId ?? `album-${r.albumId ?? r.id}`}`;
-      if (!groups.has(key)) groups.set(key, r);
-    }
-    // Oldest first, as they happened.
-    for (const r of [...groups.values()].sort((a, b) => a.id - b.id)) {
-      const subject: Subject = {
-        artist: r.artist ? { mbid: r.artist.foreignArtistId, name: r.artist.artistName } : null,
-        album: r.album ? { mbid: r.album.foreignAlbumId, title: r.album.title } : { mbid: null, title: r.sourceTitle ?? 'An album' },
-      };
-      if (r.eventType === 'downloadImported') this.notify('album-imported', subject);
-      else this.notify('download-failed', { ...subject, reason: typeof r.data?.['message'] === 'string' ? r.data['message'] : null });
-    }
-  }
-
-  /** Activity's Needs Attention: an import newly blocked or stuck. The first look only records what is there. */
-  noticeAttention(items: ActivityItem[]) {
-    const blocked = items.filter((i) => i.state === 'import-blocked' || i.state === 'import-stuck');
-    if (this.attentionSeen === null) {
-      this.attentionSeen = new Set(blocked.map((i) => i.id));
-      return;
-    }
-    for (const item of blocked) {
-      if (this.attentionSeen.has(item.id)) continue;
-      this.attentionSeen.add(item.id);
-      this.notify('import-blocked', {
-        artist: item.artistName ? { mbid: item.artistMbid, name: item.artistName } : null,
-        album: { mbid: item.albumMbid, title: item.albumTitle },
-        reason: item.reason,
-      });
-    }
+  /** A download was imported, failed, or could not be imported. Each comes in once. */
+  noticeDownload(event: DownloadEvent) {
+    if (event.type === 'changed') return;
+    const { download } = event;
+    const subject: Subject = {
+      artist: { mbid: download.artistMbid, name: download.artistName },
+      album: { mbid: download.albumMbid, title: download.albumTitle },
+    };
+    if (event.type === 'imported') this.notify('album-imported', subject);
+    else if (event.type === 'failed') this.notify('download-failed', { ...subject, reason: event.reason });
+    else this.notify('import-blocked', { ...subject, reason: sentences(event.reasons) });
   }
 
   /**
-   * New releases: Lidarr adds albums to monitored artists when it refreshes
-   * their metadata. Its calendar (released in the last week, or due in the
-   * next 90 days) is checked every 15 minutes; an album that appears there
-   * for a monitored artist, and was not there before, is news. The first
-   * check only records what is there, and an artist's albums do not count
-   * during its first day in Lidarr, so adding an artist sends nothing.
+   * New releases: artists get albums when their metadata is refreshed. Albums that came out in
+   * the last week, or are due in the next 90 days, are looked at every 15 minutes; one that was
+   * not there before is news when its artist is monitored. The first check only records what is
+   * there, and an artist's albums do not count during its first day in the library, so neither
+   * a first start nor adding an artist sends a flood.
    */
-  async checkNewReleases(now = new Date()) {
-    const client = this.lidarr();
-    if (!client) return;
-    const albums = await client.calendar(new Date(now.getTime() - 7 * 86_400_000), new Date(now.getTime() + 90 * 86_400_000));
-    const { knownReleases } = this.state();
-    this.setState({ knownReleases: albums.map((a) => a.id) });
-    if (knownReleases === null) return;
-    const known = new Set(knownReleases);
-    for (const album of albums) {
-      if (known.has(album.id) || !album.artist?.monitored) continue;
-      const added = album.artist.added ? Date.parse(album.artist.added) : 0;
-      if (now.getTime() - added < NEW_ARTIST_GRACE_MS) continue;
+  checkNewReleases(now = new Date()) {
+    const from = new Date(now.getTime() - RECENT_MS);
+    const until = new Date(now.getTime() + AHEAD_MS).toISOString().slice(0, 10);
+    const albums = this.db
+      .select({ album: musicAlbums, artist: musicArtists })
+      .from(musicAlbums)
+      .innerJoin(musicArtists, eq(musicAlbums.artistId, musicArtists.id))
+      // As text, "2026" and "2026-05" sort before every day in them, so those are checked again below.
+      .where(and(gte(musicAlbums.releaseDate, from.toISOString().slice(0, 4)), lte(musicAlbums.releaseDate, until)))
+      .orderBy(musicAlbums.releaseDate)
+      .all()
+      .filter(({ album }) => releaseEnd(album.releaseDate!) > from.getTime());
+    const { knownAlbums } = this.state();
+    this.setState({ knownAlbums: albums.map(({ album }) => album.mbid) });
+    if (knownAlbums === null) return;
+    const known = new Set(knownAlbums);
+    for (const { album, artist } of albums) {
+      if (known.has(album.mbid) || !artist.monitored) continue;
+      if (now.getTime() - artist.addedAt.getTime() < NEW_ARTIST_GRACE_MS) continue;
       this.notify('new-release', {
-        artist: { mbid: album.artist.foreignArtistId, name: album.artist.artistName },
-        album: { mbid: album.foreignAlbumId, title: album.title },
-        message: `${album.title} by ${album.artist.artistName}, ${releaseWhen(album, now)}`,
+        artist: { mbid: artist.mbid, name: artist.name },
+        album: { mbid: album.mbid, title: album.title },
+        message: `${album.title} by ${artist.name}, ${releaseWhen(album.releaseDate!, now)}`,
       });
     }
   }
@@ -364,9 +337,26 @@ export class Notifier {
   }
 }
 
-function releaseWhen(album: LidarrCalendarAlbum, now: Date): string {
-  if (!album.releaseDate) return 'coming soon';
-  const date = new Date(album.releaseDate);
-  const day = date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-  return date.getTime() <= now.getTime() ? `out ${day}` : `due ${day}`;
+/** When a release date is over: the end of its day, month, or year, whichever it names. */
+function releaseEnd(date: string): number {
+  const start = releaseTime(date);
+  if (start === null) return 0;
+  const end = new Date(start);
+  if (date.length === 4) end.setUTCFullYear(end.getUTCFullYear() + 1);
+  else if (date.length === 7) end.setUTCMonth(end.getUTCMonth() + 1);
+  else end.setUTCDate(end.getUTCDate() + 1);
+  return end.getTime();
+}
+
+function releaseWhen(date: string, now: Date): string {
+  const day = new Date(date).toLocaleDateString('en-US', {
+    // Only as exact as MusicBrainz is.
+    ...(date.length > 7 ? { day: 'numeric' } : {}),
+    ...(date.length > 4 ? { month: 'long' } : {}),
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+  // Without a day, it is only surely out once that month or year is over.
+  const out = date.length > 7 ? Date.parse(date) <= now.getTime() : releaseEnd(date) <= now.getTime();
+  return `${out ? 'out' : 'due'} ${day}`;
 }
