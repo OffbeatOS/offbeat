@@ -76,8 +76,17 @@ Offbeat does the whole job itself: add, search, download, import, rename, and up
 - [x] Importing: match what was downloaded, name it, and move it into the library. Nothing is overwritten or deleted without going to a recycle folder
 - [x] Automatic searches for new releases and missing albums, another try after a failure, and quality upgrades
 - [x] Setup without Lidarr: choose a music folder, and optionally connect Prowlarr and SABnzbd
-- [ ] NZBGet as a download client
-- [ ] Torrent clients
+- [x] Indexers added directly in Offbeat (Newznab), with Prowlarr optional, and a check for new posts every 15 minutes
+- [x] Several download clients at once, with fallback, and NZBGet beside SABnzbd
+- [x] Wanted page with paced searches, and the reason when a search downloads nothing
+- [x] Calendar of releases, with an iCal address for calendar apps
+- [x] Quality profiles per artist, and editing several artists at once
+- [x] Managing files: remove, rename with a preview, import by hand, choose an edition, and a recycle folder. Every change can be undone if it is cut short
+- [x] About page: version, disk space, ffmpeg, and scheduled work
+- [ ] Writing tags to files
+- [ ] Torrent clients and Torznab indexers
+- [ ] Custom scoring of releases
+- [ ] Import lists
 
 ## Phase 6: Subsonic
 
@@ -105,9 +114,8 @@ Ideas for after Phase 6, roughly grouped. Not scheduled or committed.
 - **Artist news:** optional RSS feeds matched against library and recommended artists, shown in the Inbox
 - **Synced playlists:** playlists that stay in sync with Spotify, Last.fm or ListenBrainz, beyond one-time imports
 - **Profile:** favorites and listening history
-- **Wanted view:** missing albums and pending quality upgrades, in Activity
 - **Theming:** light mode and alternate color palettes
-- **Admin tools:** storage health checks, a scheduled tasks page, and a server-wide date format
+- **Admin tools:** a server-wide date format
 - **More playback destinations:** Plex and Jellyfin, including per-user Plex accounts
 - **More listening history sources:** Koito, plus scrobbling from Offbeat's own player
 - **Authentication:** native OpenID Connect login, and group-based roles for proxy auth
@@ -121,7 +129,7 @@ Ideas for after Phase 6, roughly grouped. Not scheduled or committed.
 
 ## Non-goals
 
-- **Replacing Prowlarr or download clients.** Indexers stay in Prowlarr, and downloading stays in clients such as SABnzbd.
+- **Being a download client.** Downloading stays in programs such as SABnzbd and NZBGet.
 - **Downloading from streaming services.** No integrations that pull audio from streaming platforms against their terms.
 
 Have an opinion? Start a thread in [Discussions](https://github.com/OffbeatOS/offbeat/discussions).
