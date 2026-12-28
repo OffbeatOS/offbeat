@@ -23,6 +23,10 @@ export interface LibraryOptions {
   naming: string;
   /** Where replaced files are moved. Null means `.offbeat-recycle` in their root folder. */
   recycleFolder: string | null;
+  /** Write what the library knows into the tags of files that are imported. Files in the library already are never touched by it. */
+  writeTags: boolean;
+  /** With `writeTags`, also add a cover to files without a picture. */
+  writeCovers: boolean;
 }
 
 export interface RootFolderView {

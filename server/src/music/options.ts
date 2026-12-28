@@ -15,6 +15,8 @@ const fields = {
   upgradeUntil: quality.nullable(),
   naming: z.string().min(1).max(300),
   recycleFolder: z.string().nullable(),
+  writeTags: z.boolean(),
+  writeCovers: z.boolean(),
 };
 
 export const libraryOptionsSchema = z.object({
@@ -26,6 +28,8 @@ export const libraryOptionsSchema = z.object({
   upgradeUntil: fields.upgradeUntil.default('lossless'),
   naming: fields.naming.default(DEFAULT_NAMING),
   recycleFolder: fields.recycleFolder.default(null),
+  writeTags: fields.writeTags.default(false),
+  writeCovers: fields.writeCovers.default(true),
 });
 /** A change to some of the options. It has no defaults, so what is left out stays as it was. */
 export const libraryOptionsChangeSchema = z.object(fields).partial();

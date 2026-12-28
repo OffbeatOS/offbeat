@@ -1,4 +1,4 @@
-import type { AlbumEditionView, AlbumFile, ArtistFolderView, ImportAlbum, ImportFolders, ImportLook, ManualImportResult, RecycleView, RemovalPreview, RenamePlan, RenameResult } from '@offbeat/shared';
+import type { AlbumEditionView, AlbumFile, ArtistFolderView, FileJobView, ImportAlbum, ImportFolders, ImportLook, ManualImportResult, MovePlan, RecycleView, RemovalPreview, RenamePlan, RenameResult, TagPlan } from '@offbeat/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import path from 'node:path';
@@ -23,7 +23,8 @@ import { HttpError, parse } from './errors.js';
 
 const mbidParams = z.object({ mbid: z.string().regex(MBID).transform((m) => m.toLowerCase()) });
 const removeBody = z.object({ withFiles: z.boolean() });
-const renameBody = z.object({ token: z.string().length(64) });
+const token = z.string().length(64);
+const renameBody = z.object({ token });
 const mbid = z.string().regex(MBID).transform((m) => m.toLowerCase());
 const filePath = z.string().min(1).max(4096);
 const importSource = z.union([z.strictObject({ downloadId: z.number().int().positive() }), z.strictObject({ path: filePath })]);
@@ -49,6 +50,11 @@ const importBody = z.object({
 const emptyBody = z.object({ files: z.number().int(), bytes: z.number().int() });
 const editionBody = z.object({ releaseMbid: mbid });
 const folderBody = z.object({ rootFolderId: z.number().int().positive() });
+const choice = z.enum(['true', 'false']).default('false').transform((value) => value === 'true');
+const tagsQuery = z.object({ cover: choice, clear: choice });
+const tagsBody = z.object({ token, cover: z.boolean(), clear: z.boolean() });
+const moveQuery = z.object({ to: z.coerce.number().int().positive() });
+const moveBody = z.object({ rootFolderId: z.number().int().positive(), token });
 /** Some albums have hundreds of editions. */
 const MAX_EDITIONS = 100;
 const filesBody = z.object({ ids: z.array(z.number().int().positive()).min(1).max(1000) });
@@ -147,6 +153,17 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
     });
   }
 
+  // Tags ----------------------------------------------------------------------
+
+  for (const [kind, targetOf] of [['artists', artistTarget], ['albums', albumTarget]] as const) {
+    app.get(`/manage/${kind}/:mbid/tags`, admin, async (request): Promise<TagPlan> => store.tagger.preview(targetOf(request.params), parse(tagsQuery, request.query)));
+    app.post(`/manage/${kind}/:mbid/tags`, admin, async (request): Promise<FileJobView> => {
+      const target = targetOf(request.params);
+      const { token, ...choices } = parse(tagsBody, request.body);
+      return changing(async () => ({ job: store.jobs.start('tags', (target.album ?? target.artist).mbid, (progress) => store.tagger.write(target, token, choices, progress)) }));
+    });
+  }
+
   // Files -----------------------------------------------------------------------
 
   app.get('/manage/albums/:mbid/files', mayDelete, async (request): Promise<AlbumFile[]> => {
@@ -232,6 +249,25 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
     const { rootFolderId } = parse(folderBody, request.body);
     await changing(() => store.editor.useRootFolder(artistTarget(request.params).artist, rootFolderId));
     return folderView(artistTarget(request.params));
+  });
+
+  app.get('/manage/artists/:mbid/move', admin, async (request): Promise<MovePlan> => {
+    const { artist } = artistTarget(request.params);
+    const { to } = parse(moveQuery, request.query);
+    return changing(() => store.mover.preview(artist, to));
+  });
+  app.post('/manage/artists/:mbid/move', admin, async (request): Promise<FileJobView> => {
+    const { artist } = artistTarget(request.params);
+    const { rootFolderId, token } = parse(moveBody, request.body);
+    return changing(async () => ({ job: store.jobs.start('move', artist.mbid, (progress) => store.mover.move(artist, rootFolderId, token, progress)) }));
+  });
+
+  // Changes that take a while ---------------------------------------------------
+
+  app.get('/manage/job', admin, async (): Promise<FileJobView> => ({ job: store.jobs.current() }));
+  app.post('/manage/job/stop', admin, async (): Promise<FileJobView> => {
+    store.jobs.stop();
+    return { job: store.jobs.current() };
   });
 
   // Sorting files by hand -----------------------------------------------------

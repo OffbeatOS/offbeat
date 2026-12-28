@@ -205,6 +205,7 @@ export async function buildApp({
   app.decorate('musicbrainz', musicbrainzClient);
   app.decorate('fileStore', new FileStore(db, settings, music.library ?? app.metadata, app.log, {
       ...(music.library ? {} : { editions: (mbid: string) => app.metadata.editions(mbid) }),
+      fetchCover: (mbid) => artwork.remote(`https://coverartarchive.org/release-group/${mbid}/front-500`),
       ...files,
     }));
   app.addHook('onReady', async () => app.fileStore.start());

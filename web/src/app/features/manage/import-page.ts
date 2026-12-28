@@ -104,7 +104,7 @@ const LEAVE_OUT = '';
             }
             <p class="note">
               Choose the album and track of each file.
-              {{ found.moves ? 'Imported files move into your library and are named like the rest of it.' : 'The files stay where they are. Only what Offbeat knows about them changes.' }}
+              {{ found.moves ? 'Imported files go into your library and are named like the rest of it. Ones a torrent client shares also stay where they are.' : 'The files stay where they are. Only what Offbeat knows about them changes.' }}
               Files you leave out are not touched.
             </p>
           </section>

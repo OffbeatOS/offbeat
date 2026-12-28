@@ -1,4 +1,4 @@
-import type { AlbumEditionView, AlbumFile, ArtistFolderView, CreatedUser, ImportAlbum, ImportFolders, ImportLook, RecycleView, RemovalPreview, RenamePlan } from '@offbeat/shared';
+import type { AlbumEditionView, AlbumFile, ArtistFolderView, CreatedUser, FileJobView, ImportAlbum, ImportFolders, ImportLook, MovePlan, RecycleView, RemovalPreview, RenamePlan, TagPlan } from '@offbeat/shared';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
@@ -268,4 +268,55 @@ describe('editing', () => {
     expect(tree(more)).toEqual(['NOFX/Punk in Drublic (1994)/01 - Linoleum.flac']);
     expect((await call('PUT', url, { rootFolderId: 999 })).statusCode).toBe(422);
   });
+});
+
+it('moves an artist to another music folder in the background', async () => {
+  const { app, call, base, music } = await setup();
+  const other = path.join(base, 'other');
+  mkdirSync(other);
+  const { id } = await app.fileStore.folders.add(other);
+  const url = `/manage/artists/${NOFX.mbid}/move`;
+  expect((await call('GET', '/manage/job')).json()).toEqual({ job: null });
+  expect((await call('GET', `${url}?to=99`)).statusCode).toBe(422);
+  expect((await call('GET', url)).statusCode).toBe(400);
+  const plan = (await call('GET', `${url}?to=${id}`)).json<MovePlan>();
+  expect(plan).toMatchObject({ to: other, files: 3, problem: null });
+
+  const finished = async (token: string) => {
+    const res = await call('POST', url, { rootFolderId: id, token });
+    expect([res.statusCode, res.json<FileJobView>().job]).toEqual([200, expect.objectContaining({ kind: 'move', mbid: NOFX.mbid, state: 'running' })]);
+    expect((await call('POST', url, { rootFolderId: id, token })).statusCode).toBe(422);
+    await app.fileStore.jobs.finished();
+    return (await call('GET', '/manage/job')).json<FileJobView>().job!;
+  };
+  expect(await finished('0'.repeat(64))).toMatchObject({ state: 'failed', error: expect.stringContaining('changed since this preview') });
+  expect(tree(other)).toEqual([]);
+  expect(await finished(plan.token)).toMatchObject({ state: 'done', done: 3, total: 3, leftOut: 0, error: null });
+  expect(tree(music)).toEqual([]);
+  expect(tree(other)).toHaveLength(3);
+});
+
+it('previews tags and writes them in the background, for an album or a whole artist, only for admins', async () => {
+  const { call, app, db, member } = await setup();
+  const at = `/manage/albums/${DRUBLIC.mbid}/tags`;
+  const plan = (await call('GET', `${at}?clear=true`)).json<TagPlan>();
+  expect(plan).toMatchObject({ clear: true, cover: false, unchanged: 0 });
+  expect(plan.files.map((file) => file.path)).toEqual([1, 2, 3].map((n) => `NOFX/Drublic/${n}.flac`));
+  expect((await call('GET', `${at}?clear=maybe`)).statusCode).toBe(400);
+  expect((await call('POST', at, { token: plan.token })).statusCode).toBe(400);
+  const choices = { cover: false, clear: false };
+  // Other choices than the ones previewed.
+  expect((await call('POST', at, { token: plan.token, ...choices })).json<FileJobView>().job).toMatchObject({ kind: 'tags', mbid: DRUBLIC.mbid });
+  await app.fileStore.jobs.finished();
+  expect((await call('GET', '/manage/job')).json<FileJobView>().job).toMatchObject({ state: 'failed', done: 0, error: expect.stringContaining('changed since this preview') });
+
+  const whole = `/manage/artists/${NOFX.mbid}/tags`;
+  const { token } = (await call('GET', whole)).json<TagPlan>();
+  expect((await call('POST', whole, { token, ...choices })).statusCode).toBe(200);
+  await app.fileStore.jobs.finished();
+  expect((await call('GET', '/manage/job')).json<FileJobView>().job).toMatchObject({ kind: 'tags', mbid: NOFX.mbid, state: 'done', done: 3, total: 3, left: [] });
+  expect(db.select().from(musicFiles).all().every((file) => file.tags.includes(DRUBLIC.mbid))).toBe(true);
+  expect((await call('GET', whole)).json<TagPlan>()).toMatchObject({ files: [], unchanged: 3 });
+  const cookie = await member(['stream', 'add-artists']);
+  expect((await call('GET', whole, undefined, cookie)).statusCode).toBe(403);
 });

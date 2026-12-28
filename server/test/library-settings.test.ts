@@ -63,6 +63,8 @@ const DEFAULTS = {
   upgradeUntil: 'lossless',
   naming: '{artist}/{album} ({year})/{disc}{track:00} - {title}',
   recycleFolder: null,
+  writeTags: false,
+  writeCovers: true,
 };
 
 describe('library settings', () => {

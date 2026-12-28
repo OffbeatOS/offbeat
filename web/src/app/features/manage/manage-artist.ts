@@ -5,13 +5,14 @@ import { ArtistFolderPanel } from './artist-folder-panel';
 import { manageStyles } from './manage-parts';
 import { RemovePanel } from './remove-panel';
 import { RenamePanel } from './rename-panel';
+import { TagsPanel } from './tags-panel';
 
-type Panel = 'rename' | 'folder' | 'remove';
+type Panel = 'rename' | 'tags' | 'folder' | 'remove';
 
-/** On the artist page: names of all their files, where new albums go, and removing them. Shows only what this person may do. */
+/** On the artist page: names and tags of all their files, which music folder they are in, and removing them. Shows only what this person may do. */
 @Component({
   selector: 'ob-manage-artist',
-  imports: [ArtistFolderPanel, RemovePanel, RenamePanel],
+  imports: [ArtistFolderPanel, RemovePanel, RenamePanel, TagsPanel],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: manageStyles,
   template: `
@@ -25,6 +26,9 @@ type Panel = 'rename' | 'folder' | 'remove';
       @switch (open()) {
         @case ('rename') {
           <ob-rename-panel kind="artists" [mbid]="mbid()" (closed)="open.set(null)" />
+        }
+        @case ('tags') {
+          <ob-tags-panel kind="artists" [mbid]="mbid()" (closed)="open.set(null)" />
         }
         @case ('folder') {
           <ob-artist-folder-panel [mbid]="mbid()" (closed)="open.set(null)" />
@@ -44,7 +48,7 @@ export class ManageArtist {
   /** Closes when the page goes on to another artist. */
   protected readonly open = linkedSignal<string, Panel | null>({ source: this.mbid, computation: () => null });
   protected readonly panels = computed<{ id: Panel; label: string }[]>(() => [
-    ...(this.session.user()?.role === 'admin' ? [{ id: 'rename' as const, label: 'Rename Files' }, { id: 'folder' as const, label: 'Music Folder' }] : []),
+    ...(this.session.user()?.role === 'admin' ? [{ id: 'rename' as const, label: 'Rename Files' }, { id: 'tags' as const, label: 'Write Tags' }, { id: 'folder' as const, label: 'Music Folder' }] : []),
     ...(this.session.can('delete') ? [{ id: 'remove' as const, label: 'Remove Artist' }] : []),
   ]);
 

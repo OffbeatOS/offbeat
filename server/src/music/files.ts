@@ -5,15 +5,20 @@ import type { Db } from '../db/index.js';
 import type { SettingsStore } from '../settings/store.js';
 import type { Editions } from './albums.js';
 import { LibraryEditor } from './editing.js';
+import { FileJobs } from './file-job.js';
 import { Blocked, FileChanges } from './changes.js';
 import type { ImportResult, Metadata, MusicFileStore } from './contracts.js';
 import { type ImportInput, Importer } from './importer.js';
+import { ArtistMover } from './moving.js';
 import { RecycleFolder } from './recycle-folder.js';
 import { Removed } from './removed.js';
 import { Remover } from './removing.js';
 import { Renamer } from './renaming.js';
 import { type RootFolder, RootFolders } from './root-folders.js';
 import { Scanner } from './scanner.js';
+import type { FetchCover } from './tagging/cover.js';
+import { ImportTags } from './tagging/on-import.js';
+import { Tagger } from './tagging/tagger.js';
 
 const KEY = 'library-scan';
 const SCAN_EVERY_MS = 6 * 60 * 60_000;
@@ -33,6 +38,8 @@ export interface FileStoreOptions {
   /** How often to look for changes on disk; null never does by itself (tests). */
   scanEveryMs?: number | null;
   editions?: Editions;
+  /** Where covers to put into files come from when there is none beside them. Without it, only those are used. */
+  fetchCover?: FetchCover;
 }
 
 /** The files on disk: scanning root folders, importing downloads, and recycling what they replace. */
@@ -44,6 +51,10 @@ export class FileStore implements MusicFileStore {
   readonly remover: Remover;
   readonly renamer: Renamer;
   readonly editor: LibraryEditor;
+  readonly mover: ArtistMover;
+  readonly tagger: Tagger;
+  /** Changes that take longer than a request. */
+  readonly jobs: FileJobs;
   private readonly scanner: Scanner;
   readonly importer: Importer;
   private timer: ReturnType<typeof setInterval> | undefined;
@@ -64,8 +75,12 @@ export class FileStore implements MusicFileStore {
     this.remover = new Remover(db, this.folders, this.changes, this.recycleFolder, removed);
     this.renamer = new Renamer(db, settings, this.folders, this.changes);
     this.editor = new LibraryEditor(db, settings, metadata, this.folders, this.changes);
+    this.mover = new ArtistMover(db, this.folders, this.changes);
+    const fetchCover = options.fetchCover ?? (async () => null);
+    this.tagger = new Tagger(db, this.folders, this.changes, this.recycleFolder, fetchCover);
+    this.jobs = new FileJobs(log);
     this.scanner = new Scanner(db, settings, metadata, this.folders, this.changes, removed, log, options.editions);
-    this.importer = new Importer(db, settings, metadata, this.folders, this.changes, this.recycleFolder, log, options.editions);
+    this.importer = new Importer(db, settings, metadata, this.folders, this.changes, this.recycleFolder, log, new ImportTags(settings, fetchCover, log), options.editions);
   }
 
   /** Scans on a schedule, and at once when a restart cut a scan short. */
@@ -91,6 +106,7 @@ export class FileStore implements MusicFileStore {
     this.stopped = true;
     clearInterval(this.timer);
     this.scanner.stop();
+    this.jobs.stop();
   }
 
   /**

@@ -102,10 +102,11 @@ Everything Offbeat stores (database, encryption key, image cache, logs) lives in
 
 - Offbeat runs as `PUID`:`PGID`, so that user needs to read and write the music folder. Settings, Library shows each folder's state, and says what is wrong in plain words.
 - **Files you already have are only renamed or moved when you ask.** Offbeat names files when it imports them, using the template in Settings, Library. Rename Files on an artist or album page gives the ones you have those names too, after showing you each new name. When a better release replaces a file, the old one goes to the recycle folder (`.offbeat-recycle` in the music folder, unless you choose another).
+- **Tags are only written when you ask.** Write Tags on an artist or album page puts what your library knows (titles, artists, numbers, date, MusicBrainz ids, and a cover if you like) into FLAC and MP3 files, after showing you every change. The sound stays the same byte for byte, tags Offbeat does not know stay, and the old files go to the recycle folder. Settings, Library can do the same for files as they are imported; that is off until you turn it on.
 - Artists found on disk are added with nothing monitored, so scanning never starts downloads by itself.
 - Files are matched by their tags. Settings, Library lists the ones that belong to no album; choose their album yourself, or correct their tags and scan again.
 - Removing an artist, an album, or single files moves files to the recycle folder, and only if you say so. Offbeat deletes music for good in one place: the Empty button of the recycle folder in Settings, Library.
-- You can add more than one folder. Removing one in Settings makes Offbeat forget it; nothing on disk is touched.
+- You can add more than one folder. Music Folder on an artist's page chooses where their new albums go, and can move the ones you have there too, also to another disk. Removing one in Settings makes Offbeat forget it; nothing on disk is touched.
 - On Unraid, add a Path to the Offbeat container: container path `/music`, host path your music share (for example `/mnt/user/data/media/music`), access mode Read/Write.
 - Browsers play FLAC, MP3, AAC, and more directly. Anything else (ALAC in Chrome, WMA, APE) is converted to MP3 with ffmpeg as it plays.
 - Playing needs the Stream permission, which Members have unless an admin turns it off.
@@ -120,7 +121,7 @@ Your download client tells Offbeat where it put a finished download, and Offbeat
 
 **Torrents** (qBittorrent 4.3.2 or newer, Transmission, or Deluge with its Web UI) stay where they are, so they can go on being shared. Offbeat never moves, renames, or changes those files.
 
-- When downloads and music are on the same disk, the library gets a hard link: a second name for the same file, which takes no extra room. In Docker that only works when both are inside one mounted folder (for example `/data` with `/data/torrents` and `/data/music`). Otherwise the files are copied.
+- When downloads and music are on the same disk, the library gets a hard link: a second name for the same file, which takes no extra room. In Docker that only works when both are inside one mounted folder (for example `/data` with `/data/torrents` and `/data/music`). Otherwise the files are copied. Files that get tags on import are always separate ones, so the shared files stay as they are, and both take up room.
 - Torrents are left alone unless you choose otherwise. Per client, Offbeat can remove the ones it added once they reach a share ratio or a time, with the files they downloaded. The library keeps its own.
 - A torrent Offbeat picked itself that nobody shares for 24 hours is removed, and another release is tried. You can change the time or turn this off.
 

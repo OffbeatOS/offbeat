@@ -25,12 +25,14 @@ export const manageStyles = `
     font-size: 13px;
     line-height: 1.5;
     color: var(--text-3);
+    overflow-wrap: anywhere;
   }
 
   .error {
     font-size: 13px;
     line-height: 1.45;
     color: var(--status-failed);
+    overflow-wrap: anywhere;
   }
 
   .actions {

@@ -7,6 +7,7 @@ import { LibraryFolders } from './library-folders';
 import { LibraryNaming } from './library-naming';
 import { LibraryQuality } from './library-quality';
 import { LibraryScanPanel } from './library-scan-panel';
+import { LibraryTags } from './library-tags';
 import { SettingsSection } from './settings-section';
 
 /**
@@ -16,7 +17,7 @@ import { SettingsSection } from './settings-section';
  */
 @Component({
   selector: 'ob-library-settings',
-  imports: [LibraryAdding, LibraryFolders, LibraryNaming, LibraryQuality, LibraryScanPanel, RecyclePanel, SettingsSection],
+  imports: [LibraryAdding, LibraryFolders, LibraryNaming, LibraryQuality, LibraryScanPanel, LibraryTags, RecyclePanel, SettingsSection],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     .part {
@@ -37,6 +38,7 @@ import { SettingsSection } from './settings-section';
         <ob-library-adding class="part" [options]="v.options" (changed)="view.set($event)" />
         <ob-library-quality class="part" [options]="v.options" (changed)="view.set($event)" />
         <ob-library-naming class="part" [view]="v" (changed)="view.set($event)" />
+        <ob-library-tags class="part" [options]="v.options" (changed)="view.set($event)" />
         <ob-recycle-panel class="part" />
       } @else if (error()) {
         <p class="error" role="alert">{{ error() }}</p>

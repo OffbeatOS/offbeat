@@ -100,8 +100,12 @@ export class FileChanges {
    * and new names in the order given. `settle` then looks at the result, and
    * answers with what records it in the database. Throws after undoing
    * everything when any of it fails. Call only inside `exclusive`.
+   *
+   * `make` writes new files that moves then put in place, under a `tempName`
+   * in the folder they go to. It runs once the steps are on record, so
+   * whatever it leaves behind is cleared too.
    */
-  async run<T>(steps: Step[], settle: () => Promise<() => T>): Promise<T> {
+  async run<T>(steps: Step[], settle: () => Promise<() => T>, make?: () => Promise<void>): Promise<T> {
     if (this.settings.has(KEY)) throw new Error('Another change to the music files is not finished');
     this.writeDown(steps, isChained(steps) ? 0 : null);
     try {
@@ -114,6 +118,10 @@ export class FileChanges {
           opened.add(nameKey(folder));
           await (step.link ? linkToTemp : copyToTemp)(step.source, folder, step.size, path.basename(step.temp));
         });
+      }
+      if (make) {
+        for (const step of steps) await this.attempt(step, () => this.open(step));
+        await make();
       }
       const chained = isChained(steps);
       for (const [i, step] of steps.entries()) {
@@ -207,6 +215,8 @@ export class FileChanges {
       this.writeDown(steps, i);
     }
     if (held.size) return;
+    // What was still being written is under a temporary name, there or put back there.
+    for (const folder of new Set(steps.map((step) => path.dirname(step.to)))) await clearTemps(folder);
     this.settings.delete(KEY);
     await this.tidy(steps.map((step) => path.dirname(step.to)));
   }
