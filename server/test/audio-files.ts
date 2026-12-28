@@ -24,6 +24,9 @@ const uint32 = (n: number) => {
   return b;
 };
 
+/** What every frame of FLAC sound starts with. */
+const SYNC = Buffer.from([0xff, 0xf8]);
+
 /** A FLAC header with real sound details and Vorbis comments. `fill` makes otherwise equal files differ. */
 export function flac(tags: TestTags = {}, { seconds = 3, sampleRate = 44_100, bits = 16, fill = 0 } = {}): Buffer {
   const info = Buffer.alloc(34);
@@ -55,7 +58,7 @@ export function flac(tags: TestTags = {}, { seconds = 3, sampleRate = 44_100, bi
     head[0] = type | (last ? 0x80 : 0);
     return Buffer.concat([head, body]);
   };
-  return Buffer.concat([Buffer.from('fLaC'), block(0, false, info), block(4, true, comment), Buffer.alloc(600, fill)]);
+  return Buffer.concat([Buffer.from('fLaC'), block(0, false, info), block(4, true, comment), SYNC, Buffer.alloc(598, fill)]);
 }
 
 /** Constant bitrate MP3 frames of silence with an ID3v2.4 tag; about 26 ms each. */

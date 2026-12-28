@@ -21,7 +21,27 @@ export function breakable(real: typeof Fs) {
     disk.after?.(op, ...paths);
     return result;
   };
-  const mocked = { ...real, ...Object.fromEntries(OPS.map((op) => [op, wrap(op)])) };
+  /** Writing goes past `disk` too: as 'write' and 'sync', with the path of the file. */
+  const open = async (file: string, ...args: unknown[]) => {
+    disk.before?.('open', file);
+    const handle = await (real.open as (...a: unknown[]) => Promise<Fs.FileHandle>)(file, ...args);
+    disk.after?.('open', file);
+    return new Proxy(handle, {
+      get(target, name) {
+        const value = Reflect.get(target, name, target) as unknown;
+        if (typeof value !== 'function') return value;
+        const method = value.bind(target) as (...a: unknown[]) => Promise<unknown>;
+        if (name !== 'write' && name !== 'sync') return method;
+        return async (...a: unknown[]) => {
+          disk.before?.(name, file);
+          const result = await method(...a);
+          disk.after?.(name, file);
+          return result;
+        };
+      },
+    });
+  };
+  const mocked = { ...real, ...Object.fromEntries(OPS.map((op) => [op, wrap(op)])), open };
   return { ...mocked, default: mocked };
 }
 
