@@ -22,7 +22,7 @@ Self-hosted music: your library, discovery, downloads, and streaming in one smal
 - **Library.** Offbeat scans your music folders and keeps its own library, with details from MusicBrainz, covers from the Cover Art Archive, artist photos from Deezer, and biographies from Wikipedia. No API keys and no other library manager needed.
 - **Search, Artist, and Album pages.** Look up anything on MusicBrainz, see what you already have track by track, and add an artist or a single album in one click.
 - **Sensible adds.** Adding an artist monitors all their albums and future releases; adding one album gets just that album. Offbeat searches right away, and keeps looking for what is missing. All of it can be changed in Settings, Library.
-- **Downloads.** Add your Usenet indexers or connect Prowlarr, connect SABnzbd or NZBGet, and Offbeat searches for what you want, watches the indexers for new posts, picks the best release you accept, downloads it from Usenet, then names the files and moves them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected.
+- **Downloads.** Add your Usenet indexers or connect Prowlarr, connect a download client (SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge), and Offbeat searches for what you want, watches the indexers for new posts, picks the best release you accept, downloads it from Usenet, then names the files and moves them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected.
 - **Wanted.** Every monitored album that is missing or could be better, when it was last searched, and why nothing was downloaded ("Found only in Lossy, which you do not accept"). Search one, some, or all; Offbeat takes them one at a time so your indexers' daily limits last, and says how long that takes.
 - **Calendar.** What your monitored artists release next, and what just came out, with an address you can follow in Google Calendar, Apple Calendar, and others.
 - **Quality profiles.** Lossless for some artists, small files for others: make profiles in Settings, Library and choose one on an artist's page. Edit in Library changes monitoring and profile for many artists at once.
@@ -115,6 +115,12 @@ SABnzbd or NZBGet tells Offbeat where it put a finished download, and Offbeat mo
 - Easiest: mount the folder at the same path in both containers, and there is nothing to set.
 - If the paths differ, enter both in Settings, Integrations, Download clients, for each client. For example, SABnzbd's `/config/Downloads/complete` may be Offbeat's `/downloads`.
 - Give Offbeat a category of its own there (usually `music`), and do not let another app import from the same category.
+
+**Torrents** (qBittorrent 4.3.2 or newer, Transmission, or Deluge with its Web UI) stay where they are, so they can go on being shared. Offbeat never moves, renames, or changes those files.
+
+- When downloads and music are on the same disk, the library gets a hard link: a second name for the same file, which takes no extra room. In Docker that only works when both are inside one mounted folder (for example `/data` with `/data/torrents` and `/data/music`). Otherwise the files are copied.
+- Torrents are left alone unless you choose otherwise. Per client, Offbeat can remove the ones it added once they reach a share ratio or a time, with the files they downloaded. The library keeps its own.
+- A torrent Offbeat picked itself that nobody shares for 24 hours is removed, and another release is tried. You can change the time or turn this off.
 
 ## Upgrading from 0.4
 
