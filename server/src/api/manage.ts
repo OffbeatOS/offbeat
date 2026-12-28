@@ -82,14 +82,16 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
       .where(and(album ? eq(downloads.albumMbid, album.mbid) : eq(downloads.artistMbid, artist.mbid), inArray(downloads.status, ['active', 'completed', 'blocked', 'failed'])))
       .all();
 
+  const albumIdsOf = ({ artist, album }: Target): number[] =>
+    album ? [album.id] : app.db.select({ id: musicAlbums.id }).from(musicAlbums).where(eq(musicAlbums.artistId, artist.id)).all().map((row) => row.id);
+
   const refuseWhileBusy = (target: Target) => {
     if (downloadsOf(target).some((row) => row.status === 'completed')) {
       throw new HttpError(409, 'A download of this is being imported right now. Try again when that is done.');
     }
-    const { artist, album } = target;
-    const ids = new Set(app.db.select({ id: musicAlbums.id }).from(musicAlbums).where(eq(album ? musicAlbums.id : musicAlbums.artistId, album ? album.id : artist.id)).all().map((a) => a.id));
+    const ids = new Set(albumIdsOf(target));
     // Searches of a removed artist's albums end by themselves. An album stays known, so its search would go on to download.
-    const searching = album ? app.acquisition.searching() : [app.acquisition.searchingNow];
+    const searching = target.album ? app.acquisition.searching() : [app.acquisition.searchingNow];
     if (searching.some((id) => id !== null && ids.has(id))) throw new HttpError(409, 'Offbeat is searching for this right now. Try again when that is done.');
   };
 
@@ -117,7 +119,9 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
         throw error;
       }
     }
+    const albumIds = albumIdsOf(target);
     const { files } = await changing(() => store.remover.remove(target, { withFiles, check: () => refuseWhileBusy(target) }));
+    app.acquisition.drop(albumIds);
     app.log.info({ artist: target.artist.mbid, album: target.album?.mbid, files, withFiles }, 'Removed from the library');
     return { files };
   };

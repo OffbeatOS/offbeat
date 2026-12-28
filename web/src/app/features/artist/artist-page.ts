@@ -1,5 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
-import type { ArtistDetail, ReleaseType, UpdateArtistRequest } from '@offbeat/shared';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import type { ArtistDetail, QualityProfile, ReleaseType, UpdateArtistRequest } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { AlbumCard } from '../../shared/catalog/album-card';
 import { EmptyState } from '../../shared/empty-state/empty-state';
@@ -37,6 +37,8 @@ export class ArtistPage {
   protected readonly actionError = signal('');
   protected readonly filter = signal<TypeFilter>('All');
   protected readonly bannerFailed = signal(false);
+  /** To choose from; none until loaded, and none when no profile was made. */
+  protected readonly profiles = signal<QualityProfile[]>([]);
 
   /** Only offer filters for types this artist actually has. */
   protected readonly filters = computed(() => {
@@ -57,6 +59,10 @@ export class ArtistPage {
     effect(() => {
       const mbid = this.mbid();
       void this.load(mbid);
+    });
+    const choosesProfile = computed(() => !!this.artist()?.inLibrary && this.can('change-monitoring'));
+    effect(() => {
+      if (choosesProfile() && !untracked(this.profiles).length) void this.loadProfiles();
     });
   }
 
@@ -82,6 +88,19 @@ export class ArtistPage {
     const monitored = !this.artist()?.monitored;
     const body: UpdateArtistRequest = { monitored };
     await this.act(() => this.api.patch<ArtistDetail>(`artists/${this.mbid()}`, body));
+  }
+
+  protected async setProfile(value: string) {
+    const body: UpdateArtistRequest = { profileId: value ? Number(value) : null };
+    await this.act(() => this.api.patch<ArtistDetail>(`artists/${this.mbid()}`, body));
+  }
+
+  private async loadProfiles() {
+    try {
+      this.profiles.set(await this.api.get<QualityProfile[]>('profiles'));
+    } catch {
+      // the choice is not offered then; the rest of the page does not need it
+    }
   }
 
   /** After a single album add, refresh so the header and other albums reflect it. */

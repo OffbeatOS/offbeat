@@ -19,8 +19,8 @@ import { linkPlays } from './link-plays.js';
 import { type Pair, matchTracks } from './match.js';
 import { IncompleteCopy, asOnDisk, clearTemps, copyToTemp, exists, findCopy, freeName, nameKey, removeIfEmpty, renameFree, sameContent, tempName } from './moves.js';
 import { nameParts, renderName } from './naming.js';
-import { loadLibraryOptions } from './options.js';
 import { errorCode, isInside, isSame, mapPath, overlaps, reasonFor } from './paths.js';
+import { optionsForArtist } from './profiles.js';
 import { QUALITY_NAMES, asQuality, qualityRank } from './quality.js';
 import type { RecycleFolder } from './recycle-folder.js';
 import { type RootFolder, type RootFolders, freeBytes, isSystemFolder, resolved } from './root-folders.js';
@@ -197,7 +197,7 @@ export class Importer {
         artist,
         tracks,
         pairs: force ? fillInOrder(incoming, tracks, matched) : matched,
-        options: loadLibraryOptions(this.settings),
+        options: optionsForArtist(this.db, this.settings, artist.id),
         promised: quality,
         force,
       };
@@ -275,7 +275,7 @@ export class Importer {
     }
     if (incoming.length) {
       const root = await this.chooseRoot(artist, incoming.reduce((sum, file) => sum + file.size, 0));
-      const job: Job = { incoming, album, artist, tracks, pairs, options: loadLibraryOptions(this.settings), promised, force: true };
+      const job: Job = { incoming, album, artist, tracks, pairs, options: optionsForArtist(this.db, this.settings, artist.id), promised, force: true };
       plan.push(...(await this.plan(job, { album, artist, root }, assigned)));
     }
     return plan;

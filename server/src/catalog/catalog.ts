@@ -6,7 +6,10 @@ import type {
   ReleaseSummary,
   SearchResponse,
   SearchTop,
+  TextSource,
   Track,
+  UpdateArtistRequest,
+  UpdateArtistsRequest,
 } from '@offbeat/shared';
 import { and, eq, ne } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
@@ -27,6 +30,7 @@ import { mimeTypeFor } from '../library/music-files.js';
 import type { MusicArtist, MusicTrack } from '../music/contracts.js';
 import type { MusicMetadata } from '../music/metadata.js';
 import { loadLibraryOptions } from '../music/options.js';
+import { hasProfile } from '../music/profiles.js';
 import type { SettingsStore } from '../settings/store.js';
 import { SHOWN_TYPES, albumStatus, normalize, releaseType, yearOf } from './releases.js';
 
@@ -46,6 +50,9 @@ const WELL_KNOWN_EDITIONS = 10;
 export class Catalog {
   /** Set by Activity: whether a background add is running for a release group. */
   isAdding: (releaseGroupMbid: string) => boolean = () => false;
+
+  /** Set by the app: why searching for an album now would do nothing, or null. */
+  whyNotSearch: (albumId: number) => string | null = () => null;
 
   /** One add at a time per MBID, so double clicks never add or search twice. */
   private readonly adding = new Map<string, Promise<unknown>>();
@@ -120,13 +127,15 @@ export class Catalog {
       return {
         ...this.librarySummary(row),
         overview: row.overview,
+        overviewSource: row.overview ? creditFor(this.info.biographyUrl(mbid)) : null,
         bannerUrl: this.images.remote(row.bannerUrl),
         monitored: row.monitored,
+        profileId: row.profileId,
         releases: shownReleases(this.libraryDiscography(row)),
       };
     }
     const [details, groups] = await Promise.all([this.musicbrainz.artist(mbid), this.musicbrainz.releaseGroups(mbid)]);
-    const [photo, overview] = await Promise.all([
+    const [photo, biography] = await Promise.all([
       within(ARTIST_EXTRAS_MS, this.info.photo(details.mbid, details.name, groups.map((g) => g.title))),
       within(ARTIST_EXTRAS_MS, this.info.biography(details.mbid, details.links)),
     ]);
@@ -137,9 +146,11 @@ export class Catalog {
       genres: pickGenres(details.genres, { artistName: details.name, source: 'musicbrainz' }),
       imageUrl: this.images.remote(photo?.imageUrl),
       inLibrary: false,
-      overview,
+      overview: biography?.text ?? null,
+      overviewSource: biography && creditFor(biography.url),
       bannerUrl: this.images.remote(photo?.bannerUrl),
       monitored: null,
+      profileId: null,
       releases: shownReleases(newestFirst(this.fromGroups(groups, details))),
     };
   }
@@ -163,6 +174,8 @@ export class Catalog {
       monitored: null,
       trackFileCount: null,
       trackCount: null,
+      searchedAt: null,
+      searchNote: null,
       genres: pickGenres(votes, { artistName: credit.name, source: 'musicbrainz', limit: 2 }),
       tracks: tracks.map((t) => ({ ...t, hasFile: null, trackFileId: null, mimeType: null })),
       more: moreBy(more, group.id),
@@ -185,6 +198,8 @@ export class Catalog {
       monitored: album.monitored,
       trackFileCount: album.files,
       trackCount: album.total,
+      searchedAt: album.searchedAt?.toISOString() ?? null,
+      searchNote: album.searchNote,
       genres: (JSON.parse(artist.genres) as string[]).slice(0, 2),
       tracks: tracks.map((t): Track => {
         const file = t.fileId === null ? undefined : files.get(t.fileId);
@@ -272,15 +287,32 @@ export class Catalog {
   // Monitoring and searching --------------------------------------------------
 
   /** Monitoring an artist includes what they release from now on. Their albums keep their own setting. */
-  setMonitored(mbid: string, monitored: boolean): Promise<ArtistDetail> {
+  updateArtist(mbid: string, { monitored, profileId }: UpdateArtistRequest): Promise<ArtistDetail> {
     const row = this.library.byMbid(mbid);
     if (!row) throw new HttpError(404, 'That artist is not in your library');
-    this.db
-      .update(musicArtists)
-      .set(monitored ? { monitored, monitorNew: true } : { monitored })
-      .where(eq(musicArtists.id, row.id))
-      .run();
+    this.checkProfile(profileId);
+    this.set(row.id, {
+      ...(monitored === undefined ? {} : monitored ? { monitored, monitorNew: true } : { monitored }),
+      ...(profileId === undefined ? {} : { profileId }),
+    });
     return this.artist(mbid);
+  }
+
+  /** The same change to several artists, all or none. Nothing is searched at once: the schedule gets to what is now wanted. */
+  updateArtists(mbids: string[], { monitor, profileId }: Omit<UpdateArtistsRequest, 'mbids'>): number {
+    this.checkProfile(profileId);
+    return this.db.transaction(() => {
+      let updated = 0;
+      for (const mbid of new Set(mbids)) {
+        const row = this.library.byMbid(mbid);
+        if (!row) continue;
+        if (monitor === 'none') this.set(row.id, { monitored: false });
+        else if (monitor) this.metadata.monitor(row.id, monitor);
+        if (profileId !== undefined) this.set(row.id, { profileId });
+        updated++;
+      }
+      return updated;
+    });
   }
 
   setAlbumMonitored(releaseGroupMbid: string, monitored: boolean): Promise<AlbumDetail> {
@@ -300,12 +332,23 @@ export class Catalog {
     return this.album(releaseGroupMbid);
   }
 
-  /** Searches the indexers for an album in the library now. */
+  /** Searches the indexers for an album in the library now, or says why that would do nothing. */
   searchAlbum(releaseGroupMbid: string): void {
-    this.startSearch([this.requireAlbum(releaseGroupMbid).id]);
+    const { id } = this.requireAlbum(releaseGroupMbid);
+    const problem = this.whyNotSearch(id);
+    if (problem) throw new HttpError(409, problem);
+    this.startSearch([id]);
   }
 
   // Internals ----------------------------------------------------------------
+
+  private set(artistId: number, change: Partial<Pick<MusicArtist, 'monitored' | 'monitorNew' | 'profileId'>>) {
+    if (Object.keys(change).length) this.db.update(musicArtists).set(change).where(eq(musicArtists.id, artistId)).run();
+  }
+
+  private checkProfile(profileId: number | null | undefined) {
+    if (profileId && !hasProfile(this.db, profileId)) throw new HttpError(404, 'That quality profile no longer exists.');
+  }
 
   private requireAlbum(releaseGroupMbid: string): LibraryAlbum {
     const album = this.library.album(releaseGroupMbid);
@@ -437,3 +480,11 @@ function rankGroups(groups: MbReleaseGroup[], wanted: string) {
     .filter(({ group, artistMbid }) => artistMbid && SHOWN_TYPES.has(releaseType(group['primary-type'], group['secondary-types'])))
     .sort((a, b) => Number(b.exact) - Number(a.exact) || (a.exact ? b.editions - a.editions : (b.group.score ?? 0) - (a.group.score ?? 0)));
 }
+
+/** Wikipedia's licence asks for its name, a link to the article, and one to the licence. */
+const creditFor = (url: string | null): TextSource => ({
+  name: 'Wikipedia',
+  url,
+  licence: 'CC BY-SA 4.0',
+  licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+});

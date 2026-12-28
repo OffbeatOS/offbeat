@@ -23,6 +23,8 @@ function album(extra: Partial<AlbumDetail>): AlbumDetail {
     monitored: null,
     trackFileCount: null,
     trackCount: null,
+    searchedAt: null,
+    searchNote: null,
     genres: ['Future Garage'],
     tracks: [
       { position: '1', title: 'Untitled', durationMs: null, hasFile: null, trackFileId: null, mimeType: null },
@@ -132,6 +134,50 @@ describe('AlbumPage states', () => {
     expect(page.buttons()).toEqual(['Add Album']);
     expect(page.statusColumn()).toBe(false);
     expect(page.missingTitles()).toEqual([]);
+  });
+});
+
+describe('AlbumPage after a search', () => {
+  const wanted = (extra: Partial<AlbumDetail> = {}) =>
+    album({ monitored: true, trackFileCount: 0, trackCount: 2, status: { kind: 'requested' }, ...extra });
+
+  it('says why the last search downloaded nothing, and when it was', async () => {
+    const page = await render(wanted({ searchedAt: new Date(Date.now() - 2 * 3_600_000).toISOString(), searchNote: 'Nothing found.' }));
+    expect(page.el.querySelector('.search-note')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Nothing found. Last searched 2 hours ago.');
+  });
+
+  it('keeps quiet about it once the album is complete', async () => {
+    const page = await render(wanted({ trackFileCount: 2, status: { kind: 'in-library' }, searchNote: 'Nothing found.' }));
+    expect(page.el.querySelector('.search-note')).toBeNull();
+  });
+
+  it('shows what the search somebody asked for came to, without a reload of the page', async () => {
+    const page = await render(wanted());
+    const http = TestBed.inject(HttpTestingController);
+    const store = TestBed.inject(ActivityStore);
+    const item = { id: 'search:1', state: 'searching', albumMbid: MBID, detail: '', progress: null } as unknown as ActivityItem;
+    const snapshot = (inProgress: ActivityItem[]) => ({ attention: [], inProgress, completed: [], updatedAt: 'now', error: null });
+    [...page.el.querySelectorAll<HTMLButtonElement>('.actions button')].find((b) => b.textContent?.includes('Search Missing'))!.click();
+    http.expectOne(`api/v1/albums/${MBID}/search`).flush({ queued: true });
+    store.snapshot.set(snapshot([item]));
+    await page.settle();
+    expect(page.buttons()).toEqual(['Monitored', 'Search started']);
+    store.snapshot.set(snapshot([]));
+    await page.settle();
+    http.expectOne(`api/v1/albums/${MBID}`).flush(wanted({ searchedAt: new Date().toISOString(), searchNote: 'Nothing found.' }));
+    await page.settle();
+    expect(page.el.querySelector('.search-note')?.textContent).toContain('Nothing found.');
+    expect(page.buttons()).toEqual(['Monitored', 'Search Missing']);
+  });
+
+  it('says at once why a search would do nothing', async () => {
+    const page = await render(wanted());
+    [...page.el.querySelectorAll<HTMLButtonElement>('.actions button')].find((b) => b.textContent?.includes('Search Missing'))!.click();
+    TestBed.inject(HttpTestingController)
+      .expectOne(`api/v1/albums/${MBID}/search`)
+      .flush({ error: 'Conflict', message: 'This album comes out on 2099-01-01.' }, { status: 409, statusText: 'Conflict' });
+    await page.settle();
+    expect(page.el.querySelector('[role=alert]')?.textContent).toBe('This album comes out on 2099-01-01.');
   });
 });
 

@@ -26,6 +26,7 @@ async function render(view: LibrarySettingsView = librarySettings(), scan: ScanS
   http.expectOne('api/v1/settings/library').flush(view);
   await settle();
   http.expectOne('api/v1/library/scan').flush(scan);
+  http.expectOne('api/v1/profiles').flush([]);
   await settle();
   const part = (name: string) => el.querySelector<HTMLElement>(`ob-library-${name}`)!;
   const click = async (within: HTMLElement, label: string) => {

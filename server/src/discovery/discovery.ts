@@ -16,6 +16,7 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/index.js';
 import { blocklist, feedback, recommendations, users } from '../db/schema.js';
+import { SEE_LOG, recordJob } from '../library/jobs.js';
 import type { LastfmClient } from '../integrations/lastfm/client.js';
 import type { ListenBrainzClient } from '../integrations/listenbrainz/client.js';
 import type { MbArtistMatch, MusicBrainzClient } from '../integrations/musicbrainz/client.js';
@@ -192,9 +193,11 @@ export class Discovery {
   }
 
   async refreshAll() {
+    let failed = false;
     for (const { id } of this.db.select({ id: users.id }).from(users).all()) {
-      await this.refresh(id).catch(() => undefined);
+      await this.refresh(id).catch(() => (failed = true));
     }
+    recordJob(this.db, 'discovery', failed ? SEE_LOG : null);
   }
 
   /** The stored recommendations for one mode, and whether a refresh is under way. */

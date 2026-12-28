@@ -53,22 +53,31 @@ export function wanted(files: AlbumFiles, options: Qualities): 'missing' | 'upgr
   return wantsUpgrade(files.quality, options) ? 'upgrade' : null;
 }
 
+/**
+ * What keeps a release from being downloaded by itself, from furthest off to closest:
+ * it is not the album, it may not be, it is a torrent, its quality is not accepted, it is
+ * no better than what is there, or it had its chance before. Null when nothing does.
+ */
+export type Shortfall = 'not it' | 'unsure' | 'torrent' | 'quality' | 'no better' | 'tried';
+
+export function shortfall(release: FoundRelease, rules: PickRules, current: ReleaseQuality | null): Shortfall | null {
+  const { qualities, blocked, missing } = rules;
+  if (!release.accepted) return 'not it';
+  if (release.confidence < SURE) return 'unsure';
+  if (release.protocol !== 'usenet') return 'torrent';
+  if (!qualities.includes(release.quality)) return 'quality';
+  const have = current === null ? Infinity : rank(current, qualities) + (missing ? 1 : 0);
+  if (rank(release.quality, qualities) >= have) return 'no better';
+  return blocked.has(release.id) ? 'tried' : null;
+}
+
 /** Chooses the release to download by itself: surely the album, on Usenet, in the best accepted quality, and better than what is there. */
 export const picker =
   (rules: PickRules): Pick =>
   (releases, current) => {
-    const { qualities, blocked, missing, failedTitles } = rules;
+    const { qualities, missing, failedTitles } = rules;
     if (current !== null && !missing && !wantsUpgrade(current, rules)) return null;
-    const have = current === null ? Infinity : rank(current, qualities) + (missing ? 1 : 0);
-    const good = releases.filter(
-      (r) =>
-        r.accepted &&
-        r.confidence >= SURE &&
-        r.protocol === 'usenet' &&
-        qualities.includes(r.quality) &&
-        rank(r.quality, qualities) < have &&
-        !blocked.has(r.id),
-    );
+    const good = releases.filter((release) => shortfall(release, rules, current) === null);
     const failed = (r: FoundRelease) => Number(failedTitles?.has(r.title) ?? false);
     return (
       good.sort(

@@ -5,6 +5,8 @@ export type IconName =
   | 'search'
   | 'library'
   | 'activity'
+  | 'wanted'
+  | 'calendar'
   | 'flows'
   | 'shows'
   | 'settings'
@@ -69,6 +71,13 @@ export type IconName =
         }
         @case ('activity') {
           <path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M4 19h16" />
+        }
+        @case ('wanted') {
+          <path d="M7 4h10v16l-5-3.5L7 20z" />
+        }
+        @case ('calendar') {
+          <rect x="4" y="5.5" width="16" height="14.5" rx="2" />
+          <path d="M4 10h16M8.5 3.5v4M15.5 3.5v4" />
         }
         @case ('flows') {
           <path d="M3 12c3-6 6-6 9 0s6 6 9 0" />

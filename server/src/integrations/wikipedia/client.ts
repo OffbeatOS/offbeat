@@ -17,9 +17,15 @@ const entitiesSchema = z.object({
 });
 const extractSchema = z.object({
   query: z.object({
-    pages: z.array(z.object({ extract: z.string().nullish(), pageprops: z.record(z.string(), z.unknown()).nullish() })),
+    pages: z.array(z.object({ title: z.string().nullish(), extract: z.string().nullish(), pageprops: z.record(z.string(), z.unknown()).nullish() })),
   }),
 });
+
+/** Wikipedia's text is CC BY-SA, so whoever shows it has to say where it is from: the two go together. */
+export interface WikipediaArticle {
+  text: string;
+  url: string;
+}
 
 /** English Wikipedia's public API (no key), for artist biographies. */
 export class WikipediaClient {
@@ -30,7 +36,7 @@ export class WikipediaClient {
   ) {}
 
   /** The introduction of the article an artist's MusicBrainz links lead to, or null when there is none. */
-  async biography(links: { type: string; url: string }[]): Promise<string | null> {
+  async biography(links: { type: string; url: string }[]): Promise<WikipediaArticle | null> {
     const title = articleTitle(links) ?? (await this.titleFromWikidata(links));
     if (!title) return null;
     const { query } = await this.get(
@@ -41,7 +47,9 @@ export class WikipediaClient {
     const page = query.pages[0];
     // A list of things sharing the name says nothing about the artist.
     if (!page || (page.pageprops && 'disambiguation' in page.pageprops)) return null;
-    return page.extract?.trim() || null;
+    const text = page.extract?.trim();
+    // The title it answers with is the one after redirects.
+    return text ? { text, url: `https://en.wikipedia.org/wiki/${encodeURIComponent((page.title ?? title).replaceAll(' ', '_'))}` } : null;
   }
 
   private async titleFromWikidata(links: { type: string; url: string }[]): Promise<string | null> {

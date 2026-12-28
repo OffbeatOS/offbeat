@@ -3,7 +3,7 @@ import type { Db } from '../db/index.js';
 import { normalizeName } from '../discovery/engine.js';
 import { SourceCache } from '../discovery/source-cache.js';
 import type { DeezerArtist, DeezerClient } from '../integrations/deezer/client.js';
-import type { WikipediaClient } from '../integrations/wikipedia/client.js';
+import type { WikipediaArticle, WikipediaClient } from '../integrations/wikipedia/client.js';
 import { titleKey } from '../previews/previews.js';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -50,13 +50,18 @@ export class ArtistInfo {
   }
 
   /** The introduction of the artist's Wikipedia article, from their MusicBrainz links. */
-  async biography(mbid: string, links: { type: string; url: string }[]): Promise<string | null> {
+  async biography(mbid: string, links: { type: string; url: string }[]): Promise<WikipediaArticle | null> {
     try {
-      return await this.cache.get(`wp:bio:${mbid}`, FRESH_FOR_MS, () => this.wikipedia.biography(links));
+      return await this.cache.get(`wp:article:${mbid}`, FRESH_FOR_MS, () => this.wikipedia.biography(links));
     } catch (error) {
       this.log.debug({ err: error, mbid }, 'No artist biography');
       return null;
     }
+  }
+
+  /** Where the biography that is stored for this artist came from, as far as that is known. Asks nobody. */
+  biographyUrl(mbid: string): string | null {
+    return this.cache.peek<WikipediaArticle | null>(`wp:article:${mbid}`, Infinity)?.url ?? null;
   }
 
   private async findPhoto(name: string, albums: string[]): Promise<ArtistPhoto | null> {

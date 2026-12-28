@@ -2,8 +2,10 @@ import fastifyCookie from '@fastify/cookie';
 import type { FastifyContextConfig, FastifyInstance, FastifyPluginAsync } from 'fastify';
 import type { LoginLimiter } from '../auth/login-limiter.js';
 import { DEFAULT_SESSION_COOKIE, registerAuthGuard } from '../auth/guard.js';
+import { aboutRoutes } from './about.js';
 import { activityRoutes } from './activity.js';
 import { authRoutes } from './auth.js';
+import { calendarRoutes } from './calendar.js';
 import { catalogRoutes } from './catalog.js';
 import { discoverRoutes } from './discover.js';
 import { signInSettingsRoutes } from './sign-in-settings.js';
@@ -12,6 +14,8 @@ import { notificationRoutes } from './notifications.js';
 import { streamRoutes } from './stream.js';
 import { playRoutes } from './plays.js';
 import { previewRoutes } from './previews.js';
+import { profileRoutes } from './profiles.js';
+import { wantedRoutes } from './wanted.js';
 import { downloadClientRoutes } from './download-clients.js';
 import { finderRoutes } from './finder.js';
 import { indexerRoutes } from './indexers.js';
@@ -82,6 +86,7 @@ export const api: FastifyPluginAsync<ApiOptions> = async (
   app.setErrorHandler(apiErrorHandler);
 
   await app.register(statusRoutes);
+  await app.register(aboutRoutes);
   await app.register(setupRoutes, { cookie });
   await app.register(authRoutes, { cookie, limiter: loginLimiter });
   await app.register(librarySettingsRoutes);
@@ -89,6 +94,9 @@ export const api: FastifyPluginAsync<ApiOptions> = async (
   await app.register(listeningRoutes, { lastfmUrl, timeoutMs: upstreamTimeoutMs });
   await app.register(libraryRoutes);
   await app.register(catalogRoutes);
+  await app.register(wantedRoutes);
+  await app.register(calendarRoutes);
+  await app.register(profileRoutes);
   await app.register(activityRoutes);
   await app.register(discoverRoutes);
   await app.register(userRoutes, { cookie });

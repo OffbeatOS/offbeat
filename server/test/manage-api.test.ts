@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
-import { downloads, musicArtists, musicFiles } from '../src/db/schema.js';
+import { downloads, musicAlbums, musicArtists, musicFiles } from '../src/db/schema.js';
 import { saveClients } from '../src/downloads/clients.js';
 import { MusicBrainzError } from '../src/integrations/musicbrainz/client.js';
 import { flac, put } from './audio-files.js';
@@ -94,6 +94,16 @@ describe('removing', () => {
     expect((await remove()).statusCode).toBe(409);
     expect(tree(music)).toEqual(before);
     expect(db.select().from(downloads).get()).toMatchObject({ id: row.id, status: 'active' });
+  });
+
+  it('takes what was removed off the list of albums to search', async () => {
+    const { call, app, db } = await setup();
+    const { id } = db.select().from(musicAlbums).get()!;
+    for (const url of [`/manage/albums/${DRUBLIC.mbid}/remove`, `/manage/artists/${NOFX.mbid}/remove`]) {
+      app.acquisition.searchInTurn([id, id + 1000]);
+      expect((await call('POST', url, { withFiles: false })).statusCode).toBe(200);
+      expect(app.acquisition.waiting()).toEqual([id + 1000]);
+    }
   });
 
   it('takes single files out', async () => {

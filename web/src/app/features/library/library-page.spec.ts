@@ -83,6 +83,46 @@ describe('LibraryPage', () => {
     expect(names()).toEqual(['Boards of Canada', 'Sade']);
   });
 
+  it('changes several artists at once', async () => {
+    const { el, http, settle, click } = await render({ sync: ok, artists: [artist(1, 'Burial'), artist(2, 'Sade', { monitored: false }), artist(3, 'Slowdive')] });
+    const press = async (label: string) => {
+      [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)!.click();
+      await settle();
+    };
+    await press('Edit');
+    http.expectOne('api/v1/profiles').flush([{ id: 4, name: 'Small files', qualities: ['mp3-v0'], upgradeUntil: null, artists: 0 }]);
+    await settle();
+    expect(el.querySelector('ob-artist-card a')).toBeNull();
+    el.querySelector<HTMLInputElement>('[aria-label="Select Sade"]')!.click();
+    await click('Monitored');
+    await press('Select All');
+    expect(el.querySelector('ob-library-edit-bar .count')?.textContent).toBe('3 artists selected');
+    await press('Select None');
+    await press('Select All');
+    const [monitor, quality] = [...el.querySelectorAll<HTMLSelectElement>('ob-library-edit-bar select')];
+    monitor!.value = 'none';
+    monitor!.dispatchEvent(new Event('change'));
+    quality!.value = 'default';
+    quality!.dispatchEvent(new Event('change'));
+    await settle();
+    expect(el.querySelector('ob-library-edit-bar')?.textContent).toContain('Files you have stay.');
+    await press('Apply');
+    const request = http.expectOne({ method: 'PATCH', url: 'api/v1/artists' });
+    expect(request.request.body).toEqual({ mbids: ['mbid-1', 'mbid-3'], monitor: 'none', profileId: null });
+    request.flush({ updated: 2 });
+    await settle();
+    http.expectOne('api/v1/library').flush({ sync: ok, artists: [artist(1, 'Burial', { monitored: false })] });
+    await settle();
+    expect(el.querySelector('ob-library-edit-bar')?.textContent).toContain('Changed 2 artists.');
+    await press('Done');
+    expect(el.querySelector('ob-library-edit-bar')).toBeNull();
+  });
+
+  it('does not offer editing to who may not change monitoring', async () => {
+    const { el } = await render({ sync: ok, artists: [artist(1, 'Burial')] }, { user: MEMBER });
+    expect(el.querySelector('.edit')).toBeNull();
+  });
+
   it('only ever points images at the Offbeat proxy', async () => {
     const { el } = await render({ sync: ok, artists: [artist(1, 'Burial')] });
     const src = el.querySelector('ob-artist-card img')?.getAttribute('src');
