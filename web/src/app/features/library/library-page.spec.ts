@@ -3,6 +3,9 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import type { LibraryArtist, LibraryResponse } from '@offbeat/shared';
+import { LibraryScan } from '../../core/library-scan';
+import { scanStatus } from '../../testing/library';
+import { ADMIN, MEMBER, signIn } from '../../testing/users';
 import { LibraryPage } from './library-page';
 
 function artist(id: number, name: string, extra: Partial<LibraryArtist> = {}): LibraryArtist {
@@ -22,15 +25,22 @@ function artist(id: number, name: string, extra: Partial<LibraryArtist> = {}): L
   };
 }
 
-async function render(response: LibraryResponse) {
+async function render(response: LibraryResponse, { user = ADMIN, scan = scanStatus() } = {}) {
   TestBed.configureTestingModule({
     imports: [LibraryPage],
     providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
   });
+  signIn(user);
   const fixture = TestBed.createComponent(LibraryPage);
-  TestBed.inject(HttpTestingController).expectOne('api/v1/library').flush(response);
-  await fixture.whenStable();
-  fixture.detectChanges();
+  const http = TestBed.inject(HttpTestingController);
+  const settle = async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    await fixture.whenStable();
+    fixture.detectChanges();
+  };
+  http.expectOne('api/v1/library').flush(response);
+  http.expectOne('api/v1/library/scan').flush(scan);
+  await settle();
   const el = fixture.nativeElement as HTMLElement;
   const names = () => [...el.querySelectorAll('ob-artist-card .name')].map((n) => n.textContent?.trim());
   const click = async (label: string) => {
@@ -38,13 +48,13 @@ async function render(response: LibraryResponse) {
     await fixture.whenStable();
     fixture.detectChanges();
   };
-  return { el, names, click };
+  return { el, names, click, http, settle };
 }
 
 const ok = { state: 'ok' as const, lastSyncedAt: new Date().toISOString(), error: null };
 
 describe('LibraryPage', () => {
-  it('sorts by Lidarr sort name, so "The Cure" sorts under C', async () => {
+  it('sorts by sort name, so "The Cure" sorts under C', async () => {
     const { names, el } = await render({
       sync: ok,
       artists: [artist(1, 'Radiohead'), artist(2, 'The Cure'), artist(3, 'Burial')],
@@ -79,26 +89,43 @@ describe('LibraryPage', () => {
     expect(src).toBe('api/v1/images/artist/1?v=abc');
   });
 
-  it('shows an empty state for a Lidarr with no artists', async () => {
-    const { el } = await render({ sync: ok, artists: [] });
-    expect(el.querySelector('ob-empty-state h2')?.textContent).toBe('No artists yet');
+  it('tells an admin with no music how to get some, and starts a scan', async () => {
+    const { el, http, settle } = await render({ sync: ok, artists: [] });
+    expect(el.querySelector('ob-empty-state h2')?.textContent).toBe('No music yet');
+    expect(el.querySelector('ob-empty-state a')?.getAttribute('href')).toBe('/settings/library');
+    [...el.querySelectorAll<HTMLButtonElement>('ob-empty-state button')].find((b) => b.textContent?.trim() === 'Scan Now')!.click();
+    http.expectOne({ method: 'POST', url: 'api/v1/library/scan' }).flush({});
+    await settle();
+    expect(el.querySelector('ob-empty-state h2')?.textContent).toBe('Looking through your music');
   });
 
-  it('keeps cached artists visible with a quiet notice when Lidarr is unreachable', async () => {
+  it('offers a Member with no music neither a scan nor settings', async () => {
+    const { el } = await render({ sync: ok, artists: [] }, { user: MEMBER });
+    expect(el.querySelector('ob-empty-state h2')?.textContent).toBe('No music yet');
+    expect(el.querySelector('ob-empty-state button, ob-empty-state a, .refresh')).toBeNull();
+  });
+
+  it('shows a running scan quietly, and loads the library again when it ends', async () => {
+    const { el, names, http, settle } = await render(
+      { sync: ok, artists: [artist(1, 'Burial')] },
+      { user: MEMBER, scan: scanStatus({ state: 'running', scanned: 5, total: 20 }) },
+    );
+    expect(names()).toEqual(['Burial']);
+    expect(el.querySelector('.scanning')?.textContent).toBe('Scanning, 5 of 20 files');
+    TestBed.inject(LibraryScan).status.set(scanStatus());
+    await settle();
+    http.expectOne('api/v1/library').flush({ sync: ok, artists: [artist(1, 'Burial'), artist(2, 'Sade')] });
+    await settle();
+    expect(names()).toEqual(['Burial', 'Sade']);
+    expect(el.querySelector('.scanning')).toBeNull();
+  });
+
+  it('keeps showing artists, with a quiet notice, when the library could not be updated', async () => {
     const { el, names } = await render({
-      sync: { state: 'error', lastSyncedAt: new Date(Date.now() - 3 * 3600_000).toISOString(), error: 'Nothing is listening' },
+      sync: { state: 'error', lastSyncedAt: new Date().toISOString(), error: 'MusicBrainz is not answering.' },
       artists: [artist(1, 'Burial')],
     });
     expect(names()).toEqual(['Burial']);
-    expect(el.querySelector('.notice')?.textContent).toContain('Could not reach Lidarr. Showing the library from 3 hours ago.');
-  });
-
-  it('explains when Lidarr has never been reached', async () => {
-    const { el } = await render({
-      sync: { state: 'error', lastSyncedAt: null, error: 'Nothing is listening at lidarr:8686.' },
-      artists: [],
-    });
-    expect(el.querySelector('ob-empty-state h2')?.textContent).toBe('Could not reach Lidarr');
-    expect(el.querySelector('ob-empty-state p')?.textContent).toContain('Nothing is listening');
+    expect(el.querySelector('.notice')?.textContent).toContain('MusicBrainz is not answering.');
   });
 });

@@ -68,7 +68,7 @@ async function render(detail: AlbumDetail, { configured = false } = {}) {
 }
 
 describe('AlbumPage states', () => {
-  it('not in Lidarr: Add Album, no status line or status column', async () => {
+  it('not in the library: Add Album, no status line or status column', async () => {
     const page = await render(album({ artistInLibrary: false }));
     expect(page.buttons()).toEqual(['Add Album']);
     expect(page.status()).toBeNull();
@@ -120,7 +120,7 @@ describe('AlbumPage states', () => {
     expect(page.buttons()).toEqual(['Monitored']);
   });
 
-  it('in Lidarr but unmonitored with nothing on disk: offers Add Album', async () => {
+  it('in the library but unmonitored with nothing on disk: offers Add Album', async () => {
     const page = await render(
       album({
         monitored: false,
@@ -138,7 +138,7 @@ describe('AlbumPage states', () => {
 describe('AlbumPage after a download', () => {
   it('reloads once its import leaves Activity, so it never shows a stale Wanted', async () => {
     const importing: ActivityItem = {
-      id: 'queue:1',
+      id: 'download:1',
       state: 'importing',
       albumMbid: MBID,
       albumTitle: 'Untrue',
@@ -149,10 +149,10 @@ describe('AlbumPage after a download', () => {
       detail: 'Importing into your library',
       reason: null,
       messages: [],
-      source: 'Added in Lidarr',
+      source: 'Found automatically',
       canRetry: false,
       canCancel: false,
-      lidarrLink: null,
+      canImport: false,
     };
     const snapshot = (inProgress: ActivityItem[]) => ({ attention: [], inProgress, completed: [], updatedAt: 'now', error: null });
     configure();
@@ -162,7 +162,7 @@ describe('AlbumPage after a download', () => {
       configured: true,
     });
 
-    // Lidarr finished: the item leaves the stream, and the page asks for the album again.
+    // The import finished: the item leaves the stream, and the page asks for the album again.
     store.snapshot.set(snapshot([]));
     await page.settle();
     TestBed.inject(HttpTestingController)

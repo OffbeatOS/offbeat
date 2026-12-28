@@ -106,13 +106,6 @@ export const routes: Routes = [
               import('./features/settings/integrations-settings').then((m) => m.IntegrationsSettings),
           },
           {
-            path: 'integrations/lidarr',
-            title: 'Lidarr settings',
-            canActivate: [adminGuard],
-            loadComponent: () =>
-              import('./features/settings/lidarr-settings').then((m) => m.LidarrSettings),
-          },
-          {
             path: 'integrations/prowlarr',
             title: 'Prowlarr settings',
             canActivate: [adminGuard],
@@ -131,6 +124,12 @@ export const routes: Routes = [
             canActivate: [adminGuard],
             loadComponent: () =>
               import('./features/settings/lastfm-settings').then((m) => m.LastfmSettings),
+          },
+          {
+            path: 'library',
+            title: 'Library settings',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/library-settings').then((m) => m.LibrarySettings),
           },
           {
             path: 'discovery',

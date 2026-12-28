@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
-/** "1. Account  2. Lidarr ..." progress bars from the onboarding mockup. */
+/** "1. Account  2. Your music ..." progress bars from the onboarding mockup. */
 @Component({
   selector: 'ob-step-indicator',
   changeDetection: ChangeDetectionStrategy.OnPush,

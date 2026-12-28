@@ -1,14 +1,14 @@
 import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { LastfmSettingsView, LidarrSettingsView, ProwlarrSettingsView, SabnzbdSettingsView } from '@offbeat/shared';
+import type { LastfmSettingsView, ProwlarrSettingsView, SabnzbdSettingsView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { Icon } from '../../shared/icon/icon';
 import { SettingsSection } from './settings-section';
 
 /**
- * Integrations list (settings mockup). Lidarr is required; Last.fm is optional;
- * ListenBrainz needs no setup. The others in the mockup arrive with the phases
- * that use them.
+ * Integrations list (settings mockup). Prowlarr and SABnzbd download
+ * music together; Last.fm is optional; ListenBrainz needs no setup. The others in
+ * the mockup arrive with the phases that use them.
  */
 @Component({
   selector: 'ob-integrations-settings',
@@ -111,30 +111,17 @@ import { SettingsSection } from './settings-section';
   template: `
     <ob-settings-section
       heading="Integrations"
-      description="Lidarr is required. Everything else unlocks extra features."
+      description="Prowlarr and SABnzbd together download music. Everything here is optional."
     >
+      @if (error()) {
+        <p class="error" role="alert">{{ error() }}</p>
+      }
       <div class="list">
-        <div class="row">
-          <div class="mark" aria-hidden="true">L</div>
-          <div class="about">
-            <span class="name">Lidarr</span>
-            <span class="desc">Library management, adding artists and albums, download status</span>
-            @if (error()) {
-              <span class="error">{{ error() }}</span>
-            }
-          </div>
-          @if (lidarr()) {
-            <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
-            <a class="configure" routerLink="lidarr">Configure</a>
-          } @else if (loaded()) {
-            <a class="connect" routerLink="lidarr">Connect</a>
-          }
-        </div>
         <div class="row">
           <div class="mark" aria-hidden="true">P</div>
           <div class="about">
             <span class="name">Prowlarr</span>
-            <span class="desc">Optional. See what your indexers have for an album, from its page</span>
+            <span class="desc">Finds music: Offbeat searches your indexers through it</span>
           </div>
           @if (prowlarr()?.configured) {
             <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
@@ -147,7 +134,7 @@ import { SettingsSection } from './settings-section';
           <div class="mark" aria-hidden="true">S</div>
           <div class="about">
             <span class="name">SABnzbd</span>
-            <span class="desc">Optional. Download the releases Prowlarr finds, from an album's page</span>
+            <span class="desc">Downloads music: Offbeat sends it what Prowlarr found, then imports the files</span>
           </div>
           @if (sabnzbd()?.configured) {
             <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
@@ -186,7 +173,6 @@ import { SettingsSection } from './settings-section';
 })
 export class IntegrationsSettings implements OnInit {
   private readonly api = inject(Api);
-  protected readonly lidarr = signal<LidarrSettingsView | null>(null);
   protected readonly lastfm = signal<LastfmSettingsView | null>(null);
   protected readonly prowlarr = signal<ProwlarrSettingsView | null>(null);
   protected readonly sabnzbd = signal<SabnzbdSettingsView | null>(null);
@@ -195,13 +181,11 @@ export class IntegrationsSettings implements OnInit {
 
   async ngOnInit() {
     try {
-      const [{ settings }, lastfm, prowlarr, sabnzbd] = await Promise.all([
-        this.api.get<{ settings: LidarrSettingsView | null }>('settings/lidarr'),
+      const [lastfm, prowlarr, sabnzbd] = await Promise.all([
         this.api.get<LastfmSettingsView>('settings/lastfm'),
         this.api.get<ProwlarrSettingsView>('settings/prowlarr'),
         this.api.get<SabnzbdSettingsView>('settings/sabnzbd'),
       ]);
-      this.lidarr.set(settings);
       this.lastfm.set(lastfm);
       this.prowlarr.set(prowlarr);
       this.sabnzbd.set(sabnzbd);

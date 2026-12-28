@@ -17,7 +17,7 @@ import { AlbumReleasesPanel } from './album-releases';
 
 /**
  * Album mockup. The layout is shared by every state:
- * - not in Lidarr (or unmonitored with nothing on disk): coral Add Album, no status column
+ * - not in the library (or unmonitored with nothing on disk): coral Add Album, no status column
  * - wanted (monitored, no files): "Wanted", Search Missing
  * - partial: "Partial: 11 of 13 tracks in library", Search Missing, missing tracks marked
  * - complete: no status line, Monitored
@@ -50,12 +50,12 @@ export class AlbumPage {
   protected readonly confirmAdd = signal('');
   protected readonly searchQueued = signal(false);
 
-  /** In Lidarr means Lidarr knows the album; otherwise the page offers Add Album. */
-  protected readonly inLidarr = computed(() => this.album()?.monitored !== null && this.album()?.monitored !== undefined);
+  /** Known to the library; otherwise the page offers Add Album. */
+  protected readonly inLibrary = computed(() => this.album()?.monitored !== null && this.album()?.monitored !== undefined);
 
   /** Track status only once the album is wanted: an album you have not added has nothing "missing". */
   /** Only missing tracks are marked, so a complete album gets a plain tracklist (no Status column). */
-  protected readonly showTrackStatus = computed(() => this.inLidarr() && !this.canAdd() && this.missing() > 0);
+  protected readonly showTrackStatus = computed(() => this.inLibrary() && !this.canAdd() && this.missing() > 0);
 
   protected readonly canAdd = computed(() => {
     const album = this.album();
@@ -69,7 +69,7 @@ export class AlbumPage {
     return Math.max(0, album.trackCount - album.trackFileCount);
   });
 
-  /** "Partial: 11 of 13 tracks in library", "Wanted", or nothing when complete or not in Lidarr. */
+  /** "Partial: 11 of 13 tracks in library", "Wanted", or nothing when complete or not in the library. */
   protected readonly statusLine = computed(() => {
     const album = this.album();
     if (!album || this.canAdd() || album.trackCount === null || album.trackFileCount === null) return '';
@@ -150,7 +150,7 @@ export class AlbumPage {
 
   constructor() {
     effect(() => void this.load(this.mbid()));
-    // Imported, removed, or retried: reload to show the album as Lidarr now has it.
+    // Imported, removed, or retried: reload to show the album as the library now has it.
     effect(() => {
       const album = this.album();
       const item = album ? this.store.byAlbum().get(album.mbid) : undefined;
@@ -158,7 +158,7 @@ export class AlbumPage {
       if (this.wasActive && !active) void this.reload();
       this.wasActive = active;
     });
-    // A background add finished: reload to show the album as Lidarr now has it.
+    // A background add finished: reload to show the album as the library now has it.
     effect(() => {
       const album = this.album();
       const result = album ? this.store.addResults().get(album.mbid) : undefined;

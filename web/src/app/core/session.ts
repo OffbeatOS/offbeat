@@ -27,8 +27,8 @@ export class Session {
   /** The proxy vouched for this username, but it has no Offbeat account. */
   readonly unknownProxyUser = signal<string | null>(null);
   readonly needsAdmin = signal(false);
-  /** Admins are sent back to onboarding until this is true. */
-  readonly lidarrConfigured = signal(false);
+  /** A music folder exists. Admins are sent back to onboarding until this is true. */
+  readonly libraryConfigured = signal(false);
   /** Set when the server could not be reached; the sign-in page explains it. */
   readonly unreachable = signal(false);
 
@@ -108,7 +108,7 @@ export class Session {
         this.api.get<MeResponse>('auth/me'),
       ]);
       this.needsAdmin.set(state.needsAdmin);
-      this.lidarrConfigured.set(state.lidarrConfigured);
+      this.libraryConfigured.set(state.libraryConfigured);
       this.apply(me);
       this.unreachable.set(false);
     } catch {
