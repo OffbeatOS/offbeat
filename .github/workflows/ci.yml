@@ -37,6 +37,8 @@ jobs:
     needs: check
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    # A build that hangs should fail, not wait for hours.
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
