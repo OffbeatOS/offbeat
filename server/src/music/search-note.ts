@@ -37,6 +37,7 @@ export function searchNote({ releases, rules, current, refusals }: SearchOutcome
   if (tried) return tried.length === 1 ? 'The only release that fits was tried before.' : `The ${tried.length} releases that fit were all tried before.`;
   if (by.has('seeders')) return 'Found only as torrents that too few people share.';
   if (by.has('no better')) return `Nothing better than the ${current ? QUALITY_NAMES[current] : 'files'} you have.`;
+  if (by.has('rules')) return 'Found only releases that the rules in Settings, Releases leave out.';
   const quality = by.get('quality');
   if (quality) return `Found only in ${list([...new Set(quality.map((r) => QUALITY_NAMES[r.quality]))])}, which you do not accept.`;
   const noClient = by.get('no client');

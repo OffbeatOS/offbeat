@@ -59,10 +59,16 @@ export class ReleasePreferences {
   readonly view = input.required<ReleaseRulesView>();
   readonly changed = output<ReleaseRulesView>();
 
-  protected readonly preferred = linkedSignal<ReleaseProtocol>(() => this.view().preferred);
+  // Each on its own, so that saving a rule below does not undo what is being typed here.
+  private readonly was = {
+    preferred: computed(() => this.view().preferred),
+    delayHours: computed(() => String(this.view().delayHours)),
+    minSeeders: computed(() => String(this.view().minSeeders)),
+  };
+  protected readonly preferred = linkedSignal<ReleaseProtocol>(() => this.was.preferred());
   /** As typed, so an empty box is told apart from 0. */
-  protected readonly delayHours = linkedSignal(() => String(this.view().delayHours));
-  protected readonly minSeeders = linkedSignal(() => String(this.view().minSeeders));
+  protected readonly delayHours = linkedSignal(() => this.was.delayHours());
+  protected readonly minSeeders = linkedSignal(() => this.was.minSeeders());
   protected readonly busy = signal(false);
   protected readonly saved = signal(false);
   protected readonly error = signal('');

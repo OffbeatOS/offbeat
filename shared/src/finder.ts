@@ -20,6 +20,16 @@ export interface ProwlarrSaved {
 
 export type ReleaseQuality = 'lossless-hires' | 'lossless' | 'mp3-320' | 'mp3-v0' | 'lossy' | 'unknown';
 
+/** What the rules in Settings, Releases make of a release. */
+export interface ReleaseScore {
+  /** The points of every rule that fits, together. */
+  total: number;
+  /** A rule says never, or the total is below the lowest score. Offbeat does not pick it by itself. */
+  refused: 'never' | 'too low' | null;
+  /** The rules that fit. Null points mean never. */
+  rules: { name: string; score: number | null }[];
+}
+
 /** One download an indexer offers, judged against the album being looked for. */
 export interface FoundRelease {
   /** Opaque and stable for the same download; addresses are never sent, since they can hold keys. */
@@ -39,6 +49,8 @@ export interface FoundRelease {
   accepted: boolean;
   /** In plain words: why it was rejected, or what counted against it. */
   reasons: string[];
+  /** Left out while there are no rules. */
+  score?: ReleaseScore;
 }
 
 /** `GET /albums/:mbid/releases` */

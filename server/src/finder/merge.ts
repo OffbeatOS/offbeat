@@ -19,7 +19,8 @@ function samePost(a: IndexerPost, b: IndexerPost): boolean {
   return close && Math.abs(a.postedAt - b.postedAt) < DAY_MS;
 }
 
-const dead = (post: IndexerPost) => Number(post.protocol === 'torrent' && post.seeders === 0);
+/** 1 for a torrent nobody shares, for sorting it last. */
+export const dead = (post: IndexerPost) => Number(post.protocol === 'torrent' && post.seeders === 0);
 
 /** Groups the copies of each post, the one from the preferred indexer first, unless nobody shares it there. */
 export function mergePosts(posts: Iterable<IndexerPost>): IndexerPost[][] {

@@ -23,7 +23,7 @@ export interface AlbumFiles {
 }
 
 /** What may be downloaded, and what goes first, beyond quality. */
-export interface Takes extends ReleaseOptions {
+export interface Takes extends Omit<ReleaseOptions, 'rules' | 'minScore'> {
   /** What there is a download client for. */
   downloadable: FoundRelease['protocol'][];
   now: number;
@@ -66,11 +66,11 @@ export function wanted(files: AlbumFiles, options: Qualities): 'missing' | 'upgr
 
 /**
  * What keeps a release from being downloaded by itself, from furthest off to closest:
- * it is not the album, it may not be, there is no client for it, its quality is not accepted, it
- * is no better than what is there, too few people share it, it had its chance before, or it waits
- * for one of the preferred kind. Null when nothing does.
+ * it is not the album, it may not be, there is no client for it, its quality is not accepted, a
+ * rule in Settings leaves it out, it is no better than what is there, too few people share it, it
+ * had its chance before, or it waits for one of the preferred kind. Null when nothing does.
  */
-export type Shortfall = 'not it' | 'unsure' | 'no client' | 'quality' | 'no better' | 'seeders' | 'tried' | 'waiting';
+export type Shortfall = 'not it' | 'unsure' | 'no client' | 'quality' | 'rules' | 'no better' | 'seeders' | 'tried' | 'waiting';
 
 /** When a release of the kind that is not preferred may be taken, or null when it does not have to wait. */
 export function waitsUntil({ protocol, postedAt }: FoundRelease, { downloadable, preferred, delayHours, now }: Takes): number | null {
@@ -88,6 +88,7 @@ export function shortfall(release: FoundRelease, rules: PickRules, current: Rele
   if (release.confidence < SURE) return 'unsure';
   if (!takes.downloadable.includes(release.protocol)) return 'no client';
   if (!qualities.includes(release.quality)) return 'quality';
+  if (release.score?.refused) return 'rules';
   const have = current === null ? Infinity : rank(current, qualities) + (missing ? 1 : 0);
   if (rank(release.quality, qualities) >= have) return 'no better';
   if (release.protocol === 'torrent' && (release.seeders ?? 0) < Math.max(1, takes.minSeeders)) return 'seeders';
@@ -103,12 +104,14 @@ export const picker =
     if (current !== null && !missing && !wantsUpgrade(current, rules)) return null;
     const good = releases.filter((release) => shortfall(release, rules, current) === null);
     const failed = (r: FoundRelease) => Number(failedTitles?.has(r.title) ?? false);
+    const points = (r: FoundRelease) => r.score?.total ?? 0;
     const other = (r: FoundRelease) => Number(r.protocol !== takes.preferred);
     return (
       good.sort(
         (a, b) =>
           rank(a.quality, qualities) - rank(b.quality, qualities) ||
           failed(a) - failed(b) ||
+          points(b) - points(a) ||
           other(a) - other(b) ||
           b.confidence - a.confidence ||
           (b.seeders ?? 0) - (a.seeders ?? 0) ||

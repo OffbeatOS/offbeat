@@ -1,4 +1,4 @@
-import type { AlbumReleases, FoundRelease } from '@offbeat/shared';
+import type { AlbumReleases, FoundRelease, ReleaseOptions, ReleaseScore } from '@offbeat/shared';
 import { createHash } from 'node:crypto';
 import { HttpError } from '../api/errors.js';
 import { yearOf } from '../catalog/releases.js';
@@ -6,7 +6,8 @@ import type { Indexers } from '../indexers/indexers.js';
 import { IndexerError, IndexerLimited, type IndexerPost } from '../indexers/source.js';
 import type { MusicBrainzClient } from '../integrations/musicbrainz/client.js';
 import { type AlbumTarget, byPreference, judge, searchQueries } from './match.js';
-import { mergePosts } from './merge.js';
+import { dead, mergePosts } from './merge.js';
+import { type Scorer, scorer } from './scoring.js';
 
 /** Sure enough of a match to stop trying other spellings (every search spends indexer quota). */
 const SURE = 80;
@@ -47,6 +48,7 @@ export class Finder {
     /** What there is a download client for. */
     readonly downloadable: () => FoundRelease['protocol'][],
     private readonly musicbrainz: MusicBrainzClient,
+    private readonly options: () => Pick<ReleaseOptions, 'rules' | 'minScore'>,
   ) {}
 
   releases(releaseGroupMbid: string): Promise<AlbumReleases> {
@@ -86,7 +88,7 @@ export class Finder {
    * for as long as `use` runs.
    */
   async consider<T>(releaseGroupMbid: string, target: AlbumTarget, album: FoundAlbum, posts: IndexerPost[], use: (releases: FoundRelease[]) => Promise<T>): Promise<T> {
-    const releases = judged(target, posts);
+    const releases = judged(target, posts, scorer(this.options()));
     this.newPosts.set(releaseGroupMbid, { at: Date.now(), album, releases });
     try {
       return await use(listed(releases));
@@ -125,7 +127,7 @@ export class Finder {
     if (!answered.size && errors.length) {
       throw errors.length === 1 ? errors[0]! : new IndexerError(`None of your indexers could be searched. ${errors.map((e) => sentence(e.message)).join(' ')}`);
     }
-    const releases = judged(target, posts.values());
+    const releases = judged(target, posts.values(), scorer(this.options()));
     this.offers.delete(releaseGroupMbid); // so it goes back in as the newest
     this.offers.set(releaseGroupMbid, { at: Date.now(), album, releases });
     for (const oldest of this.offers.keys()) {
@@ -185,9 +187,10 @@ export function sure(target: AlbumTarget, post: IndexerPost): boolean {
   return accepted && confidence >= SURE;
 }
 
-function judged(target: AlbumTarget, posts: Iterable<IndexerPost>): Offer['releases'] {
+function judged(target: AlbumTarget, posts: Iterable<IndexerPost>, score: Scorer): Offer['releases'] {
   return new Map(
-    mergePosts(posts).map((copies) => {
+    mergePosts(posts).map((group) => {
+      const { copies, score: points } = byScore(group, score);
       const post = copies[0]!;
       const found: FoundRelease = {
         id: releaseId(post),
@@ -199,10 +202,24 @@ function judged(target: AlbumTarget, posts: Iterable<IndexerPost>): Offer['relea
         ageDays: post.ageDays,
         postedAt: post.postedAt === null ? null : new Date(post.postedAt).toISOString(),
         ...judge(target, post),
+        ...(points ? { score: points } : {}),
       };
       return [found.id, { found, copies }];
     }),
   );
+}
+
+/**
+ * A rule can be about one indexer: then its copy goes first or last, and is left out when the
+ * rules refuse it and another copy will do.
+ */
+function byScore(group: IndexerPost[], score: Scorer): { copies: IndexerPost[]; score: ReleaseScore | null } {
+  const scored = group.map((post) => ({ post, score: score(post) }));
+  const fine = scored.filter((copy) => !copy.score?.refused);
+  // The sort is stable, so the preferred indexer stays first among equals.
+  const kept = (fine.length ? fine : scored)
+    .sort((a, b) => dead(a.post) - dead(b.post) || (b.score?.total ?? 0) - (a.score?.total ?? 0));
+  return { copies: kept.map((copy) => copy.post), score: kept[0]!.score };
 }
 
 const listed = (releases: Offer['releases']) => [...releases.values()].map((r) => r.found).sort(byPreference);

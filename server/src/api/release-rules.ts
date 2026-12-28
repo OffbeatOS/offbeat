@@ -1,12 +1,17 @@
 import type { ReleaseRulesView } from '@offbeat/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { loadReleaseOptions, releaseOptionsChangeSchema, saveReleaseOptions } from '../finder/options.js';
+import { loadIndexers } from '../indexers/settings.js';
 import { parse } from './errors.js';
 
 /** How Offbeat chooses among releases by itself. Admins only: rules can name indexers. */
 export const releaseRuleRoutes: FastifyPluginAsync = async (app) => {
   const admin = { config: { role: 'admin' as const } };
-  const view = (): ReleaseRulesView => ({ ...loadReleaseOptions(app.settings), downloadable: app.finder.downloadable() });
+  const view = (): ReleaseRulesView => ({
+    ...loadReleaseOptions(app.settings),
+    downloadable: app.finder.downloadable(),
+    indexers: loadIndexers(app.settings).map((indexer) => indexer.name),
+  });
 
   app.get('/settings/release-rules', admin, async (): Promise<ReleaseRulesView> => view());
 

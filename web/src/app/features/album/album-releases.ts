@@ -3,7 +3,7 @@ import { RouterLink } from '@angular/router';
 import type { AlbumReleases, FoundRelease } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { QUALITY_LABEL } from '../../shared/catalog/quality';
-import { formatBytes } from '../../shared/format';
+import { formatBytes, signed } from '../../shared/format';
 
 /** Admins: what the indexers have for this album, and why each does or does not match. */
 @Component({
@@ -132,6 +132,9 @@ import { formatBytes } from '../../shared/format';
                 @if (release.reasons.length) {
                   <span class="why">{{ release.reasons.join('. ') }}</span>
                 }
+                @if (scoring(release); as line) {
+                  <span class="why">{{ line }}</span>
+                }
                 @if (failed()?.id === release.id) {
                   <span class="error" role="alert">{{ failed()!.message }}</span>
                 }
@@ -214,6 +217,14 @@ export class AlbumReleasesPanel {
     ]
       .filter(Boolean)
       .join(', ');
+  }
+
+  /** Where the score comes from, and whether it keeps Offbeat from picking this one by itself. */
+  protected scoring({ score }: FoundRelease): string {
+    if (!score) return '';
+    const parts = score.rules.map((rule) => `${rule.name} ${rule.score === null ? 'never' : signed(rule.score)}`);
+    const refused = { never: 'Not picked automatically because of a rule. ', 'too low': 'Not picked automatically, below your lowest score. ' };
+    return `${score.refused ? refused[score.refused] : ''}Score ${score.total}${parts.length ? `: ${parts.join(', ')}` : ', no rule fits'}`;
   }
 
   protected async download(release: FoundRelease) {

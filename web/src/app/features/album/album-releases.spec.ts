@@ -83,6 +83,29 @@ describe('AlbumReleasesPanel', () => {
     expect(el.querySelector('li [role=alert]')).toBeNull();
   });
 
+  it('shows where a score comes from, and what keeps a release from being picked', async () => {
+    const { el, settle, press, http } = await render();
+    await press('Find Releases');
+    http.expectOne('api/v1/albums/one/releases').flush({
+      queries: [],
+      canDownload: true,
+      downloadable: ['usenet', 'torrent'],
+      releases: [
+        release({ score: { total: 7, refused: null, rules: [{ name: 'Web', score: 10 }, { name: 'Big', score: -3 }] } }),
+        release({ id: 'b', protocol: 'torrent', seeders: 4, score: { total: 0, refused: 'never', rules: [{ name: 'No torrents', score: null }] } }),
+        release({ id: 'c', score: { total: 0, refused: 'too low', rules: [] } }),
+      ],
+    } satisfies AlbumReleases);
+    await settle();
+    expect([...el.querySelectorAll('.why')].map((line) => line.textContent)).toEqual([
+      'Score 7: Web +10, Big -3',
+      'Not picked automatically because of a rule. Score 0: No torrents never',
+      'Not picked automatically, below your lowest score. Score 0, no rule fits',
+    ]);
+    expect(el.querySelectorAll('li button')).toHaveLength(3);
+    expect(el.querySelectorAll('.facts')[1]?.textContent).toContain('torrent, Indexer One');
+  });
+
   it('says why a search failed, and forgets the last album when the page changes', async () => {
     const { el, fixture, settle, press, http } = await render();
     await press('Find Releases');
