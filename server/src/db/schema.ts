@@ -217,6 +217,7 @@ export const downloads = sqliteTable(
     jobId: text('job_id').notNull(),
     /** Which of the connected download clients has it. */
     clientId: text('client_id').notNull().default('sabnzbd'),
+    protocol: text('protocol', { enum: ['usenet', 'torrent'] }).notNull().default('usenet'),
     /** Release group MBID. */
     albumMbid: text('album_mbid').notNull(),
     albumTitle: text('album_title').notNull(),
@@ -248,6 +249,8 @@ export const downloads = sqliteTable(
       .notNull()
       .default(sql`(unixepoch())`),
     finishedAt: integer('finished_at', { mode: 'timestamp' }),
+    /** When Offbeat took it out of the client. A torrent goes on sharing after its import, so it leaves later. */
+    clearedAt: integer('cleared_at', { mode: 'timestamp' }),
   },
   (table) => [index('downloads_status_idx').on(table.status), index('downloads_job_idx').on(table.jobId)],
 );
