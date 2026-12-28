@@ -19,7 +19,7 @@ Self-hosted music: your library, discovery, downloads, and streaming in one smal
 ## What works
 
 - **Discover.** Recommendations from your library and listening history, each with the reason it was picked ("Because you like NOFX"), in Safer, Balanced, or Deeper mode. Albums to start with, tag pages to explore, one-click adds, thumbs up and down, and a blocklist. Works with no API key through ListenBrainz; connect Last.fm for sharper picks.
-- **Library.** Offbeat scans your music folders and keeps its own library, with details from MusicBrainz, covers from the Cover Art Archive, artist photos from Deezer, and biographies from Wikipedia. No API keys and no other library manager needed.
+- **Library.** Offbeat scans your music folders and keeps its own library, with details from MusicBrainz, covers from the Cover Art Archive and Deezer, artist photos from Deezer, and biographies from Wikipedia. No API keys and no other library manager needed.
 - **Search, Artist, and Album pages.** Look up anything on MusicBrainz, see what you already have track by track, and add an artist or a single album in one click.
 - **Sensible adds.** Adding an artist monitors all their albums and future releases; adding one album gets just that album. Offbeat searches right away, and keeps looking for what is missing. All of it can be changed in Settings, Library.
 - **Downloads.** Add your Usenet indexers and torrent sites (Newznab and Torznab) or connect Prowlarr, connect a download client (SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge), and Offbeat searches for what you want, watches the indexers for new posts, picks the best release you accept, downloads it, then names the files and puts them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected. In Settings, Releases you can give releases points for words in their name, their indexer, or their size, or rule them out.
@@ -51,7 +51,7 @@ Coming next: streaming to Subsonic apps (Feishin, Symfonium, and others), and mo
 
 ## Quick start (Docker)
 
-Images are published for `linux/amd64` and `linux/arm64` as `ghcr.io/offbeatos/offbeat`. This page describes `0.5.0-beta.1`, a test version; `latest` is still 0.4.1, which needs Lidarr. Pin a version rather than `latest` while Offbeat is pre-1.0.
+Images are published for `linux/amd64` and `linux/arm64` as `ghcr.io/offbeatos/offbeat`. This page describes `0.5.0-beta.2`, a test version; `latest` is still 0.4.1, which needs Lidarr. Pin a version rather than `latest` while Offbeat is pre-1.0.
 
 With `docker run`:
 
@@ -62,7 +62,7 @@ docker run -d --name offbeat --restart unless-stopped \
   -v "$(pwd)/config:/app/config" \
   -v /path/to/music:/music \
   -v /path/to/downloads:/downloads \
-  ghcr.io/offbeatos/offbeat:0.5.0-beta.1
+  ghcr.io/offbeatos/offbeat:0.5.0-beta.2
 ```
 
 Or with Compose (the same file is in [docker-compose.yml](docker-compose.yml)):
@@ -70,7 +70,7 @@ Or with Compose (the same file is in [docker-compose.yml](docker-compose.yml)):
 ```yaml
 services:
   offbeat:
-    image: ghcr.io/offbeatos/offbeat:0.5.0-beta.1
+    image: ghcr.io/offbeatos/offbeat:0.5.0-beta.2
     restart: unless-stopped
     ports:
       - "3001:3001"
@@ -94,7 +94,7 @@ wget -O /boot/config/plugins/dockerMan/templates-user/my-offbeat.xml \
   https://raw.githubusercontent.com/OffbeatOS/offbeat/main/unraid/offbeat.xml
 ```
 
-Then go to Docker, Add Container, and pick offbeat under Template. Fill in your music share, and your downloads folder if you have a download client. The template uses `0.5.0-beta.1`, the current test version; change it in Repository to update. Containers on Unraid's default bridge network cannot find each other by name, so connect Prowlarr and SABnzbd by your server's IP address.
+Then go to Docker, Add Container, and pick offbeat under Template. Fill in your music share, and your downloads folder if you have a download client. The template uses `0.5.0-beta.2`, the current test version; change it in Repository to update. Containers on Unraid's default bridge network cannot find each other by name, so connect Prowlarr and SABnzbd by your server's IP address.
 
 Then open `http://<host>:3001` and follow the setup:
 
@@ -158,7 +158,7 @@ Integrations and add behavior are configured in the web UI. Environment variable
 | `PUID` / `PGID` | `1000` | User and group the container runs as |
 | `TZ` | `UTC` | Timezone for schedules |
 | `TRUST_PROXY` | `false` | Trust `X-Forwarded-*` headers. Set it to `true` behind a reverse proxy, or to how many there are when several are chained (for example `2`) |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error` |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Admins read the logs in Settings, Logs; they are also in `logs/` in the config folder (at most 10 MB) and in the container's log |
 | `SESSION_COOKIE` | `offbeat_session` | Session cookie name. Give each instance its own when several share a host, since browsers share cookies across ports |
 | `FFMPEG_PATH` | `ffmpeg` | ffmpeg, for formats a browser cannot play. Included in the Docker image; on bare metal, install ffmpeg (4.0 or later, with libmp3lame) or point this at it |
 

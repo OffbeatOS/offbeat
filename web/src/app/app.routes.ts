@@ -190,6 +190,12 @@ export const routes: Routes = [
               import('./features/settings/notifications-settings').then((m) => m.NotificationsSettings),
           },
           {
+            path: 'logs',
+            title: 'Logs',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/logs-settings').then((m) => m.LogsSettings),
+          },
+          {
             path: 'about',
             title: 'About',
             loadComponent: () => import('./features/settings/about-settings').then((m) => m.AboutSettings),

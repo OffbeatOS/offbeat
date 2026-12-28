@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { mkdir, readFile, readdir, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { within } from './artist-info.js';
 import { imageVersion } from './library.js';
 import { fetchAllowedImage } from './remote-image.js';
 
@@ -16,6 +17,12 @@ const EXTENSIONS: Record<string, string> = {
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 /** How long an album with no cover anywhere is not asked about again. */
 const MISS_TTL_MS = 60 * 60 * 1000;
+/** The same when a source did not answer, and so may have it after all. */
+const TROUBLE_TTL_MS = 30 * 1000;
+/** Cover Art Archive hands requests on to archive.org, and each step can take many seconds. */
+const ARCHIVE_TIMEOUT_MS = 30_000;
+/** How long Cover Art Archive has before another source is asked as well. */
+const HEAD_START_MS = 800;
 /** Covers fetched at once when warming a page, to be gentle with Cover Art Archive. */
 const WARM_CONCURRENCY = 8;
 /** At most this many covers warmed per page. */
@@ -47,6 +54,7 @@ interface Entry {
  */
 export class ArtworkCache {
   private readonly inFlight = new Map<string, Promise<Artwork | null>>();
+  /** Until when each album is not asked about. */
   private readonly misses = new Map<string, number>();
   private index: Map<string, Entry> | null = null;
   private total = 0;
@@ -55,6 +63,9 @@ export class ArtworkCache {
     private readonly dir: string,
     private readonly log: FastifyBaseLogger,
     private readonly maxBytes = DEFAULT_CACHE_BYTES,
+    /** Where else an album's cover is, for when Cover Art Archive is slow or has none. */
+    private readonly elsewhere: (releaseGroupMbid: string) => Promise<string | null> = async () => null,
+    private readonly headStartMs = HEAD_START_MS,
   ) {}
 
   /** The photo of an artist in the library. */
@@ -69,14 +80,35 @@ export class ArtworkCache {
     });
   }
 
-  /** An album's cover from Cover Art Archive, or null when it has none. */
+  /**
+   * An album's cover from Cover Art Archive, or from elsewhere when that has none or is slow. When
+   * the archive answers late, its cover replaces the other one. Null when there is none for now.
+   */
   async album(releaseGroupMbid: string): Promise<Artwork | null> {
     const name = `album-${releaseGroupMbid}`;
-    const missedAt = this.misses.get(name);
-    if (missedAt !== undefined && Date.now() - missedAt < MISS_TTL_MS) return null;
-    const artwork = await this.get(name, () => this.fetchRemote(`https://coverartarchive.org/release-group/${releaseGroupMbid}/front-250`));
+    if (Date.now() < (this.misses.get(name) ?? 0)) return null;
+    let trouble = false;
+    const attempt = async (source: string, url: string | null | Promise<string | null>) => {
+      try {
+        const address = await url;
+        return address ? await this.fetchImage(address) : null;
+      } catch (error) {
+        trouble = true;
+        this.log.info({ err: error, album: releaseGroupMbid }, `Could not get a cover from ${source}`);
+        return null;
+      }
+    };
+    const artwork = await this.get(name, async () => {
+      const archive = attempt('Cover Art Archive', `https://coverartarchive.org/release-group/${releaseGroupMbid}/front-250`);
+      const early = await within(this.headStartMs, archive);
+      if (early) return early;
+      const other = await attempt('Deezer', this.elsewhere(releaseGroupMbid));
+      if (!other) return archive;
+      void archive.then((late) => late && this.store(name, late)).catch(() => undefined);
+      return other;
+    });
     if (artwork) this.misses.delete(name);
-    else this.misses.set(name, Date.now());
+    else this.misses.set(name, Date.now() + (trouble ? TROUBLE_TTL_MS : MISS_TTL_MS));
     return artwork;
   }
 
@@ -123,10 +155,16 @@ export class ArtworkCache {
     return pending;
   }
 
+  /** Null when there is no such image. Throws when that is not certain. */
+  private async fetchImage(url: string): Promise<Artwork | null> {
+    const isArchive = new URL(url).hostname === 'coverartarchive.org';
+    const image = await fetchAllowedImage(url, { maxBytes: MAX_IMAGE_BYTES, ...(isArchive ? { timeoutMs: ARCHIVE_TIMEOUT_MS } : {}) });
+    return image && accept(image) ? image : null;
+  }
+
   private async fetchRemote(url: string): Promise<Artwork | null> {
     try {
-      const image = await fetchAllowedImage(url, { maxBytes: MAX_IMAGE_BYTES });
-      return image && accept(image) ? image : null;
+      return await this.fetchImage(url);
     } catch (error) {
       this.log.debug({ err: error, url }, 'Remote artwork fetch failed');
       return null;

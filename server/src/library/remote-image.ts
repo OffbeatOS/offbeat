@@ -30,7 +30,8 @@ const MAX_REDIRECTS = 3;
 /**
  * Fetches an allowlisted image, following redirects only while every hop stays
  * on the allowlist (Cover Art Archive redirects to archive.org mirrors).
- * Returns null for anything missing, oversized, or not an image.
+ * Returns null for anything missing, oversized, or not an image, and throws when the host is in
+ * trouble or does not answer, since it may have the image after all.
  */
 export async function fetchAllowedImage(
   url: string,
@@ -52,6 +53,7 @@ export async function fetchAllowedImage(
       current = new URL(location, current).toString();
       continue;
     }
+    if (response.status >= 500 || response.status === 429) throw new Error(`${new URL(current).hostname} answered with HTTP ${response.status}`);
     if (!response.ok) return null;
     const body = Buffer.from(await response.arrayBuffer());
     if (body.length === 0) return null;

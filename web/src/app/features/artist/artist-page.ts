@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import type { ArtistDetail, QualityProfile, ReleaseType, UpdateArtistRequest } from '@offbeat/shared';
+import type { ArtistDetail, QualityProfile, ReleaseSummary, ReleaseType, UpdateArtistRequest } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { AlbumCard } from '../../shared/catalog/album-card';
 import { EmptyState } from '../../shared/empty-state/empty-state';
@@ -8,8 +8,11 @@ import { PreviewButton } from '../../shared/player/preview-button';
 import { Session } from '../../core/session';
 import { ManageArtist } from '../manage/manage-artist';
 
-type TypeFilter = 'All' | ReleaseType;
-const FILTER_LABELS: Record<string, string> = { All: 'All', Album: 'Albums', EP: 'EPs', Compilation: 'Compilations' };
+/** At least some of its tracks are on disk. */
+const isOwned = ({ status }: ReleaseSummary) => status.kind === 'in-library' || status.kind === 'partial';
+
+type Filter = 'All' | 'Owned' | ReleaseType;
+const FILTER_LABELS: Record<string, string> = { All: 'All', Owned: 'In Library', Album: 'Albums', EP: 'EPs', Compilation: 'Compilations' };
 
 /**
  * Artist mockup, keyed by MusicBrainz id so the same page works before and
@@ -35,23 +38,35 @@ export class ArtistPage {
   protected readonly loadError = signal<{ status: number; message: string } | null>(null);
   protected readonly busy = signal(false);
   protected readonly actionError = signal('');
-  protected readonly filter = signal<TypeFilter>('All');
+  protected readonly filter = signal<Filter>('All');
   protected readonly bannerFailed = signal(false);
   /** To choose from; none until loaded, and none when no profile was made. */
   protected readonly profiles = signal<QualityProfile[]>([]);
 
-  /** Only offer filters for types this artist actually has. */
+  /** Only offer filters that make a difference: types this artist actually has, and what is in the library unless that is all or nothing. */
   protected readonly filters = computed(() => {
-    const types = new Set(this.artist()?.releases.map((r) => r.type));
-    return (['All', 'Album', 'EP', 'Compilation'] as const)
-      .filter((t) => t === 'All' || types.has(t))
+    const releases = this.artist()?.releases ?? [];
+    const types = new Set(releases.map((r) => r.type));
+    const owned = releases.filter(isOwned).length;
+    const offered = {
+      All: true,
+      Owned: owned > 0 && owned < releases.length,
+      Album: types.size > 1 && types.has('Album'),
+      EP: types.size > 1 && types.has('EP'),
+      Compilation: types.size > 1 && types.has('Compilation'),
+    };
+    return (['All', 'Owned', 'Album', 'EP', 'Compilation'] as const)
+      .filter((id) => offered[id])
       .map((id) => ({ id, label: FILTER_LABELS[id]! }));
   });
 
+  /** A filter can go away while it is chosen, for example when the last missing album arrives. */
+  protected readonly shown = computed(() => (this.filters().some((f) => f.id === this.filter()) ? this.filter() : 'All'));
+
   protected readonly releases = computed(() => {
-    const filter = this.filter();
+    const filter = this.shown();
     const releases = this.artist()?.releases ?? [];
-    return filter === 'All' ? releases : releases.filter((r) => r.type === filter);
+    return filter === 'All' ? releases : releases.filter((r) => (filter === 'Owned' ? isOwned(r) : r.type === filter));
   });
 
   constructor() {

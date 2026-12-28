@@ -8,5 +8,6 @@ export const SETTINGS_SECTIONS = [
   { path: 'users', label: 'Users', admin: true },
   { path: 'account', label: 'Account', admin: false },
   { path: 'notifications', label: 'Notifications', admin: true },
+  { path: 'logs', label: 'Logs', admin: true },
   { path: 'about', label: 'About', admin: false },
 ] as const;

@@ -24,6 +24,7 @@ const albumSchema = z.object({
   record_type: z.string().nullish(),
   cover_medium: z.string().nullish(),
   cover_big: z.string().nullish(),
+  artist: z.object({ name: z.string() }).nullish(),
 });
 export type DeezerAlbum = z.infer<typeof albumSchema>;
 const trackSchema = z.object({
@@ -51,6 +52,11 @@ export class DeezerClient {
 
   searchArtists(name: string): Promise<DeezerArtist[]> {
     return this.list(`search/artist?q=${encodeURIComponent(name)}&limit=10`, artistSchema);
+  }
+
+  searchAlbums(artist: string, title: string): Promise<DeezerAlbum[]> {
+    const words = (text: string) => text.replace(/"/g, ' ').trim();
+    return this.list(`search/album?q=${encodeURIComponent(`artist:"${words(artist)}" album:"${words(title)}"`)}&limit=25`, albumSchema);
   }
 
   albums(artistId: number): Promise<z.infer<typeof albumSchema>[]> {

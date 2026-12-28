@@ -41,6 +41,7 @@ export const catalogRoutes: FastifyPluginAsync = async (app) => {
 
   /** Starts fetching the album covers in a response the browser is about to render. */
   function warmCovers<T>(response: T): T {
+    app.otherCovers.learn(response);
     app.artwork.warmAlbums([...JSON.stringify(response).matchAll(COVER_URL)].map((m) => m[1]!));
     return response;
   }

@@ -1,4 +1,7 @@
-import { ChangeDetectionStrategy, Component, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, linkedSignal } from '@angular/core';
+
+/** A cover can take long to arrive the first time anyone asks for it, so a missing one is asked for again after these. */
+const RETRY_AFTER_MS = [4000, 15_000, 45_000];
 
 /**
  * Square album art (album mockups): the image when there is one, otherwise a
@@ -43,15 +46,15 @@ import { ChangeDetectionStrategy, Component, input, signal } from '@angular/core
   `,
   template: `
     <span class="ring" aria-hidden="true"></span>
-    @if (src() && !failed()) {
+    @if (address(); as url) {
       <img
-        [src]="src()"
+        [src]="url"
         alt=""
         loading="lazy"
         decoding="async"
         [class.loaded]="loaded()"
         (load)="loaded.set(true)"
-        (error)="failed.set(true)"
+        (error)="retry()"
       />
     }
   `,
@@ -59,6 +62,30 @@ import { ChangeDetectionStrategy, Component, input, signal } from '@angular/core
 export class Cover {
   readonly src = input<string | null>(null);
   readonly radius = input('8px');
-  protected readonly loaded = signal(false);
-  protected readonly failed = signal(false);
+  protected readonly loaded = linkedSignal({ source: this.src, computation: () => false });
+  /** How often it was asked for before, and whether it is waiting to be asked for again. */
+  private readonly tries = linkedSignal({ source: this.src, computation: () => ({ failed: 0, waiting: false }) });
+  protected readonly address = computed(() => {
+    const src = this.src();
+    const { failed, waiting } = this.tries();
+    if (!src || waiting) return null;
+    return failed ? `${src}${src.includes('?') ? '&' : '?'}retry=${failed}` : src;
+  });
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
+  }
+
+  protected retry() {
+    const { failed } = this.tries();
+    const src = this.src();
+    this.tries.set({ failed: failed + 1, waiting: true });
+    const wait = RETRY_AFTER_MS[failed];
+    clearTimeout(this.timer);
+    if (wait === undefined) return;
+    this.timer = setTimeout(() => {
+      if (this.src() === src) this.tries.set({ failed: failed + 1, waiting: false });
+    }, wait);
+  }
 }
