@@ -47,6 +47,9 @@ export class Catalog {
   /** Set by Activity: whether a background add is running for a release group. */
   isAdding: (releaseGroupMbid: string) => boolean = () => false;
 
+  /** Set by the app: why searching for an album now would do nothing, or null. */
+  whyNotSearch: (albumId: number) => string | null = () => null;
+
   /** One add at a time per MBID, so double clicks never add or search twice. */
   private readonly adding = new Map<string, Promise<unknown>>();
 
@@ -163,6 +166,8 @@ export class Catalog {
       monitored: null,
       trackFileCount: null,
       trackCount: null,
+      searchedAt: null,
+      searchNote: null,
       genres: pickGenres(votes, { artistName: credit.name, source: 'musicbrainz', limit: 2 }),
       tracks: tracks.map((t) => ({ ...t, hasFile: null, trackFileId: null, mimeType: null })),
       more: moreBy(more, group.id),
@@ -185,6 +190,8 @@ export class Catalog {
       monitored: album.monitored,
       trackFileCount: album.files,
       trackCount: album.total,
+      searchedAt: album.searchedAt?.toISOString() ?? null,
+      searchNote: album.searchNote,
       genres: (JSON.parse(artist.genres) as string[]).slice(0, 2),
       tracks: tracks.map((t): Track => {
         const file = t.fileId === null ? undefined : files.get(t.fileId);
@@ -300,9 +307,12 @@ export class Catalog {
     return this.album(releaseGroupMbid);
   }
 
-  /** Searches the indexers for an album in the library now. */
+  /** Searches the indexers for an album in the library now, or says why that would do nothing. */
   searchAlbum(releaseGroupMbid: string): void {
-    this.startSearch([this.requireAlbum(releaseGroupMbid).id]);
+    const { id } = this.requireAlbum(releaseGroupMbid);
+    const problem = this.whyNotSearch(id);
+    if (problem) throw new HttpError(409, problem);
+    this.startSearch([id]);
   }
 
   // Internals ----------------------------------------------------------------

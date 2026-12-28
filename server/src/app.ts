@@ -194,6 +194,7 @@ export async function buildApp({
       acquisition,
     ),
   );
+  if (!searchAlbums) app.catalog.whyNotSearch = (id) => app.acquisition.refusal(id);
   app.metadata.onNewAlbums = (ids) => app.acquisition.newAlbums(ids);
   app.addHook('onReady', async () => app.acquisition.start());
   app.addHook('onClose', async () => {

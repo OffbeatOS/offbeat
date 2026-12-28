@@ -1,17 +1,20 @@
-import type { FoundRelease, ReleaseQuality } from '@offbeat/shared';
+import type { FoundRelease } from '@offbeat/shared';
 import { and, count, eq, gt, inArray, max } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
+import { HttpError } from '../api/errors.js';
 import type { Db } from '../db/index.js';
-import { downloads as downloadRows, musicAlbums, musicArtists, musicFiles, musicTracks, releaseBlocklist } from '../db/schema.js';
+import { downloads as downloadRows, musicAlbums, musicArtists, releaseBlocklist } from '../db/schema.js';
 import type { Download, Downloads } from '../downloads/downloads.js';
 import type { Finder } from '../finder/finder.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
 import { ProwlarrError } from '../integrations/prowlarr/client.js';
 import { SabnzbdError, SabnzbdRefused } from '../integrations/sabnzbd/client.js';
 import type { SettingsStore } from '../settings/store.js';
+import { judgedBy, onDisk } from './album-files.js';
 import type { Acquisition, MusicAlbum } from './contracts.js';
 import { loadLibraryOptions } from './options.js';
-import { type AlbumFiles, nextSearchAt, picker, releaseTime, wanted, worstQuality } from './pick.js';
+import { type AlbumFiles, type PickRules, nextSearchAt, picker, releaseTime, wanted } from './pick.js';
+import { searchNote } from './search-note.js';
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -37,6 +40,7 @@ const MAX_TRIES = 3;
 const PAUSE_MS = 30 * MINUTE_MS;
 /** An album whose search went wrong for another reason is left alone this long. */
 const SKIP_MS = 6 * 60 * MINUTE_MS;
+export const NOT_CONNECTED = 'Connect an indexer and a download client in Settings, Integrations first.';
 
 /** Asked for by a person, due on the schedule, or following a failed download. */
 type Reason = 'asked' | 'scheduled' | 'failure';
@@ -80,6 +84,8 @@ export class AlbumSearches implements Acquisition {
   ) {
     downloads.subscribe((event) => {
       if (event.type === 'failed') this.searchAfterFailure(event.download);
+      // What an earlier search came to no longer says anything about this album.
+      if (event.type === 'imported') this.db.update(musicAlbums).set({ searchNote: null }).where(eq(musicAlbums.mbid, event.download.albumMbid)).run();
     });
   }
 
@@ -113,7 +119,19 @@ export class AlbumSearches implements Acquisition {
   }
 
   search(albumIds: number[]) {
+    if (!this.connected()) for (const id of albumIds) this.note(id, `Not searched. ${NOT_CONNECTED}`);
     this.enqueue(albumIds, 'asked');
+  }
+
+  /** Why searching for this album now would do nothing, for whoever asks for it; null when it would. */
+  refusal(albumId: number): string | null {
+    if (!this.connected()) return NOT_CONNECTED;
+    const album = this.album(albumId);
+    if (!album) return 'That album is not in your library.';
+    if ((releaseTime(album.releaseDate) ?? 0) > Date.now()) return `This album comes out on ${album.releaseDate}. Offbeat looks for it from then on.`;
+    if (this.downloads.has(album.mbid, ['active', 'completed'])) return 'This album is already downloading.';
+    if (!wanted(this.files(albumId), loadLibraryOptions(this.settings))) return 'You already have this album in the quality you want.';
+    return null;
   }
 
   /** Albums that turned up in a metadata refresh (`Metadata.onNewAlbums`). */
@@ -161,7 +179,7 @@ export class AlbumSearches implements Acquisition {
       .where(eq(musicAlbums.monitored, true))
       .all()
       .map((r) => r.album);
-    const files = this.files(null, options.qualities);
+    const files = onDisk(this.db);
     const busy = new Set(
       this.db
         .select({ mbid: downloadRows.albumMbid })
@@ -175,10 +193,10 @@ export class AlbumSearches implements Acquisition {
     for (const album of albums) {
       const released = releaseTime(album.releaseDate);
       if ((released ?? 0) > now || busy.has(album.mbid) || (this.skipUntil.get(album.id) ?? 0) > now) continue;
-      const have = files.get(album.id) ?? NO_FILES;
-      const kind = wanted(have, options);
+      const disk = files.get(album.id);
+      const kind = wanted(judgedBy(disk, options), options);
       if (!kind) continue;
-      const since = kind === 'upgrade' ? have.newest : Math.max(album.addedAt.getTime(), released ?? 0);
+      const since = kind === 'upgrade' ? disk!.newest : Math.max(album.addedAt.getTime(), released ?? 0);
       const due = nextSearchAt(kind, since, album.searchedAt?.getTime() ?? null);
       if (due > now) continue;
       found.push({ id: album.id, since, kind, due, isNew: kind === 'missing' && released !== null && now - released < NEW_RELEASE_MS });
@@ -188,31 +206,8 @@ export class AlbumSearches implements Acquisition {
     );
   }
 
-  /** What there is of one album, or of all. */
-  private files(albumId: number | null, qualities: ReleaseQuality[]): Map<number, AlbumFiles & { newest: number }> {
-    const tracks = this.db
-      .select({ albumId: musicTracks.albumId, total: count(), there: count(musicTracks.fileId) })
-      .from(musicTracks)
-      .where(albumId === null ? undefined : eq(musicTracks.albumId, albumId))
-      .groupBy(musicTracks.albumId)
-      .all();
-    const incomplete = new Set(tracks.filter((t) => t.there < t.total).map((t) => t.albumId));
-    const byAlbum = new Map<number, { qualities: ReleaseQuality[]; newest: number }>();
-    for (const row of this.db
-      .select({ albumId: musicFiles.albumId, quality: musicFiles.quality, newest: max(musicFiles.addedAt) })
-      .from(musicFiles)
-      .where(albumId === null ? undefined : eq(musicFiles.albumId, albumId))
-      .groupBy(musicFiles.albumId, musicFiles.quality)
-      .all()) {
-      if (row.albumId === null) continue;
-      const entry = byAlbum.get(row.albumId) ?? { qualities: [], newest: 0 };
-      entry.qualities.push(row.quality as ReleaseQuality);
-      entry.newest = Math.max(entry.newest, row.newest?.getTime() ?? 0);
-      byAlbum.set(row.albumId, entry);
-    }
-    return new Map(
-      [...byAlbum].map(([id, entry]) => [id, { missing: incomplete.has(id), quality: worstQuality(entry.qualities, qualities), newest: entry.newest }]),
-    );
+  private files(albumId: number): AlbumFiles {
+    return judgedBy(onDisk(this.db, albumId).get(albumId), loadLibraryOptions(this.settings));
   }
 
   // Searching ---------------------------------------------------------------------
@@ -230,6 +225,7 @@ export class AlbumSearches implements Acquisition {
     if (!download.automatic && !watched) return;
     if (this.downloads.failuresSince(download.albumMbid, new Date(Date.now() - DAY_MS)) >= MAX_FAILURES_A_DAY) {
       this.log.info({ albumMbid: download.albumMbid }, 'Too many failed downloads of this album today; not searching again yet');
+      this.note(row.id, `${MAX_FAILURES_A_DAY} downloads of this album failed today. Offbeat tries again another day.`);
       return;
     }
     this.enqueue([row.id], 'failure');
@@ -277,7 +273,7 @@ export class AlbumSearches implements Acquisition {
     if ((releaseTime(album.releaseDate) ?? 0) > Date.now()) return false; // the schedule gets it once it is out
     if (this.downloads.has(album.mbid, ['active', 'completed'])) return false;
     const options = loadLibraryOptions(this.settings);
-    if (!wanted(this.files(id, options.qualities).get(id) ?? NO_FILES, options)) return false;
+    if (!wanted(this.files(id), options)) return false;
 
     const { releases } = await this.finder.releases(album.mbid);
     this.failure = null;
@@ -287,7 +283,7 @@ export class AlbumSearches implements Acquisition {
     if (this.stopped || !now || (reason === 'scheduled' && !now.monitored)) return true;
     this.searched(id, new Date());
     try {
-      await this.download(now, releases, reason);
+      this.note(id, await this.download(now, releases, reason));
     } catch (error) {
       // Not the album's fault, so this search should not lengthen its wait.
       if (error instanceof SabnzbdError) this.searched(id, album.searchedAt);
@@ -296,34 +292,38 @@ export class AlbumSearches implements Acquisition {
     return true;
   }
 
-  /** Sends the best release that is accepted, moving on when one is refused. */
-  private async download(album: MusicAlbum, releases: FoundRelease[], reason: Reason) {
+  /** Sends the best release that is accepted, moving on when one is refused. Answers with why nothing was sent, or null. */
+  private async download(album: MusicAlbum, releases: FoundRelease[], reason: Reason): Promise<string | null> {
     const options = loadLibraryOptions(this.settings);
-    const have = this.files(album.id, options.qualities).get(album.id) ?? NO_FILES;
+    const have = this.files(album.id);
     const { ids, titles } = this.notAgain(album.mbid, have, reason);
-    const pick = picker({
+    const rules: PickRules = {
       qualities: options.qualities,
       upgradeUntil: options.upgradeUntil,
       missing: have.missing || have.quality === null,
       blocked: ids,
       failedTitles: titles,
-    });
+    };
+    const pick = picker(rules);
+    const refusals: string[] = [];
     for (let tries = 0; tries < MAX_TRIES; tries++) {
       const release = pick(releases, have.quality);
       if (!release) break;
       ids.add(release.id);
       try {
         await this.downloads.start(album.mbid, release.id, null, { automatic: true });
-        return;
+        return null;
       } catch (error) {
         if (error instanceof SabnzbdRefused) {
           this.downloads.blocklist({ albumMbid: album.mbid, releaseId: release.id, releaseTitle: release.title }, 'SABnzbd would not take it');
         } else if (!(error instanceof ProwlarrError)) throw error;
+        refusals.push((error as Error).message);
         // An indexer's refusal is often a daily limit, so that release may be fine another day.
         this.log.info({ albumMbid: album.mbid, reason: (error as Error).message }, 'A release was refused; trying the next');
       }
     }
     this.log.info({ albumMbid: album.mbid, found: releases.length }, 'No release to download for this album');
+    return searchNote({ releases, rules, current: have.quality, refusals });
   }
 
   /** Releases this album already had its chance with. */
@@ -338,7 +338,11 @@ export class AlbumSearches implements Acquisition {
   }
 
   private trouble(id: number, error: unknown) {
+    const note = troubleNote(error);
+    this.note(id, note);
     if (error instanceof ProwlarrError || error instanceof SabnzbdError) {
+      // Whoever asked for the others would otherwise never hear that nothing happened.
+      for (const [waiting, reason] of this.queue) if (reason === 'asked') this.note(waiting, note);
       // The rest would run into the same, slowly. The schedule finds them again later.
       this.failure = { message: error.message, at: Date.now() };
       this.pausedUntil = Date.now() + PAUSE_MS;
@@ -360,6 +364,10 @@ export class AlbumSearches implements Acquisition {
     this.db.update(musicAlbums).set({ searchedAt: at }).where(eq(musicAlbums.id, id)).run();
   }
 
+  private note(id: number, searchNote: string | null) {
+    this.db.update(musicAlbums).set({ searchNote }).where(eq(musicAlbums.id, id)).run();
+  }
+
   private pause(ms: number): Promise<void> {
     return new Promise((resolve) => {
       const timer = setTimeout(resolve, ms);
@@ -371,4 +379,10 @@ export class AlbumSearches implements Acquisition {
   }
 }
 
-const NO_FILES = { missing: true, quality: null, newest: 0 };
+/** Without the message of an indexer or download client that cannot be reached, which can hold its address. */
+function troubleNote(error: unknown): string {
+  if (error instanceof ProwlarrError) return 'Could not search, because the indexers did not answer properly. An admin can check them in Settings, Integrations.';
+  if (error instanceof SabnzbdError) return 'A release was found, but the download client did not answer. An admin can check it in Settings, Integrations.';
+  if (error instanceof MusicBrainzError || error instanceof HttpError) return `Could not search. ${error.message}`;
+  return 'The search went wrong. The server logs say more.';
+}

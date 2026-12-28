@@ -75,6 +75,18 @@ h1 {
   }
 }
 
+// What the last search came to, when it downloaded nothing.
+.search-note {
+  max-width: 560px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-2);
+
+  .when {
+    color: var(--text-3);
+  }
+}
+
 // Live download state from the activity stream (same blue bar as elsewhere).
 .live {
   display: flex;

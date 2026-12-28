@@ -84,6 +84,10 @@ export interface AlbumDetail extends ReleaseSummary {
   /** Tracks on disk and in total; null when the album is not in the library. */
   trackFileCount: number | null;
   trackCount: number | null;
+  /** Last automatic search of the indexers, as an ISO timestamp; null when there was none. */
+  searchedAt: string | null;
+  /** Why that search downloaded nothing, in plain words; null when it did, or there was none. */
+  searchNote: string | null;
   genres: string[];
   tracks: Track[];
   /** Other releases by the same artist, for "More by". */

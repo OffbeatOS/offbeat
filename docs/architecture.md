@@ -157,6 +157,7 @@ Offbeat is its own library manager. Database rows are the truth; the parts read 
 
 - Searches the indexers for wanted albums: when something is added (unless turned off), on Search Missing, and on a schedule for monitored albums that are missing and for new releases.
 - It picks the best release that matches the album and has an accepted quality, in the order set in Settings, Library, and sends it to SABnzbd.
+- **Never silent.** A search that downloads nothing leaves the reason on the album (`music_albums.search_note`, written by `music/search-note.ts`), judged by the releases that came closest: "Found only in MP3 320, which you do not accept." The album page and Wanted show it. Asking for a search that would do nothing (not out yet, already downloading, nothing connected) answers 409 with the reason.
 - **Upgrades.** An album below the upgrade limit is searched for something better, and an import then replaces its files.
 - **Failures.** A failed release goes on a blocklist so it is never picked again, and an automatic download is followed by another search.
 - Every grab, import, upgrade, and failure is a row in `music_history`, which Activity and notifications read.
