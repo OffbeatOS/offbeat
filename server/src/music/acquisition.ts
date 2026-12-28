@@ -1,6 +1,7 @@
-import type { FoundRelease } from '@offbeat/shared';
+import type { FoundRelease, SearchBacklog } from '@offbeat/shared';
 import { and, count, eq, gt, inArray, max } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
+import { z } from 'zod';
 import { HttpError } from '../api/errors.js';
 import type { Db } from '../db/index.js';
 import { downloads as downloadRows, musicAlbums, musicArtists, releaseBlocklist } from '../db/schema.js';
@@ -18,6 +19,9 @@ import { searchNote } from './search-note.js';
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
+/** Searches in a day. One can take several requests to every indexer, and many allow only a hundred or so. */
+const DAILY_LIMIT = 60;
+const TURN_MS = 2 * MINUTE_MS;
 
 export interface AcquisitionOptions {
   /** How often to see whether a scheduled search is due; null turns the schedule off (tests). */
@@ -26,7 +30,9 @@ export interface AcquisitionOptions {
   spacingMs?: number;
   /** Albums searched in a day before the schedule holds off. Albums that just came out are exempt. */
   dailyLimit?: number;
-  /** Pause between the searches someone asked for. */
+  /** Time between searches of albums somebody asked for in bulk (`searchInTurn`). The daily limit holds for them too. */
+  turnMs?: number;
+  /** Pause between the searches someone asked for one by one. */
   gapMs?: number;
 }
 
@@ -41,6 +47,10 @@ const PAUSE_MS = 30 * MINUTE_MS;
 /** An album whose search went wrong for another reason is left alone this long. */
 const SKIP_MS = 6 * 60 * MINUTE_MS;
 export const NOT_CONNECTED = 'Connect an indexer and a download client in Settings, Integrations first.';
+
+/** Albums waiting for their turn, by id, in order. In the settings, so a restart does not forget them. */
+const WAITING = 'search-waiting';
+const waitingSchema = z.array(z.number());
 
 /** Asked for by a person, due on the schedule, or following a failed download. */
 type Reason = 'asked' | 'scheduled' | 'failure';
@@ -123,6 +133,51 @@ export class AlbumSearches implements Acquisition {
     this.enqueue(albumIds, 'asked');
   }
 
+  /**
+   * Searches many albums because somebody asked: one at a time, spaced out, and within the
+   * daily limit, since every search spends the indexers' quota. The schedule starts them.
+   */
+  searchInTurn(albumIds: number[]): SearchBacklog {
+    this.saveWaiting([...new Set([...this.waiting(), ...albumIds])]);
+    this.tick();
+    return this.backlog();
+  }
+
+  /** Albums somebody asked for that wait for their turn. */
+  waiting(): number[] {
+    return this.settings.get(WAITING, waitingSchema) ?? [];
+  }
+
+  forgetWaiting() {
+    this.saveWaiting([]);
+  }
+
+  backlog(): SearchBacklog {
+    return { waiting: this.waiting().length, finishesAt: this.finishTime([]) };
+  }
+
+  /** About when the albums waiting, and these after them, have all been searched. Null when there are none. */
+  finishTime(more: number[], now = Date.now()): string | null {
+    const waiting = new Set([...this.waiting(), ...more]).size;
+    if (!waiting) return null;
+    const limit = this.options.dailyLimit ?? DAILY_LIMIT;
+    const spacing = this.options.turnMs ?? TURN_MS;
+    // When each search of the last day was, and then of each to come: the limit holds for any 24 hours.
+    const times = this.db
+      .select({ at: musicAlbums.searchedAt })
+      .from(musicAlbums)
+      .where(gt(musicAlbums.searchedAt, new Date(now - DAY_MS)))
+      .all()
+      .map((row) => row.at!.getTime())
+      .sort((a, b) => a - b);
+    for (let i = 0; i < waiting; i++) {
+      const last = times.at(-1);
+      const free = times.length >= limit ? times[times.length - limit]! + DAY_MS : 0;
+      times.push(Math.max(now, this.pausedUntil, last === undefined ? 0 : last + spacing, free));
+    }
+    return new Date(times.at(-1)!).toISOString();
+  }
+
   /** Why searching for this album now would do nothing, for whoever asks for it; null when it would. */
   refusal(albumId: number): string | null {
     if (!this.connected()) return NOT_CONNECTED;
@@ -155,17 +210,48 @@ export class AlbumSearches implements Acquisition {
 
   // The schedule -----------------------------------------------------------------
 
-  /** Starts at most one scheduled search, if it is time for one. */
+  /** Starts at most one search, if it is time for one: what just came out, then what somebody asked for, then what is due. */
   tick(now = Date.now()) {
     if (this.stopped || this.current !== null || this.queue.size || now < this.pausedUntil) return;
-    if (!loadLibraryOptions(this.settings).searchAutomatically || !this.connected()) return;
+    if (!this.connected()) return;
+    const automatic = loadLibraryOptions(this.settings).searchAutomatically;
     // Searches people asked for count too: they spend the same indexer quota.
     const last = this.db.select({ at: max(musicAlbums.searchedAt) }).from(musicAlbums).get()?.at;
-    if (last && now - last.getTime() < (this.options.spacingMs ?? 15 * MINUTE_MS)) return;
+    const passed = last ? now - last.getTime() : Infinity;
+    const scheduled = automatic && passed >= (this.options.spacingMs ?? 15 * MINUTE_MS);
+    const asked = passed >= (this.options.turnMs ?? TURN_MS) ? this.nextWaiting() : null;
+    if (!scheduled && asked === null) return;
     const today = this.db.select({ n: count() }).from(musicAlbums).where(gt(musicAlbums.searchedAt, new Date(now - DAY_MS))).get()!.n;
-    const spent = today >= (this.options.dailyLimit ?? 60);
-    const next = this.due(now).find((album) => album.isNew || !spent);
-    if (next) this.enqueue([next.id], 'scheduled');
+    const spent = today >= (this.options.dailyLimit ?? DAILY_LIMIT);
+    const due = automatic ? this.due(now) : [];
+    const fresh = due.find((album) => album.isNew);
+    if (fresh) this.enqueue([fresh.id], 'scheduled');
+    else if (spent) return;
+    else if (asked !== null) this.enqueue([asked], 'asked');
+    else if (due[0]) this.enqueue([due[0].id], 'scheduled');
+  }
+
+  /** The next album in turn. Ones that there is no longer a reason to search are forgotten. */
+  private nextWaiting(): number | null {
+    const waiting = this.waiting();
+    const at = waiting.findIndex((id) => this.isMonitored(id) && this.refusal(id) === null);
+    if (at !== 0 && waiting.length) this.saveWaiting(at === -1 ? [] : waiting.slice(at));
+    return waiting[at] ?? null;
+  }
+
+  private isMonitored(id: number): boolean {
+    const row = this.db
+      .select({ album: musicAlbums.monitored, artist: musicArtists.monitored })
+      .from(musicAlbums)
+      .innerJoin(musicArtists, eq(musicAlbums.artistId, musicArtists.id))
+      .where(eq(musicAlbums.id, id))
+      .get();
+    return !!row && row.album && row.artist;
+  }
+
+  private saveWaiting(ids: number[]) {
+    if (ids.length) this.settings.set(WAITING, ids, { encrypted: false });
+    else this.settings.delete(WAITING);
   }
 
   /** Monitored, released albums whose next search is due, most pressing first. */
@@ -258,8 +344,10 @@ export class AlbumSearches implements Acquisition {
       let asked = false;
       try {
         asked = await this.searchOne(id, reason);
+        this.hadItsTurn(id);
       } catch (error) {
-        this.trouble(id, error);
+        // While something is down it keeps its place; an album that fails by itself would hold up the rest.
+        if (!this.trouble(id, error)) this.hadItsTurn(id);
       }
       this.current = null;
       if (this.queue.size && asked) await this.pause(this.options.gapMs ?? 2000);
@@ -337,7 +425,13 @@ export class AlbumSearches implements Acquisition {
     return { ids, titles: new Set(failed.map((r) => r.releaseTitle)) };
   }
 
-  private trouble(id: number, error: unknown) {
+  private hadItsTurn(id: number) {
+    const waiting = this.waiting();
+    if (waiting.includes(id)) this.saveWaiting(waiting.filter((other) => other !== id));
+  }
+
+  /** Answers with whether something is down that every other album needs too. */
+  private trouble(id: number, error: unknown): boolean {
     const note = troubleNote(error);
     this.note(id, note);
     if (error instanceof ProwlarrError || error instanceof SabnzbdError) {
@@ -348,12 +442,14 @@ export class AlbumSearches implements Acquisition {
       this.pausedUntil = Date.now() + PAUSE_MS;
       this.log.warn({ reason: error.message, dropped: this.queue.size }, 'Album searches paused');
       this.queue.clear();
-      return;
+      return true;
     }
     // MusicBrainz being down would fail every album the same way.
-    if (error instanceof MusicBrainzError && !(error instanceof MusicBrainzNotFound)) this.pausedUntil = Date.now() + PAUSE_MS;
+    const down = error instanceof MusicBrainzError && !(error instanceof MusicBrainzNotFound);
+    if (down) this.pausedUntil = Date.now() + PAUSE_MS;
     else this.skipUntil.set(id, Date.now() + SKIP_MS);
     this.log.warn({ err: error, albumId: id }, 'An album search went wrong');
+    return down;
   }
 
   private album(id: number): MusicAlbum | undefined {

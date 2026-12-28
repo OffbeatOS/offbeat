@@ -30,6 +30,7 @@ import { DeezerClient } from './integrations/deezer/client.js';
 import { ListenBrainzClient } from './integrations/listenbrainz/client.js';
 import { MUSICBRAINZ_URL, MusicBrainzClient } from './integrations/musicbrainz/client.js';
 import { Library } from './library/library.js';
+import { WantedAlbums } from './library/wanted.js';
 import { ArtistInfo } from './library/artist-info.js';
 import { WikipediaClient } from './integrations/wikipedia/client.js';
 import { MusicMetadata, type MusicMetadataOptions } from './music/metadata.js';
@@ -58,6 +59,7 @@ declare module 'fastify' {
     downloads: Downloads;
     importer: Importer;
     acquisition: AlbumSearches;
+    wanted: WantedAlbums;
     /** Listening and similarity sources. Last.fm is null until an admin connects it. */
     sources: { lastfm: () => LastfmClient | null; listenbrainz: ListenBrainzClient };
   }
@@ -195,6 +197,7 @@ export async function buildApp({
     ),
   );
   if (!searchAlbums) app.catalog.whyNotSearch = (id) => app.acquisition.refusal(id);
+  app.decorate('wanted', new WantedAlbums(db, settings, app.acquisition, imageUrls));
   app.metadata.onNewAlbums = (ids) => app.acquisition.newAlbums(ids);
   app.addHook('onReady', async () => app.acquisition.start());
   app.addHook('onClose', async () => {

@@ -12,6 +12,7 @@ import { notificationRoutes } from './notifications.js';
 import { streamRoutes } from './stream.js';
 import { playRoutes } from './plays.js';
 import { previewRoutes } from './previews.js';
+import { wantedRoutes } from './wanted.js';
 import { finderRoutes } from './finder.js';
 import { HttpError, apiErrorHandler, errorBody } from './errors.js';
 import { libraryRoutes } from './library.js';
@@ -85,6 +86,7 @@ export const api: FastifyPluginAsync<ApiOptions> = async (
   await app.register(listeningRoutes, { lastfmUrl, timeoutMs: upstreamTimeoutMs });
   await app.register(libraryRoutes);
   await app.register(catalogRoutes);
+  await app.register(wantedRoutes);
   await app.register(activityRoutes);
   await app.register(discoverRoutes);
   await app.register(userRoutes, { cookie });

@@ -12,6 +12,7 @@ export const PRIMARY_NAV: readonly NavItem[] = [
   { label: 'Search', path: '/search', icon: 'search' },
   { label: 'Library', path: '/library', icon: 'library' },
   { label: 'Activity', path: '/activity', icon: 'activity' },
+  { label: 'Wanted', path: '/wanted', icon: 'wanted' },
 ];
 
 /** Pinned to the bottom of the sidebar. */

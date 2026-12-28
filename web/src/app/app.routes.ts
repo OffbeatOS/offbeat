@@ -93,6 +93,11 @@ export const routes: Routes = [
         loadComponent: () => import('./features/activity/activity-page').then((m) => m.ActivityPage),
       },
       {
+        path: 'wanted',
+        title: 'Wanted',
+        loadComponent: () => import('./features/wanted/wanted-page').then((m) => m.WantedPage),
+      },
+      {
         path: 'settings',
         loadComponent: () =>
           import('./features/settings/settings-layout').then((m) => m.SettingsLayout),
