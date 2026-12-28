@@ -1,5 +1,5 @@
 import type { LibraryOptions, PathMap, ReleaseQuality } from '@offbeat/shared';
-import { eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { constants } from 'node:fs';
 import { access, lstat, opendir, realpath, rm, stat, unlink } from 'node:fs/promises';
@@ -7,19 +7,22 @@ import path from 'node:path';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import { musicArtists, musicFiles, musicTracks, plays } from '../db/schema.js';
+import { downloadFolders } from '../downloads/clients.js';
 import { mimeTypeFor } from '../library/music-files.js';
 import type { SettingsStore } from '../settings/store.js';
 import { type Editions, fitEdition } from './albums.js';
+import { artistFolder } from './artist-folder.js';
+import { Blocked, type FileChanges, type Step, StepFailed } from './changes.js';
 import type { ImportResult, Metadata, MusicAlbum, MusicArtist, MusicFile, MusicTrack } from './contracts.js';
 import { hintFor } from './groups.js';
 import { linkPlays } from './link-plays.js';
 import { type Pair, matchTracks } from './match.js';
-import { IncompleteCopy, clearTemps, copyToTemp, exists, findCopy, makeFolder, moveFile, removeIfEmpty, renameFree, sameContent } from './moves.js';
-import { renderName } from './naming.js';
-import { loadLibraryOptions } from './options.js';
+import { IncompleteCopy, asOnDisk, clearTemps, copyToTemp, exists, findCopy, freeName, nameKey, removeIfEmpty, renameFree, sameContent, tempName } from './moves.js';
+import { nameParts, renderName } from './naming.js';
 import { errorCode, isInside, isSame, mapPath, overlaps, reasonFor } from './paths.js';
 import { optionsForArtist } from './profiles.js';
 import { QUALITY_NAMES, asQuality, qualityRank } from './quality.js';
+import type { RecycleFolder } from './recycle-folder.js';
 import { type RootFolder, type RootFolders, freeBytes, isSystemFolder, resolved } from './root-folders.js';
 import { type AudioInfo, type FileFacts, factsOf, isAudio, readAudio } from './tags.js';
 import { similarity } from './text.js';
@@ -34,28 +37,29 @@ const LEFTOVER = /\.(jpe?g|png|webp|gif|bmp|nfo|sfv|md5|ffp|txt|log|cue|m3u8?|pl
 const SPARE_BYTES = 100 * 1024 * 1024;
 const FAR_OFF_MS = 15_000;
 
-/** Something a person has to fix or decide. Nothing in the library was changed. */
-class Blocked extends Error {
-  constructor(readonly reasons: string[]) {
-    super(reasons.join(' '));
-  }
-}
-
-interface Incoming extends FoundFile {
+export interface Incoming extends FoundFile {
   info: AudioInfo;
   facts: FileFacts;
 }
 
 /** Where the finished download is, with links resolved. */
-interface Source {
+export interface Source {
   path: string;
   folder: string;
   isFile: boolean;
 }
 
+/** What a file is put in the library as. */
+interface Home {
+  album: MusicAlbum;
+  artist: MusicArtist;
+  root: RootFolder;
+}
+
 /** One file to put in the library. */
 interface Placement {
   file: Incoming;
+  home: Home;
   /** Null for a file on the album that is not on its track list. */
   track: MusicTrack | null;
   /** The file it takes the place of. */
@@ -68,6 +72,13 @@ interface Placement {
 
 interface Placed extends FoundFile {
   placement: Placement;
+}
+
+/** The download some files are from, to note that it is in the library. */
+interface FromDownload {
+  remote: string;
+  albumMbid: string;
+  incoming: Incoming[];
 }
 
 /** What is being imported, and what for. */
@@ -104,8 +115,6 @@ const doneSchema = z.array(
 );
 type Done = z.infer<typeof doneSchema>[number];
 
-type Undo = (() => Promise<unknown>)[];
-
 export interface ImportInput {
   path: string;
   /** Where the download client's folder is for Offbeat, when the two see it at different paths. */
@@ -115,61 +124,54 @@ export interface ImportInput {
   force?: boolean;
 }
 
+/** A file and what a person says it is. */
+export interface Assignment {
+  file: Incoming;
+  /** In a music folder already: it stays where it is, and only what Offbeat knows about it changes. */
+  inPlace: boolean;
+  albumMbid: string;
+  /** The edition whose track list they chose from. */
+  releaseMbid: string | null;
+  /** Null puts it on the album without a track. */
+  track: { medium: number; position: number } | null;
+}
+
+/** The blocked download a person took the files from. */
+export interface AssignedDownload {
+  source: Source;
+  remote: string;
+  albumMbid: string;
+  quality: ReleaseQuality;
+  /** Whether its folder is surely its own, so what came along with the music can be cleaned up too. */
+  isOwnFolder: boolean;
+}
+
 /**
  * Brings finished downloads into the library. Everything is copied and checked
- * first; only then do names change, each step with its way back, so a failure
- * at any point leaves the library as it was and the download where it is. When
- * Offbeat is stopped halfway, importing the same download again finishes the job.
+ * first; only then do names change, each step on record (see FileChanges), so
+ * a failure at any point leaves the library as it was and the download where
+ * it is. After Offbeat was stopped halfway, the same download imports again.
  */
 export class Importer {
-  /** One import at a time, so two cannot touch the same album. */
-  private last: Promise<unknown> = Promise.resolve();
-
   constructor(
     private readonly db: Db,
     private readonly settings: SettingsStore,
     private readonly metadata: Metadata,
     private readonly folders: RootFolders,
+    private readonly changes: FileChanges,
+    private readonly recycleFolder: RecycleFolder,
     private readonly log: FastifyBaseLogger,
     private readonly editions?: Editions,
   ) {}
 
   import(input: ImportInput): Promise<ImportResult> {
-    return this.oneAtATime(async () => {
-      try {
-        return await this.run(input);
-      } catch (error) {
+    return this.changes
+      .exclusive(() => this.run(input))
+      .catch((error: unknown) => {
         if (error instanceof Blocked) return { status: 'blocked', reasons: error.reasons };
         this.log.warn({ err: error, album: input.albumMbid }, 'Could not import a download');
         return { status: 'blocked', reasons: [plainReason(error)] };
-      }
-    });
-  }
-
-  /** Takes files out of the library, into the recycle folder. Either all of them go, or none do. */
-  recycle(fileIds: number[]): Promise<void> {
-    return this.oneAtATime(async () => {
-      if (!fileIds.length) return;
-      const files = this.db.select().from(musicFiles).where(inArray(musicFiles.id, fileIds)).all();
-      const undo: Undo = [];
-      try {
-        for (const file of files) await this.toRecycle(file, undo);
-        this.db.transaction((tx) => {
-          tx.update(plays).set({ trackFileId: 0 }).where(inArray(plays.trackFileId, fileIds)).run();
-          tx.delete(musicFiles).where(inArray(musicFiles.id, fileIds)).run();
-        });
-      } catch (error) {
-        await this.takeBack(undo);
-        throw error;
-      }
-      await this.tidy(files);
-    });
-  }
-
-  private oneAtATime<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.last.then(work);
-    this.last = next.catch(() => undefined);
-    return next;
+      });
   }
 
   private async run({ path: remote, pathMap = null, albumMbid, quality, force = false }: ImportInput): Promise<ImportResult> {
@@ -177,16 +179,7 @@ export class Importer {
     if (before) return before;
     const source = await this.find(remote, pathMap);
     const incoming = await this.readDownload(source);
-    let found: { album: MusicAlbum; tracks: MusicTrack[] };
-    try {
-      found = await this.metadata.ensureAlbum(albumMbid);
-    } catch (error) {
-      this.log.warn({ err: error, album: albumMbid }, 'Could not load an album to import');
-      throw new Blocked(['The album could not be loaded from MusicBrainz. Try again in a while.']);
-    }
-    const { album } = found;
-    const artist = this.db.select().from(musicArtists).where(eq(musicArtists.id, album.artistId)).get();
-    if (!artist) throw new Blocked(['The artist is no longer in the library.']);
+    const { album, artist, ...found } = await this.load(albumMbid);
 
     const facts = incoming.map((file) => file.facts);
     const tagged = hintFor(asTagged(incoming), path.dirname(source.folder)).releaseMbid;
@@ -216,17 +209,90 @@ export class Importer {
         if (reasons.length) throw new Blocked(reasons);
       }
       const root = await this.chooseRoot(artist, incoming.reduce((sum, file) => sum + file.size, 0));
-      const plan = await this.plan(job, root);
+      const plan = await this.plan(job, { album, artist, root });
       if (!plan.length) throw new Blocked(['What the library has is already as good as this download.']);
-      const note = await this.carryOut(plan, job, root, remote);
+      const note = (await this.carryOut(plan, { remote, albumMbid: album.mbid, incoming }))!;
       done = true;
-      await this.finish(source, note, plan.map((p) => p.old).filter((old) => old !== null));
+      await this.finish(source, note, replacedBy(plan));
       return { status: 'imported', files: plan.length, upgraded: note.upgraded };
     } finally {
       if (!done) {
         await edition.undo().catch((error: unknown) => this.log.warn({ err: error, album: albumMbid }, 'Could not go back to the previous edition'));
       }
     }
+  }
+
+  /**
+   * Puts files where a person says they belong. Files from elsewhere are
+   * copied in and named like any import; ones in a music folder stay where they
+   * are. What a track had before goes to the recycle folder. `read` runs once
+   * nothing else changes files, so what it answers stays true.
+   */
+  assign(read: () => Promise<{ assignments: Assignment[]; download: AssignedDownload | null }>): Promise<{ files: number; upgraded: boolean }> {
+    return this.changes.exclusive(async () => {
+      const { assignments, download } = await read();
+      const assigned = new Set(assignments.map(({ file }) => nameKey(file.path)));
+      const plan: Placement[] = [];
+      for (const albumMbid of new Set(assignments.map((a) => a.albumMbid))) {
+        const mine = assignments.filter((a) => a.albumMbid === albumMbid);
+        plan.push(...(await this.planAssigned(mine, assigned, download?.quality ?? 'unknown')));
+      }
+      const there = plan.flatMap((p) => (p.there ? [nameKey(p.there)] : []));
+      if (new Set(there).size < there.length) throw new Blocked(['Two of these files are exactly the same. Leave one of them out.']);
+      const outside = assignments.filter((a) => !a.inPlace).map((a) => a.file);
+      const done = await this.carryOut(plan, download ? { ...download, incoming: outside } : null);
+      const replaced = replacedBy(plan);
+      if (download?.isOwnFolder && done) await this.finish(download.source, done, replaced);
+      else await this.finishAssigned(outside, replaced);
+      return { files: plan.length, upgraded: replaced.length > 0 };
+    });
+  }
+
+  private async planAssigned(assignments: Assignment[], assigned: ReadonlySet<string>, promised: ReleaseQuality): Promise<Placement[]> {
+    const { album, artist, tracks } = await this.load(assignments[0]!.albumMbid);
+    const at = assignments.map(({ track, releaseMbid }) => {
+      const index = track ? tracks.findIndex((t) => t.medium === track.medium && t.position === track.position) : -1;
+      if (track && (index === -1 || releaseMbid !== album.releaseMbid)) throw new Blocked([`The track list of ${album.title} has changed. Look at the files again.`]);
+      return index;
+    });
+    const used = at.filter((index) => index !== -1);
+    if (new Set(used).size < used.length) throw new Blocked([`Two files are on the same track of ${album.title}. Choose another track for one of them.`]);
+    const plan: Placement[] = [];
+    const incoming: Incoming[] = [];
+    const pairs: Pair[] = [];
+    for (const [i, { file, inPlace }] of assignments.entries()) {
+      const track = tracks[at[i]!] ?? null;
+      if (!inPlace) {
+        if (track) pairs.push({ file: incoming.length, track: at[i]!, by: 'position' });
+        incoming.push(file);
+        continue;
+      }
+      const root = this.folders.list().find((folder) => isInside(file.path, folder.path));
+      if (!root) throw new Blocked([`${file.path} is not in a music folder any more.`]);
+      const old = track?.fileId ? (this.db.select().from(musicFiles).where(eq(musicFiles.id, track.fileId)).get() ?? null) : null;
+      const quality = file.info.quality === 'unknown' ? promised : file.info.quality;
+      plan.push({ file, home: { album, artist, root }, track, old: old && assigned.has(nameKey(old.path)) ? null : old, target: file.path, there: file.path, quality });
+    }
+    if (incoming.length) {
+      const root = await this.chooseRoot(artist, incoming.reduce((sum, file) => sum + file.size, 0));
+      const job: Job = { incoming, album, artist, tracks, pairs, options: optionsForArtist(this.db, this.settings, artist.id), promised, force: true };
+      plan.push(...(await this.plan(job, { album, artist, root }, assigned)));
+    }
+    return plan;
+  }
+
+  /** The album, its artist, and its tracks, from MusicBrainz when it is not in the library yet. */
+  private async load(albumMbid: string): Promise<{ album: MusicAlbum; artist: MusicArtist; tracks: MusicTrack[] }> {
+    let found: { album: MusicAlbum; tracks: MusicTrack[] };
+    try {
+      found = await this.metadata.ensureAlbum(albumMbid);
+    } catch (error) {
+      this.log.warn({ err: error, album: albumMbid }, 'Could not load an album to import');
+      throw new Blocked(['The album could not be loaded from MusicBrainz. Try again in a while.']);
+    }
+    const artist = this.db.select().from(musicArtists).where(eq(musicArtists.id, found.album.artistId)).get();
+    if (!artist) throw new Blocked(['The artist is no longer in the library.']);
+    return { ...found, artist };
   }
 
   /** The answer for a download that is in the library already, after finishing what was left to do. Null for a new one. */
@@ -250,7 +316,7 @@ export class Importer {
   // The download --------------------------------------------------------------
 
   /** Where Offbeat sees the download, once it is known to be a safe place to read and clean up. */
-  private async find(remote: string, mapping: PathMap | null): Promise<Source> {
+  async find(remote: string, mapping: PathMap | null): Promise<Source> {
     if (!remote.trim()) throw new Blocked(['The download client did not say where the finished download is.']);
     const local = mapping ? mapPath(remote, mapping) : path.resolve(remote);
     if (local === null) {
@@ -341,119 +407,82 @@ export class Importer {
   }
 
   /** What goes where. Tracks whose current file is as good are left alone, unless `force`. */
-  private async plan({ incoming, album, artist, tracks, pairs, options, promised, force }: Job, root: RootFolder): Promise<Placement[]> {
+  private async plan({ incoming, album, artist, tracks, pairs, options, promised, force }: Job, home: Home, staying: ReadonlySet<string> = new Set()): Promise<Placement[]> {
+    const { root } = home;
     const linkedIds = tracks.map((t) => t.fileId).filter((id) => id !== null);
     const linked = new Map(
       (linkedIds.length ? this.db.select().from(musicFiles).where(inArray(musicFiles.id, linkedIds)).all() : []).map((file) => [file.id, file]),
     );
-    const discs = new Set(tracks.map((t) => t.medium)).size > 1;
     const paired = new Map(pairs.map((pair) => [pair.file, tracks[pair.track]!]));
-    const year = Number(/^\d{4}/.exec(album.releaseDate ?? '')?.[0] ?? 0) || null;
     // Stay with the folder the artist already has, whatever it is called.
-    const artistFolder = options.naming.split('/')[0]!.trim() === '{artist}' ? this.artistFolder(artist, root) : null;
+    const folder = options.naming.split('/')[0]!.trim() === '{artist}' ? artistFolder(this.db, artist, root) : null;
     const out: Placement[] = [];
     for (const [i, file] of incoming.entries()) {
       const track = paired.get(i) ?? null;
-      const old = track?.fileId ? (linked.get(track.fileId) ?? null) : null;
+      const current = track?.fileId ? (linked.get(track.fileId) ?? null) : null;
+      // One that is getting another track in the same go is not replaced.
+      const old = current && staying.has(nameKey(current.path)) ? null : current;
       const quality = file.info.quality === 'unknown' ? promised : file.info.quality;
       if (old && (await sameContent(file.path, old.path))) {
-        out.push({ file, track, old, target: old.path, there: old.path, quality });
+        out.push({ file, home, track, old, target: old.path, there: old.path, quality });
         continue;
       }
       if (old && !force && qualityRank(quality, options) <= qualityRank(asQuality(old.quality), options)) continue;
-      const segments = renderName(
-        options.naming,
-        {
-          artist: artist.name,
-          album: album.title,
-          year,
-          disc: discs ? (track?.medium ?? file.facts.disc) : null,
-          track: track?.position ?? file.facts.track,
-          title: track?.title ?? file.facts.title ?? path.parse(file.path).name,
-          quality,
-        },
-        path.extname(file.path),
-      );
-      if (artistFolder && segments.length > 1) segments[0] = artistFolder;
-      const target = path.join(root.path, ...segments);
+      const segments = renderName(options.naming, nameParts({ artist, album, tracks, track, facts: file.facts, quality, file: file.path }), path.extname(file.path));
+      if (folder && segments.length > 1) segments[0] = folder;
+      const target = await asOnDisk(path.join(root.path, ...segments), root.path);
       if (!isInside(target, root.path)) throw new Blocked([`${segments.join('/')} is outside the music folder.`]);
-      out.push({ file, track, old, target, there: await findCopy(file.path, target), quality });
+      out.push({ file, home, track, old, target, there: await findCopy(file.path, target), quality });
     }
     // Extra files alone, with every track kept as it is, are not an upgrade.
     return force || out.some((p) => p.track) ? out : [];
   }
 
-  /** The name of the folder in `root` that holds this artist, when there is exactly one and it is theirs alone. */
-  private artistFolder(artist: MusicArtist, root: RootFolder): string | null {
-    if (artist.path && isInside(artist.path, root.path) && isSame(path.dirname(artist.path), root.path)) return path.basename(artist.path);
-    const top = (file: string) => {
-      const parts = path.relative(root.path, file).split(path.sep);
-      return parts.length > 2 ? parts[0]! : null;
-    };
-    const inRoot = this.db
-      .select({ path: musicFiles.path, artistId: musicFiles.artistId })
-      .from(musicFiles)
-      .all()
-      .filter((file) => isInside(file.path, root.path));
-    const theirs = new Set(inRoot.filter((file) => file.artistId === artist.id).map((file) => top(file.path)));
-    const [only] = theirs;
-    if (theirs.size !== 1 || !only) return null;
-    return inRoot.some((file) => file.artistId !== null && file.artistId !== artist.id && top(file.path) === only) ? null : only;
-  }
-
-  /** Copies everything, then swaps it in. Undoes every step when one fails. */
-  private async carryOut(plan: Placement[], job: Job, root: RootFolder, remote: string): Promise<Done> {
-    const undo: Undo = [];
-    try {
-      const realRoot = await realpath(root.path);
-      const temps = new Map<Placement, string>();
-      for (const folder of new Set(plan.map((p) => path.dirname(p.target)))) await clearTemps(folder);
-      for (const placement of plan) {
-        const { file, target } = placement;
-        if (placement.there) continue;
-        const folder = path.dirname(target);
-        const made = await makeFolder(folder);
-        undo.push(async () => {
-          for (const dir of made) await removeIfEmpty(dir);
-        });
-        // A link among the library's folders must not send music somewhere else.
-        const real = await realpath(folder);
-        if (!isInside(real, realRoot) && !isSame(real, realRoot)) throw new Blocked([`${folder} leads outside the music folder ${root.path}.`]);
-        const temp = await copyToTemp(file.path, folder, file.size);
-        temps.set(placement, temp);
-        undo.push(() => rm(temp, { force: true }));
-      }
-
-      const placed: Placed[] = [];
-      for (const placement of plan) {
-        const { old, there, target } = placement;
-        if (old && !(there && isSame(old.path, there))) await this.toRecycle(old, undo);
-        let at = there;
-        if (!at) {
-          const name = await renameFree(temps.get(placement)!, target);
-          undo.push(() => rm(name, { force: true }));
-          at = name;
-        }
-        placed.push({ placement, ...(await foundFile(at)) });
-      }
-      return this.record(placed, job, root, remote);
-    } catch (error) {
-      await this.takeBack(undo);
-      throw error;
+  /** Copies everything, then swaps it in. `download` is noted as done with it, when there is one. */
+  private async carryOut(plan: Placement[], download: FromDownload | null): Promise<Done | null> {
+    const steps: Step[] = [];
+    const taken = new Set<string>();
+    const vacated = new Set<string>();
+    for (const { old, there } of plan) {
+      if (!old || (there && isSame(old.path, there)) || !(await exists(old.path))) continue;
+      const move = await this.recycleFolder.move(old.path, taken);
+      if (!move) throw new Blocked([`${old.path} is not in a music folder, so it was left alone.`]);
+      steps.push(move);
+      vacated.add(nameKey(old.path));
     }
+    const places = new Map<Placement, string>();
+    for (const placement of plan) {
+      const { file, target, there, home } = placement;
+      if (!there) {
+        const to = await freeName(target, taken, vacated);
+        taken.add(nameKey(to));
+        steps.push({ do: 'copy', source: file.path, size: file.size, temp: path.join(path.dirname(to), tempName()), to, within: home.root.path });
+        places.set(placement, to);
+      } else places.set(placement, there);
+    }
+    return this.changes.run(steps, async () => {
+      const placed: Placed[] = [];
+      for (const [placement, at] of places) placed.push({ placement, ...(await foundFile(at)) });
+      return () => this.record(placed, download);
+    });
   }
 
-  private record(placed: Placed[], { album, artist, incoming }: Job, root: RootFolder, remote: string): Done {
+  private record(placed: Placed[], download: FromDownload | null): Done | null {
     return this.db.transaction((tx) => {
-      const fileIds: number[] = [];
-      let upgraded = false;
-      for (const { placement, path: at, size, modifiedAt } of placed) {
-        const { file, track, old, quality } = placement;
-        const { tags, ...sound } = file.info;
-        const row = { artistId: artist.id, albumId: album.id, size, modifiedAt, ...sound, quality, tags: JSON.stringify(tags) };
+      const ids = new Map<Placed, number>();
+      const replacing = new Map<Placed, MusicFile>();
+      for (const one of placed) {
+        const { old } = one.placement;
         // A new file gets a new id even under the old name, so no browser plays the old one from its cache.
-        const replaced = old && !(isSame(old.path, at) && old.size === size && old.modifiedAt === modifiedAt) ? old : null;
-        if (replaced) tx.delete(musicFiles).where(eq(musicFiles.id, replaced.id)).run();
+        if (old && !(isSame(old.path, one.path) && old.size === one.size && old.modifiedAt === one.modifiedAt)) replacing.set(one, old);
+      }
+      // All of them first: a new file can have the name another one had.
+      for (const old of replacing.values()) tx.delete(musicFiles).where(eq(musicFiles.id, old.id)).run();
+      for (const one of placed) {
+        const { placement, path: at, size, modifiedAt } = one;
+        const { file, quality, home } = placement;
+        const { tags, ...sound } = file.info;
+        const row = { artistId: home.artist.id, albumId: home.album.id, size, modifiedAt, ...sound, quality, tags: JSON.stringify(tags) };
         // A scan may have come across the new file a moment ago.
         const { id } = tx
           .insert(musicFiles)
@@ -461,58 +490,37 @@ export class Importer {
           .onConflictDoUpdate({ target: musicFiles.path, set: row })
           .returning({ id: musicFiles.id })
           .get();
-        fileIds.push(id);
-        if (replaced) {
-          upgraded = true;
-          tx.update(plays).set({ trackFileId: id, mimeType: mimeTypeFor({ path: at, codec: sound.codec }) }).where(eq(plays.trackFileId, replaced.id)).run();
-        }
+        ids.set(one, id);
+        // It may have been on another track until now.
+        tx.update(musicTracks).set({ fileId: null }).where(eq(musicTracks.fileId, id)).run();
+        const replaced = replacing.get(one);
+        if (!replaced) continue;
+        tx.update(plays).set({ trackFileId: id, mimeType: mimeTypeFor({ path: at, codec: sound.codec }) }).where(eq(plays.trackFileId, replaced.id)).run();
+      }
+      for (const [{ placement, path: at }, fileId] of ids) {
+        const { track, file, home } = placement;
         if (track) {
-          const updated = tx.update(musicTracks).set({ fileId: id }).where(eq(musicTracks.id, track.id)).run();
+          const updated = tx.update(musicTracks).set({ fileId }).where(eq(musicTracks.id, track.id)).run();
           // The album was refreshed or removed meanwhile: go back rather than lose track of files.
           if (!updated.changes) throw new Blocked(['The album changed while it was being imported. Try again.']);
         }
+        // Where a file happened to be before says nothing about where the artist's folder is.
+        const top = isSame(at, file.path) ? [] : path.relative(home.root.path, at).split(path.sep);
+        if (top.length > 2) {
+          tx.update(musicArtists)
+            .set({ path: path.join(home.root.path, top[0]!) })
+            .where(and(eq(musicArtists.id, home.artist.id), isNull(musicArtists.path)))
+            .run();
+        }
       }
-      if (!artist.path) {
-        const top = path.relative(root.path, placed[0]!.path).split(path.sep);
-        if (top.length > 2) tx.update(musicArtists).set({ path: path.join(root.path, top[0]!) }).where(eq(musicArtists.id, artist.id)).run();
-      }
-      const source = incoming.map(({ path: at, size, modifiedAt }) => ({ path: at, size, modifiedAt }));
-      const done: Done = { path: remote, albumMbid: album.mbid, source, folder: path.dirname(placed[0]!.path), fileIds, upgraded };
-      const others = (this.settings.get(DONE_KEY, doneSchema) ?? []).filter((d) => d.path !== remote);
+      if (!download) return null;
+      const source = download.incoming.map(({ path: at, size, modifiedAt }) => ({ path: at, size, modifiedAt }));
+      const done: Done = { path: download.remote, albumMbid: download.albumMbid, source, folder: path.dirname(placed[0]!.path), fileIds: [...ids.values()], upgraded: replacing.size > 0 };
+      const others = (this.settings.get(DONE_KEY, doneSchema) ?? []).filter((d) => d.path !== download.remote);
       // The same connection, so this is saved together with the files or not at all.
       this.settings.set(DONE_KEY, [done, ...others].slice(0, MAX_DONE), { encrypted: false });
       return done;
     });
-  }
-
-  /** Moves a library file to the recycle folder, noting how to bring it back. A file that is already gone is fine. */
-  private async toRecycle(file: MusicFile, undo: Undo): Promise<void> {
-    const root = this.folders.list().find((folder) => isInside(file.path, folder.path));
-    if (!root) throw new Blocked([`${file.path} is not in a music folder, so it was left alone.`]);
-    if (!(await exists(file.path))) return;
-    const recycle = loadLibraryOptions(this.settings).recycleFolder ?? path.join(root.path, RECYCLE_FOLDER);
-    const day = new Date().toISOString().slice(0, 10);
-    let moved: string;
-    try {
-      moved = await moveFile(file.path, path.join(recycle, day, path.relative(root.path, file.path)));
-    } catch (error) {
-      throw new Blocked([`The current file could not be moved to the recycle folder ${recycle}, so nothing was replaced. ${reasonFor(error)}`]);
-    }
-    undo.push(async () => {
-      const back = await moveFile(moved, file.path);
-      if (!isSame(back, file.path)) throw new Error(`Restored as ${back}`);
-    });
-  }
-
-  private async takeBack(undo: Undo): Promise<void> {
-    for (const step of undo.reverse()) {
-      try {
-        await step();
-      } catch (error) {
-        // The file still exists in the recycle folder; say so loudly instead of stopping halfway.
-        this.log.error({ err: error }, 'Could not undo part of a failed import. Look in the recycle folder for the original files.');
-      }
-    }
   }
 
   // Afterwards ----------------------------------------------------------------
@@ -528,19 +536,25 @@ export class Importer {
     };
     await attempt('Could not link earlier plays', () => linkPlays(this.db));
     if (!source.isFile) await attempt('Could not bring a cover image along', () => bringCover(source.folder, done.folder));
-    await attempt('Could not tidy up after replaced files', () => this.tidy(replaced));
-    await attempt('Could not clean up a finished download', () => cleanUp(source, done.source));
+    await attempt('Could not tidy up after replaced files', () => this.changes.tidy(replaced.map((file) => path.dirname(file.path))));
+    // Without a folder per job, this is the one with everybody's downloads.
+    const isShared = downloadFolders(this.settings).some((folder) => isSame(folder, source.folder) || isInside(folder, source.folder));
+    await attempt('Could not clean up a finished download', () => cleanUp({ ...source, isFile: source.isFile || isShared }, done.source));
   }
 
-  /** Folders that recycling left empty. */
-  private async tidy(files: MusicFile[]): Promise<void> {
-    const roots = this.folders.list();
-    for (const folder of new Set(files.map((file) => path.dirname(file.path)))) {
-      if (roots.some((root) => isInside(folder, root.path))) await removeIfEmpty(folder);
+  /** After files from a folder a person pointed at: only those files are cleaned up, whatever else is there. */
+  private async finishAssigned(files: Incoming[], replaced: MusicFile[]): Promise<void> {
+    try {
+      linkPlays(this.db);
+      await this.changes.tidy(replaced.map((file) => path.dirname(file.path)));
+      for (const file of files) await letGo(file);
+    } catch (error) {
+      this.log.warn({ err: error }, 'Could not tidy up after an import');
     }
   }
 }
 
+const replacedBy = (plan: Placement[]) => plan.map((p) => p.old).filter((old) => old !== null);
 const asTagged = (incoming: Incoming[]) => incoming.map((file) => ({ path: file.path, tags: file.info.tags }));
 
 /** Why these files may not be the album. Empty when they clearly are. */
@@ -626,11 +640,7 @@ async function bringCover(from: string, to: string): Promise<void> {
  * walk follows no links, so nothing outside the download can be reached.
  */
 async function cleanUp(source: Source, imported: FoundFile[]): Promise<void> {
-  for (const file of imported) {
-    // Changed since it was copied: not the file that was imported.
-    const now = await lstat(file.path).catch(() => null);
-    if (now?.isFile() && now.size === file.size && Math.trunc(now.mtimeMs) === file.modifiedAt) await unlink(file.path);
-  }
+  for (const file of imported) await letGo(file);
   if (source.isFile) return;
   const left = await walk(source.folder);
   // Music that is still here was not part of this import, so its companions stay too.
@@ -638,6 +648,12 @@ async function cleanUp(source: Source, imported: FoundFile[]): Promise<void> {
   for (const file of left.files) if (LEFTOVER.test(path.basename(file.path))) await unlink(file.path);
   for (const folder of left.folders.reverse()) await removeIfEmpty(folder);
   await removeIfEmpty(source.folder);
+}
+
+/** Removes a file whose copy is in the library, unless it changed since it was copied. */
+async function letGo(file: FoundFile): Promise<void> {
+  const now = await lstat(file.path).catch(() => null);
+  if (now?.isFile() && now.size === file.size && Math.trunc(now.mtimeMs) === file.modifiedAt) await unlink(file.path);
 }
 
 const fingerprint = (file: FoundFile) => `${file.path}\n${file.size}\n${file.modifiedAt}`;
@@ -660,7 +676,15 @@ function list(names: string[]): string {
   return names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')}, and ${names.length - 3} more`;
 }
 
-function plainReason(error: unknown): string {
-  if (error instanceof IncompleteCopy) return `${error.message}. Nothing was changed.`;
-  return errorCode(error) ? `The files could not be copied into the library. ${reasonFor(error)}` : 'Something went wrong while importing. Nothing was changed. Check the server logs.';
+/** What went wrong with files, for the person who asked. Everything is back as it was by then. */
+export function plainReason(error: unknown): string {
+  if (error instanceof StepFailed) {
+    if (error.cause instanceof IncompleteCopy) return `${error.cause.message}. Nothing was changed.`;
+    if (error.step.do === 'copy') return `The files could not be copied into the library. ${error.message}`;
+    const recycled = error.step.to.split(path.sep).includes(RECYCLE_FOLDER);
+    return recycled
+      ? `${path.basename(error.step.from)} could not be moved to the recycle folder ${error.step.within}, so nothing was changed. ${error.message}`
+      : `${path.basename(error.step.from)} could not be moved to ${error.step.to}, so nothing was changed. ${error.message}`;
+  }
+  return errorCode(error) ? `The files could not be read. ${reasonFor(error)}` : 'Something went wrong. Nothing was changed. Check the server logs.';
 }

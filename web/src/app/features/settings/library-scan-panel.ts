@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import type { UnmatchedFile } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { LibraryScan, scanProgress } from '../../core/library-scan';
@@ -11,6 +12,7 @@ const BATCH = 100;
 /** How the last scan went or is going, Scan Now, and the files that belong to no album. */
 @Component({
   selector: 'ob-library-scan-panel',
+  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     libraryPartStyles,
@@ -115,11 +117,12 @@ const BATCH = 100;
       <div class="head">
         <h3>Files without an album</h3>
         <p>
-          Offbeat could not tell which album {{ unmatchedCount() === 1 ? 'this file belongs' : 'these files belong' }} to. Correct
-          the artist and album tags, then scan again.
+          Offbeat could not tell which album {{ unmatchedCount() === 1 ? 'this file belongs' : 'these files belong' }} to. Choose
+          the album yourself, or correct the artist and album tags and scan again.
         </p>
       </div>
       <div class="actions">
+        <a class="btn btn-outline btn-sm" routerLink="/manage/import">Choose Albums</a>
         <button class="btn btn-outline btn-sm" type="button" [attr.aria-expanded]="!!files()" [disabled]="loadingFiles()" (click)="toggleFiles()">
           {{ files() ? 'Hide' : 'Show' }} {{ unmatchedCount().toLocaleString() }} {{ unmatchedCount() === 1 ? 'file' : 'files' }}
         </button>

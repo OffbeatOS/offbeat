@@ -14,6 +14,7 @@ import { Session } from '../../core/session';
 import { formatDuration, timeAgo } from '../../shared/format';
 import { PlayingBars } from '../../shared/player/playing-bars';
 import { AlbumReleasesPanel } from './album-releases';
+import { ManageAlbum } from '../manage/manage-album';
 
 /** A search that ends sooner than the activity stream shows it: ask for what it came to after this long. */
 const SEARCH_CHECK_MS = 6000;
@@ -31,7 +32,7 @@ const SEARCH_CHECK_MS = 6000;
  */
 @Component({
   selector: 'ob-album-page',
-  imports: [RouterLink, CdkMenuTrigger, CdkMenu, CdkMenuItem, AlbumCard, AlbumReleasesPanel, Cover, EmptyState, Icon, PlayingBars],
+  imports: [RouterLink, CdkMenuTrigger, CdkMenu, CdkMenuItem, AlbumCard, AlbumReleasesPanel, Cover, EmptyState, Icon, ManageAlbum, PlayingBars],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './album-page.scss',
   templateUrl: './album-page.html',
@@ -191,7 +192,7 @@ export class AlbumPage {
   }
 
   /** Refreshes the album in place, without the loading state. */
-  private async reload() {
+  protected async reload() {
     try {
       this.album.set(await this.api.get<AlbumDetail>(`albums/${this.mbid()}`));
     } catch {

@@ -1,0 +1,182 @@
+import { type Type, inputBinding, outputBinding } from '@angular/core';
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
+import type { AlbumFile, CurrentUser, ImportAlbum, ImportFile, ImportLook, RecycleView, RenamePlan } from '@offbeat/shared';
+import { ADMIN, MEMBER, signIn } from '../../testing/users';
+import { ImportPage } from './import-page';
+import { ManageAlbum } from './manage-album';
+import { ManageArtist } from './manage-artist';
+import { RecyclePanel } from './recycle-panel';
+
+function render<T>(component: Type<T>, inputs: Record<string, unknown> = {}, user: CurrentUser = ADMIN, outputs: Record<string, () => void> = {}) {
+  TestBed.configureTestingModule({ providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });
+  signIn(user);
+  const http = TestBed.inject(HttpTestingController);
+  const fixture = TestBed.createComponent(component, {
+    bindings: [...Object.entries(inputs).map(([name, value]) => inputBinding(name, () => value)), ...Object.entries(outputs).map(([name, heard]) => outputBinding(name, heard))],
+  });
+  const el = fixture.nativeElement as HTMLElement;
+  const settle = async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    await fixture.whenStable();
+    fixture.detectChanges();
+  };
+  fixture.detectChanges();
+  const buttons = () => [...el.querySelectorAll('button')].map((b) => b.textContent!.trim());
+  const click = async (label: string) => {
+    [...el.querySelectorAll('button')].find((b) => b.textContent!.trim() === label)!.click();
+    await settle();
+  };
+  const answer = async (method: string, url: string, body: object | null, status = 200) => {
+    const request = http.expectOne({ method, url: `api/v1/${url}` });
+    request.flush(body, { status, statusText: 'x' });
+    await settle();
+    return request.request.body as unknown;
+  };
+  return { el, http, settle, buttons, click, answer };
+}
+
+const file = (over: Partial<ImportFile> = {}): ImportFile => ({
+  path: '/done/x/1.flac', name: '1.flac', size: 5_000_000, modifiedAt: 5, quality: 'lossless', durationMs: 60_000, title: 'One', track: 1, albumMbid: null, albumTrack: null, ...over,
+});
+const album = (over: Partial<ImportAlbum> = {}): ImportAlbum => ({
+  mbid: 'al', title: 'Album', artist: 'Artist', year: 2001, releaseMbid: 're',
+  tracks: [
+    { medium: 1, position: 1, title: 'One', durationMs: null, hasFile: false },
+    { medium: 1, position: 2, title: 'Two', durationMs: null, hasFile: true },
+  ],
+  matches: [{ path: '/done/x/1.flac', medium: 1, position: 1 }],
+  ...over,
+});
+
+describe('managing an album', () => {
+  it('offers only what the person may do', async () => {
+    expect(render(ManageAlbum, { mbid: 'al' }).buttons()).toEqual(['Files', 'Rename Files', 'Edition', 'Remove Album']);
+    TestBed.resetTestingModule();
+    expect(render(ManageAlbum, { mbid: 'al' }, { ...MEMBER, permissions: ['delete'] }).buttons()).toEqual(['Files', 'Remove Album']);
+    TestBed.resetTestingModule();
+    expect(render(ManageAlbum, { mbid: 'al' }, MEMBER).el.textContent!.trim()).toBe('');
+  });
+
+  it('says where files go before it removes anything, and keeps them unless asked', async () => {
+    const changed = vi.fn();
+    const page = render(ManageAlbum, { mbid: 'al' }, ADMIN, { changed });
+    await page.click('Remove Album');
+    await page.answer('GET', 'manage/albums/al/removal', { title: 'Album', files: 3, bytes: 3e7, downloads: 1, recycleFolders: ['/music/.offbeat-recycle'] });
+    expect(page.el.textContent).toContain('Its download is stopped');
+    expect(page.el.textContent).toContain('The files stay where they are');
+    page.el.querySelector<HTMLInputElement>('input[type=checkbox]')!.click();
+    await page.settle();
+    expect(page.el.textContent).toContain('/music/.offbeat-recycle');
+    await page.click('Remove with Files');
+    expect(await page.answer('POST', 'manage/albums/al/remove', { files: 3 })).toEqual({ withFiles: true });
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it('removes only the selected files', async () => {
+    const page = render(ManageAlbum, { mbid: 'al' });
+    await page.click('Files');
+    const row = (id: number): AlbumFile => ({ id, path: `A/${id}.flac`, size: 1e7, quality: 'lossless', track: String(id), title: `T${id}` });
+    await page.answer('GET', 'manage/albums/al/files', [row(1), row(2)]);
+    page.el.querySelector<HTMLInputElement>('[aria-label="Select A/2.flac"]')!.click();
+    await page.settle();
+    await page.click('Remove 1 File');
+    expect(await page.answer('POST', 'manage/files/remove', null, 204)).toEqual({ ids: [2] });
+    await page.answer('GET', 'manage/albums/al/files', [row(1)]);
+    expect(page.el.querySelectorAll('.rows li').length).toBe(1);
+  });
+
+  it('shows new names and conflicts, and renames exactly that preview', async () => {
+    const page = render(ManageAlbum, { mbid: 'al' });
+    await page.click('Rename Files');
+    const plan: RenamePlan = {
+      token: 't1', unchanged: 0, beside: 1,
+      files: [{ id: 1, from: 'a.flac', to: 'A/1.flac', problem: null }, { id: 2, from: 'b.flac', to: 'A/2.flac', problem: 'Another file already has this name.' }],
+    };
+    await page.answer('GET', 'manage/albums/al/rename', plan);
+    expect(page.el.textContent).toContain('1 file gets a new name. 1 file keeps the old one.');
+    expect(page.el.textContent).toContain('Keeps its name. Another file already has this name.');
+    await page.click('Rename 1 File');
+    expect(await page.answer('POST', 'manage/albums/al/rename', { error: 'x', message: 'The files have changed.' }, 422)).toEqual({ token: 't1' });
+    expect(page.el.querySelector('[role=alert]')!.textContent).toContain('The files have changed.');
+    // The old preview cannot be tried again.
+    expect(page.buttons()).toContain('Look Again');
+    expect(page.buttons()).not.toContain('Rename 1 File');
+  });
+});
+
+it('goes to the library after an artist is removed', async () => {
+  const page = render(ManageArtist, { mbid: 'ar' });
+  const go = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+  await page.click('Remove Artist');
+  await page.answer('GET', 'manage/artists/ar/removal', { title: 'Artist', files: 0, bytes: 0, downloads: 0, recycleFolders: [] });
+  await page.click('Remove');
+  expect(await page.answer('POST', 'manage/artists/ar/remove', { files: 0 })).toEqual({ withFiles: false });
+  expect(go).toHaveBeenCalledWith(['/library']);
+});
+
+it('counts again and warns before emptying the recycle folder', async () => {
+  const page = render(RecyclePanel);
+  const view = (files: number): RecycleView => ({ folders: [{ path: '/r', files, bytes: files * 1e8 }], files, bytes: files * 1e8 });
+  await page.answer('GET', 'manage/recycle', view(1));
+  await page.click('Empty');
+  await page.answer('GET', 'manage/recycle', view(2));
+  expect(page.el.textContent).toContain('This deletes 2 files (191 MB) for good.');
+  await page.click('Delete for Good');
+  expect(await page.answer('POST', 'manage/recycle/empty', view(0))).toEqual({ files: 2, bytes: 2e8 });
+  expect(page.buttons()).toEqual([]);
+});
+
+describe('importing by hand', () => {
+  const look = (files: ImportFile[], over: Partial<ImportLook> = {}): ImportLook => ({
+    groups: [{ artist: 'Artist', album: 'Album', albumMbid: 'al', files }], unreadable: [], moves: true, download: { id: 12, title: 'Artist-Album', error: 'One track is missing' }, ...over,
+  });
+
+  it('starts from what Offbeat thinks, and sends what the person chose', async () => {
+    const page = render(ImportPage, { download: 'download:12' });
+    expect(await page.answer('POST', 'manage/import/look', look([file(), file({ path: '/done/x/2.flac', name: '2.flac', title: null })]))).toEqual({ downloadId: 12 });
+    await page.answer('POST', 'manage/import/match', album());
+    const [first, second] = [...page.el.querySelectorAll('select')] as [HTMLSelectElement, HTMLSelectElement];
+    expect([first.value, second.value]).toEqual(['al|1-1', '']);
+
+    second.value = 'al|1-1';
+    second.dispatchEvent(new Event('change'));
+    await page.settle();
+    expect(page.el.textContent).toContain('Another file is on this track too');
+    const button = () => [...page.el.querySelectorAll('button')].find((b) => b.textContent!.includes('Import 2 files'))!;
+    expect(button().disabled).toBe(true);
+
+    second.value = 'al|1-2';
+    second.dispatchEvent(new Event('change'));
+    await page.settle();
+    expect(page.el.textContent).toContain('One of these tracks has a file already');
+    button().click();
+    await page.settle();
+    expect(await page.answer('POST', 'manage/import', { files: 2, upgraded: true })).toEqual({
+      source: { downloadId: 12 },
+      files: [1, 2].map((n) => ({ path: `/done/x/${n}.flac`, size: 5_000_000, modifiedAt: 5, albumMbid: 'al', releaseMbid: 're', track: { medium: 1, position: n } })),
+    });
+    expect(page.el.querySelector('[role=status]')!.textContent).toContain('2 files are in your library');
+  });
+
+  it('leaves files that are on an album already as they are', async () => {
+    const page = render(ImportPage, { path: '/music/x' });
+    await page.answer('POST', 'manage/import/look', look([file({ albumMbid: 'al', albumTrack: '1-2' })], { moves: false, download: null }));
+    await page.answer('POST', 'manage/import/match', album());
+    expect(page.el.querySelector('select')!.value).toBe('');
+    expect(page.el.textContent).toContain('now on Two');
+    expect(page.buttons()).not.toContain('Import 1 file');
+  });
+
+  it('browses folders the server offers', async () => {
+    const page = render(ImportPage);
+    await page.answer('GET', 'manage/import/folders', { path: null, parent: null, folders: [], files: 0, places: [{ path: 'C:\\Music', kind: 'library' }], unmatched: [{ path: 'C:\\Music\\odd', files: 2 }] });
+    expect(page.el.textContent).toContain('C:\\Music\\odd');
+    await page.click('C:\\Music');
+    await page.answer('GET', `manage/import/folders?path=${encodeURIComponent('C:\\Music')}`, { path: 'C:\\Music', parent: null, folders: ['odd'], files: 0, places: [], unmatched: [] });
+    await page.click('odd');
+    page.http.expectOne(`api/v1/manage/import/folders?path=${encodeURIComponent('C:\\Music\\odd')}`);
+  });
+});

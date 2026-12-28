@@ -61,7 +61,7 @@ async function render(detail: AlbumDetail, { configured = false } = {}) {
       fixture.detectChanges();
     },
     status: () => el.querySelector('.status')?.textContent?.trim() ?? null,
-    buttons: () => [...el.querySelectorAll('.actions button')].map((b) => b.textContent?.trim()),
+    buttons: () => [...el.querySelectorAll('header .actions button')].map((b) => b.textContent?.trim()),
     el,
     statusColumn: () => [...el.querySelectorAll('.track-head .right')].some((head) => head.textContent?.trim() === 'Status'),
     missingTitles: () => [...el.querySelectorAll('li.missing .title')].map((t) => t.textContent?.trim()),

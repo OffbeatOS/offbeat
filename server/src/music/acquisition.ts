@@ -154,6 +154,15 @@ export class AlbumSearches implements Acquisition {
     this.saveWaiting([]);
   }
 
+  /** Albums that were removed from the library do not get their turn any more. */
+  drop(albumIds: number[]) {
+    const gone = new Set(albumIds);
+    for (const id of gone) this.queue.delete(id);
+    const waiting = this.waiting();
+    const left = waiting.filter((id) => !gone.has(id));
+    if (left.length < waiting.length) this.saveWaiting(left);
+  }
+
   backlog(): SearchBacklog {
     return { waiting: this.waiting().length, finishesAt: this.finishTime([]) };
   }

@@ -2,10 +2,13 @@ import type { PathMap } from '@offbeat/shared';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { HttpError } from '../api/errors.js';
-import { exists, moveFile, removeIfEmpty } from '../music/moves.js';
+import { Blocked } from '../music/changes.js';
+import type { FileStore } from '../music/files.js';
+import { plainReason } from '../music/importer.js';
+import { exists, removeIfEmpty } from '../music/moves.js';
 import { errorCode, isInside, mapPath, overlaps, reasonFor } from '../music/paths.js';
-import { type RootFolders, isSystemFolder, resolved } from '../music/root-folders.js';
-import { RECYCLE_FOLDER, walk } from '../music/walk.js';
+import { isSystemFolder, resolved } from '../music/root-folders.js';
+import { walk } from '../music/walk.js';
 
 /** Letters and digits only: clients replace other characters in folder names, each in its own way. */
 const plain = (text: string) =>
@@ -24,12 +27,20 @@ export interface Discard {
   client: { name: string; pathMap: PathMap | null };
 }
 
+/** Whether a finished download is surely in a folder (or a file) of its own, going by its name. */
+export function isOwnFolder(real: string, isFile: boolean, title: string): boolean {
+  const name = plain(isFile ? path.parse(real).name : path.basename(real));
+  const wanted = plain(title).slice(0, COMPARED);
+  return wanted !== '' && name.startsWith(wanted);
+}
+
 /**
  * Takes a finished download out of the downloads folder. Its files go to the recycle folder, as
  * everything Offbeat takes away does. Refuses, changing nothing, unless the folder is surely this
  * download's own: without a folder per job, a client names the one all its downloads are in.
  */
-export async function discardFiles({ path: remote, title, client }: Discard, folders: RootFolders, recycleFolder: string | null): Promise<void> {
+export async function discardFiles({ path: remote, title, client }: Discard, store: Pick<FileStore, 'folders' | 'changes' | 'recycleFolder'>): Promise<void> {
+  const { folders } = store;
   const refuse = (why: string) => new HttpError(422, `${why} Nothing was deleted. Dismiss it without deleting, and remove the files in ${client.name}.`);
   const map = client.pathMap;
   const local = map ? mapPath(remote, map) : path.resolve(remote);
@@ -45,29 +56,27 @@ export async function discardFiles({ path: remote, title, client }: Discard, fol
     if (await exists(path.dirname(local))) return;
     throw refuse(`Offbeat cannot find ${local}.`);
   }
-  const name = plain(isFile ? path.parse(real).name : path.basename(real));
-  const wanted = plain(title).slice(0, COMPARED);
-  if (!wanted || !name.startsWith(wanted)) throw refuse(`Offbeat is not sure that ${local} holds only this download.`);
+  if (!isOwnFolder(real, isFile, title)) throw refuse(`Offbeat is not sure that ${local} holds only this download.`);
   if (map && !isInside(real, await resolved(map.local))) throw refuse(`${local} leads outside the downloads folder.`);
   if (isSystemFolder(real, await Promise.all(folders.own().map(resolved)))) throw refuse(`${local} is not a downloads folder.`);
   const roots = folders.list();
   for (const root of roots) if (overlaps(real, await resolved(root.path))) throw refuse(`${local} is in the music folder ${root.path}.`);
-  const recycle = recycleFolder ?? (roots[0] ? path.join(roots[0].path, RECYCLE_FOLDER) : null);
-  if (!recycle) throw refuse('There is no music folder, and so no recycle folder.');
 
-  const to = path.join(recycle, new Date().toISOString().slice(0, 10), 'Downloads');
   try {
-    if (isFile) {
-      await moveFile(real, path.join(to, path.basename(real)));
-      return;
-    }
-    const found = await walk(real);
-    if (found.problems[0]) throw found.problems[0].error;
-    for (const file of found.files) await moveFile(file.path, path.join(to, path.basename(real), path.relative(real, file.path)));
-    for (const folder of found.folders.reverse()) await removeIfEmpty(folder);
-    await removeIfEmpty(real);
+    // While nothing else changes files, and all of them or none.
+    await store.changes.exclusive(async () => {
+      const found = isFile ? null : await walk(real);
+      if (found?.problems[0]) throw found.problems[0].error;
+      const moves = await store.recycleFolder.discard(found ? found.files.map((file) => file.path) : [real], path.dirname(real));
+      if (!moves) throw refuse('There is no music folder, and so no recycle folder.');
+      await store.changes.run(moves, async () => () => undefined);
+      if (!found) return;
+      for (const folder of found.folders.reverse()) await removeIfEmpty(folder);
+      await removeIfEmpty(real);
+    });
   } catch (error) {
-    // Files already moved are safe in the recycle folder, and trying again moves the rest.
-    throw new HttpError(422, `The files could not all be moved to the recycle folder ${recycle}. ${reasonFor(error)}`);
+    if (error instanceof HttpError) throw error;
+    if (error instanceof Blocked) throw new HttpError(422, error.reasons.join(' '));
+    throw new HttpError(422, plainReason(error));
   }
 }

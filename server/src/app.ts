@@ -9,7 +9,6 @@ import { Downloads } from './downloads/downloads.js';
 import { Importer, type ImporterOptions } from './downloads/importer.js';
 import { AlbumSearches, type AcquisitionOptions } from './music/acquisition.js';
 import type { Metadata, MusicFileStore } from './music/contracts.js';
-import { loadLibraryOptions } from './music/options.js';
 import { Finder } from './finder/finder.js';
 import { Indexers, type IndexersOptions } from './indexers/indexers.js';
 import { NewPosts, type NewPostsOptions } from './indexers/new-posts.js';
@@ -55,6 +54,7 @@ declare module 'fastify' {
     musicFiles: MusicFiles;
     /** Scanning, importing, and recycling (`music/files.ts`). */
     fileStore: FileStore;
+    musicbrainz: MusicBrainzClient;
     transcoder: Transcoder;
     plays: Plays;
     previews: Previews;
@@ -183,11 +183,12 @@ export async function buildApp({
   app.decorate('finder', new Finder(app.indexers, () => clients.ready().length > 0, musicbrainzClient));
   app.decorate(
     'downloads',
-    new Downloads(db, clients, app.finder, imageUrls, (what) => discardFiles(what, app.fileStore.folders, loadLibraryOptions(settings).recycleFolder), app.log),
+    new Downloads(db, clients, app.finder, imageUrls, (what) => discardFiles(what, app.fileStore), app.log),
   );
 
   // Audio comes from the root folders, by the ids the library gives its files.
   app.decorate('musicFiles', new MusicFiles(db));
+  app.decorate('musicbrainz', musicbrainzClient);
   app.decorate('fileStore', new FileStore(db, settings, music.library ?? app.metadata, app.log, {
       ...(music.library ? {} : { editions: (mbid: string) => app.metadata.editions(mbid) }),
       ...files,

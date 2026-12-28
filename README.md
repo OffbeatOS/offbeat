@@ -99,9 +99,10 @@ Everything Offbeat stores (database, encryption key, image cache, logs) lives in
 ### Your music folder
 
 - Offbeat runs as `PUID`:`PGID`, so that user needs to read and write the music folder. Settings, Library shows each folder's state, and says what is wrong in plain words.
-- **Files you already have are never renamed or moved.** Offbeat only names files when it imports a download, using the template in Settings, Library. When a better release replaces a file, the old one goes to the recycle folder (`.offbeat-recycle` in the music folder, unless you choose another).
+- **Files you already have are only renamed or moved when you ask.** Offbeat names files when it imports them, using the template in Settings, Library. Rename Files on an artist or album page gives the ones you have those names too, after showing you each new name. When a better release replaces a file, the old one goes to the recycle folder (`.offbeat-recycle` in the music folder, unless you choose another).
 - Artists found on disk are added with nothing monitored, so scanning never starts downloads by itself.
-- Files are matched by their tags. Settings, Library lists the ones that belong to no album; correct their tags and scan again.
+- Files are matched by their tags. Settings, Library lists the ones that belong to no album; choose their album yourself, or correct their tags and scan again.
+- Removing an artist, an album, or single files moves files to the recycle folder, and only if you say so. Offbeat deletes music for good in one place: the Empty button of the recycle folder in Settings, Library.
 - You can add more than one folder. Removing one in Settings makes Offbeat forget it; nothing on disk is touched.
 - On Unraid, add a Path to the Offbeat container: container path `/music`, host path your music share (for example `/mnt/user/data/media/music`), access mode Read/Write.
 - Browsers play FLAC, MP3, AAC, and more directly. Anything else (ALAC in Chrome, WMA, APE) is converted to MP3 with ffmpeg as it plays.
