@@ -1,7 +1,6 @@
 import type { PlayedTrack } from '@offbeat/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
-import { LidarrError } from '../integrations/lidarr/client.js';
 import { PlayNotFound } from '../listening/plays.js';
 import { HttpError, parse } from './errors.js';
 
@@ -16,11 +15,10 @@ export const playRoutes: FastifyPluginAsync = async (app) => {
   app.post('/plays', { config: { permission: 'stream' } }, async (request, reply) => {
     const { trackFileId, playedAt } = parse(playBody, request.body);
     try {
-      await app.plays.record(request.user!.id, trackFileId, new Date(playedAt));
+      app.plays.record(request.user!.id, trackFileId, new Date(playedAt));
     } catch (error) {
       if (error instanceof PlayNotFound) throw new HttpError(404, error.message);
       if (error instanceof RangeError) throw new HttpError(400, error.message);
-      if (error instanceof LidarrError) throw new HttpError(502, error.message);
       throw error;
     }
     return reply.code(204).send();

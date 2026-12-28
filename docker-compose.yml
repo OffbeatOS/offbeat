@@ -1,5 +1,5 @@
-# Example deployment. Put Offbeat on the same network as Lidarr so it can
-# reach it by service name (for example http://lidarr:8686) during onboarding.
+# Example deployment. Put Offbeat on the same network as Prowlarr and SABnzbd so
+# it can reach them by service name (for example http://prowlarr:9696).
 services:
   offbeat:
     image: ghcr.io/offbeatos/offbeat:0.4  # pin while pre-1.0
@@ -16,6 +16,10 @@ services:
       # - LOG_LEVEL=info
     volumes:
       - ./config:/app/config
-      # Your music, read-only. Mount it at the path Lidarr uses for its root
-      # folder (often /music) and Offbeat needs no mapping.
-      - /path/to/music:/music:ro
+      # Your music. Offbeat adds downloads here, so PUID and PGID above need write
+      # access to it. Add it as /music when Offbeat asks for a music folder.
+      - /path/to/music:/music
+      # Where SABnzbd puts finished downloads. Give SABnzbd the same folder at the
+      # same path, or tell Offbeat where SABnzbd sees it in Settings, Library.
+      # Keep it separate from the music folder.
+      - /path/to/downloads:/downloads

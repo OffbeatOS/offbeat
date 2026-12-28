@@ -11,10 +11,9 @@ import { z } from 'zod';
 import { toCurrentUser } from '../auth/permissions.js';
 import { type SessionCookieOptions, setSessionCookie } from '../auth/guard.js';
 import { hashPassword } from '../auth/password.js';
-import { isLidarrConfigured } from '../integrations/lidarr/settings.js';
 import { createSession } from '../auth/sessions.js';
 import type { Db } from '../db/index.js';
-import { users } from '../db/schema.js';
+import { rootFolders, users } from '../db/schema.js';
 import { HttpError, parse } from './errors.js';
 
 const adminBody = z.object({
@@ -25,11 +24,12 @@ const adminBody = z.object({
   password: z.string().min(PASSWORD_MIN_LENGTH).max(PASSWORD_MAX_LENGTH),
 });
 
+const hasRootFolder = (db: Db) => !!db.select({ id: rootFolders.id }).from(rootFolders).limit(1).get();
 const hasUsers = (db: Db) => (db.select({ n: count() }).from(users).get()?.n ?? 0) > 0;
 
 export const setupRoutes: FastifyPluginAsync<{ cookie: SessionCookieOptions }> = async (app, { cookie }) => {
   app.get('/setup/state', { config: { public: true } }, async (): Promise<SetupState> => {
-    return { needsAdmin: !hasUsers(app.db), lidarrConfigured: isLidarrConfigured(app.settings) };
+    return { needsAdmin: !hasUsers(app.db), libraryConfigured: hasRootFolder(app.db) };
   });
 
   /** Creates the first admin and signs them in. Refused once any user exists. */

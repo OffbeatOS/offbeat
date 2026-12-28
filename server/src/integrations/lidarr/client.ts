@@ -1,4 +1,4 @@
-import type { LidarrOptions, LidarrProfile, LidarrRootFolder } from '@offbeat/shared';
+import type { LidarrOptions, LidarrProfile, LidarrRootFolder } from './types.js';
 import Bottleneck from 'bottleneck';
 import { fetchBuffered } from '../http.js';
 import { z } from 'zod';
