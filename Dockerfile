@@ -3,9 +3,10 @@
 # Keep in sync with .nvmrc. Angular 22 requires Node 22.22.3 or newer.
 ARG NODE_VERSION=22.23.3
 
-# Build stage: install everything, compile shared, web, and server, then drop
-# dev dependencies so only runtime packages are copied forward.
-FROM node:${NODE_VERSION}-alpine AS build
+# Build stage: install everything and compile shared, web, and server. The result
+# is the same for every processor, so this runs once, on the builder's own: npm
+# under emulation is slow and can hang.
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS build
 WORKDIR /src
 
 COPY package.json package-lock.json .npmrc ./
@@ -20,7 +21,19 @@ COPY web/package.json web/
 RUN npm ci --no-audit --no-fund --ignore-scripts
 
 COPY . .
-RUN npm run build && npm prune --omit=dev --no-audit --no-fund
+RUN npm run build
+
+# Runtime packages, for the processor the image is for (argon2 has a package per
+# processor) but installed on the builder's own.
+FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS packages
+ARG TARGETARCH
+WORKDIR /src
+COPY package.json package-lock.json .npmrc ./
+COPY shared/package.json shared/
+COPY server/package.json server/
+COPY web/package.json web/
+RUN case "$TARGETARCH" in amd64) cpu=x64 ;; *) cpu="$TARGETARCH" ;; esac \
+  && npm ci --omit=dev --no-audit --no-fund --ignore-scripts --os=linux --cpu="$cpu" --libc=musl
 
 # Runtime stage
 FROM node:${NODE_VERSION}-alpine
@@ -39,7 +52,7 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 COPY --from=build /src/package.json ./
-COPY --from=build /src/node_modules ./node_modules
+COPY --from=packages /src/node_modules ./node_modules
 COPY --from=build /src/shared/package.json ./shared/
 COPY --from=build /src/shared/dist ./shared/dist
 COPY --from=build /src/server/package.json ./server/
@@ -49,6 +62,8 @@ COPY --from=build /src/web/dist/web/browser ./web/dist/web/browser
 
 # Fail the build (per architecture) if the SQLite binary cannot load.
 RUN node -e "new (require('better-sqlite3'))(':memory:').prepare('select 1').get()"
+# Likewise if passwords cannot be hashed.
+RUN node -e "require('@node-rs/argon2').hashSync('test')"
 # Likewise if ffmpeg cannot encode the MP3 that transcoded streams use.
 RUN ffmpeg -hide_banner -encoders | grep -q libmp3lame
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
