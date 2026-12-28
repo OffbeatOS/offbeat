@@ -56,8 +56,8 @@ export class Finder {
     return search;
   }
 
-  /** The NZB file of a release a recent search found for this album, from the first indexer that hands it over. */
-  async nzb(releaseGroupMbid: string, releaseId: string) {
+  /** The file of a release a recent search found for this album, from the first indexer that hands it over. */
+  async file(releaseGroupMbid: string, releaseId: string) {
     if (!this.indexers.connected()) throw new HttpError(409, NO_INDEXER);
     const searched = this.offers.get(releaseGroupMbid);
     const offer = [searched && Date.now() - searched.at < OFFER_TTL_MS ? searched : undefined, this.newPosts.get(releaseGroupMbid)].find((o) =>
@@ -69,8 +69,8 @@ export class Finder {
     let refused: IndexerError | null = null;
     for (const copy of release.copies) {
       try {
-        const nzb = await this.indexers.nzb(copy);
-        if (nzb) return { album: offer.album, release: { ...release.found, indexer: copy.indexer }, nzb };
+        const file = await this.indexers.file(copy);
+        if (file) return { album: offer.album, release: { ...release.found, indexer: copy.indexer }, file };
       } catch (error) {
         if (!(error instanceof IndexerError)) throw error;
         refused ??= error;

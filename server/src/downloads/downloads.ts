@@ -1,4 +1,4 @@
-import type { ActivityItem } from '@offbeat/shared';
+import type { ActivityItem, FoundRelease } from '@offbeat/shared';
 import { type SQL, and, desc, eq, gt, inArray } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { formatTimeLeft } from '../activity/mapping.js';
@@ -10,6 +10,7 @@ import type { ImageUrls } from '../library/image-urls.js';
 import { DownloadClientError, type DownloadJob, DownloadRefused } from './client.js';
 import type { ConnectedClient, DownloadClients } from './clients.js';
 import type { Discard } from './discard.js';
+import type { ReleaseFile } from './release-file.js';
 
 export type Download = typeof downloads.$inferSelect;
 type Status = Download['status'];
@@ -63,14 +64,14 @@ export class Downloads {
     user: { id: number; username: string } | null,
     { automatic = false } = {},
   ): Promise<void> {
-    if (!this.clients.ready().length) throw new HttpError(409, 'Connect a download client in Settings, Integrations first');
+    if (!this.clients.ready('usenet').length && !this.clients.ready('torrent').length) throw new HttpError(409, 'Connect a download client in Settings, Integrations first');
     if (this.has(albumMbid, ['active', 'completed']) || this.sending.has(albumMbid)) {
       throw new HttpError(409, 'This album is already downloading. Cancel that in Activity first to choose another release.');
     }
     this.sending.add(albumMbid);
     try {
-      const { album, release, nzb } = await this.finder.nzb(albumMbid, releaseId);
-      const { jobId, client } = await this.send(nzb, release.title);
+      const { album, release, file } = await this.finder.file(albumMbid, releaseId);
+      const { jobId, client } = await this.send(file, release);
       this.db.transaction((tx) => {
         // A new try replaces the ones it answers.
         for (const old of this.ofAlbum(albumMbid, ['failed', 'blocked'])) {
@@ -82,6 +83,7 @@ export class Downloads {
           .values({
             jobId,
             clientId: client.id,
+            protocol: release.protocol,
             albumMbid,
             albumTitle: album.title,
             artistMbid: album.artistMbid,
@@ -108,14 +110,14 @@ export class Downloads {
   }
 
   /** Hands a release to the first client that takes it. */
-  private async send(nzb: Uint8Array<ArrayBuffer>, title: string): Promise<{ jobId: string; client: ConnectedClient }> {
-    const clients = this.clients.ready();
+  private async send(file: ReleaseFile, { title, protocol }: Pick<FoundRelease, 'title' | 'protocol'>): Promise<{ jobId: string; client: ConnectedClient }> {
+    const clients = this.clients.ready(protocol);
     let failure: DownloadClientError | null = null;
     for (const [i, client] of clients.entries()) {
       try {
         // A client that is down shows here, before it could have taken anything.
         if (i < clients.length - 1) await client.client.categories();
-        return { jobId: await client.client.add(nzb, title, client.category), client };
+        return { jobId: await client.client.add(file, title, client.category), client };
       } catch (error) {
         // It may be downloading it after all, and two clients should not both do so.
         if (!(error instanceof DownloadClientError) || error.maybeTaken) throw error;

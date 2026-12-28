@@ -274,7 +274,7 @@ describe('NZBGet', () => {
     cleanup.push(fake.close);
     const client = new NzbgetClient({ url: fake.url, ...NZBGET_LOGIN });
     const outcome = async (Status: string) => {
-      const id = await client.add(new TextEncoder().encode('<nzb/>'), 'x', 'Music');
+      const id = await client.add({ kind: 'nzb', content: new TextEncoder().encode('<nzb/>') }, 'x', 'Music');
       fake.finish({ Status, DestDir: '/done' });
       const [job] = await client.jobs([id]);
       return job && [job.state, job.error];
