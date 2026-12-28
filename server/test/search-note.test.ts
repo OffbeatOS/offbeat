@@ -1,11 +1,12 @@
 import type { FoundRelease, ReleaseQuality } from '@offbeat/shared';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it } from 'vitest';
-import { musicAlbums } from '../src/db/schema.js';
+import { downloads, musicAlbums } from '../src/db/schema.js';
 import type { PickRules } from '../src/music/pick.js';
 import { searchNote } from '../src/music/search-note.js';
 import { BOC, GEOGADDI, acquisitionApp, offer } from './acquisition-setup.js';
 import { seedAlbum } from './fake-music.js';
+import { NEWZNAB_KEY, refusal, startFakeNewznab } from './fake-newznab.js';
 
 const release = (over: Partial<FoundRelease> = {}): FoundRelease => ({
   id: 'a',
@@ -118,5 +119,42 @@ describe('a search that downloads nothing', () => {
     expect(res.statusCode).toBe(409);
     expect(res.json<{ message: string }>().message).toContain('Connect an indexer');
     expect(await search(id)).toContain('Not searched.');
+  });
+});
+
+describe('what a search came to', () => {
+  const cleanup: (() => Promise<unknown>)[] = [];
+  afterEach(async () => {
+    await Promise.all(cleanup.splice(0).map((run) => run()));
+  });
+
+  it('stays as it is when a new post is looked at, whatever comes of that', async () => {
+    const { app, db, prowlarr } = await acquisitionApp(cleanup);
+    const searchedAt = new Date(Date.now() - 3_600_000);
+    seedAlbum(db, GEOGADDI, { searchedAt, searchNote: 'Nothing found.' });
+    const row = () => db.select().from(musicAlbums).get()!;
+    // Not a quality that is accepted.
+    prowlarr.state.results = () => [offer('Boards of Canada - Geogaddi (2002) MP3 128')];
+    await app.newPosts.check();
+    expect(prowlarr.state.queries.length).toBeGreaterThan(0);
+    expect(row()).toMatchObject({ searchNote: 'Nothing found.' });
+    prowlarr.state.results = () => [offer('Boards of Canada - Geogaddi (2002) FLAC', { guid: 'better' })];
+    await app.newPosts.check();
+    expect(db.select().from(downloads).all()).toHaveLength(1);
+    expect(row().searchNote).toBe('Nothing found.');
+    expect(Math.floor(row().searchedAt!.getTime() / 1000)).toBe(Math.floor(searchedAt.getTime() / 1000));
+  });
+
+  it('names an indexer that could not be searched, since that one may have it', async () => {
+    const { app, db, prowlarr, call } = await acquisitionApp(cleanup);
+    const fake = await startFakeNewznab();
+    cleanup.push(() => fake.close());
+    expect((await call('POST', '/settings/indexers', { name: 'One', url: fake.url, apiKey: NEWZNAB_KEY, categories: [3000], enabled: true, priority: 25 })).statusCode).toBe(201);
+    prowlarr.state.results = () => [];
+    fake.state.results = () => refusal(500, 'Request limit reached');
+    const { id } = seedAlbum(db, GEOGADDI);
+    app.acquisition.search([id]);
+    await app.acquisition.idle();
+    expect(db.select().from(musicAlbums).get()!.searchNote).toBe('Nothing found. One allows no more searches for now: Request limit reached.');
   });
 });

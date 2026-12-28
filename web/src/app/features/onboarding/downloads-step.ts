@@ -1,12 +1,14 @@
 import { ChangeDetectionStrategy, Component, computed, output, signal } from '@angular/core';
+import type { IndexersView } from '@offbeat/shared';
+import { IndexerList } from '../indexers/indexer-list';
 import { ProwlarrForm } from '../prowlarr/prowlarr-form';
 import { SabnzbdForm } from '../sabnzbd/sabnzbd-form';
 import { stepStyles } from './step-styles';
 
-/** Optional step: Prowlarr finds music, SABnzbd downloads it. */
+/** Optional step: Prowlarr or indexers find music, SABnzbd downloads it. */
 @Component({
   selector: 'ob-downloads-step',
-  imports: [ProwlarrForm, SabnzbdForm],
+  imports: [IndexerList, ProwlarrForm, SabnzbdForm],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     stepStyles,
@@ -36,16 +38,23 @@ import { stepStyles } from './step-styles';
     <div class="intro">
       <h1>Downloads</h1>
       <p>
-        Optional. With both connected, Offbeat finds and downloads the music you add. Without them you can still scan,
-        browse, and play what you have. Both can be set up later in Settings, Integrations.
+        Optional. With somewhere to search and SABnzbd, Offbeat finds and downloads the music you add. Without them you can
+        still scan, browse, and play what you have. All of it can be set up later in Settings, Integrations.
       </p>
     </div>
     <section>
       <div>
         <h2>Prowlarr</h2>
-        <p class="about">Finds music. Offbeat searches your indexers through it.</p>
+        <p class="about">Finds music, by searching the indexers you have there. Leave it out if you do not use it.</p>
       </div>
       <ob-prowlarr-form submitLabel="Connect Prowlarr" [allowDisconnect]="false" [quiet]="true" (changed)="prowlarr.set($event.configured)" />
+    </section>
+    <section>
+      <div>
+        <h2>Indexers</h2>
+        <p class="about">Instead of Prowlarr, or beside it: add Usenet indexers with a Newznab API here.</p>
+      </div>
+      <ob-indexer-list (changed)="indexers.set(hasActive($event))" />
     </section>
     <section>
       <div>
@@ -68,6 +77,11 @@ import { stepStyles } from './step-styles';
 export class DownloadsStep {
   readonly done = output();
   protected readonly prowlarr = signal(false);
+  protected readonly indexers = signal(false);
   protected readonly sabnzbd = signal(false);
-  protected readonly ready = computed(() => this.prowlarr() && this.sabnzbd());
+  protected readonly ready = computed(() => (this.prowlarr() || this.indexers()) && this.sabnzbd());
+
+  protected hasActive(view: IndexersView): boolean {
+    return view.indexers.some((indexer) => indexer.enabled);
+  }
 }

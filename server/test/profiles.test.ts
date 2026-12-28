@@ -85,6 +85,27 @@ describe('quality profiles', () => {
     expect(app.acquisition.due().map((a) => a.id)).toEqual([theirs.id]);
   });
 
+  it('decide which new posts are downloaded, and for which albums they are welcome', async () => {
+    const { app, db, create, patch, prowlarr } = await setup();
+    // Settings want lossless; the profile is content with these files.
+    const album = seedAlbum(db, GEOGADDI, { tracks: 2, files: 2, quality: 'mp3-v0' });
+    const all = () => app.acquisition.due(Date.now(), true).map((a) => a.id);
+    const { id } = await create({ upgradeUntil: 'mp3-v0' });
+    expect(all()).toEqual([album.id]);
+    await patch(`/artists/${BOC.mbid}`, { profileId: id });
+    expect(all()).toEqual([]);
+    const { releases } = await app.finder.releases(GEOGADDI);
+    expect(releases[0]!.quality).toBe('lossless');
+    expect(await app.acquisition.consider(album.id, releases)).toBe(false);
+
+    // Missing, and the profile takes small files only.
+    db.delete(musicFiles).run();
+    expect(await app.acquisition.consider(album.id, releases)).toBe(false);
+    prowlarr.state.results = () => [offer('Boards of Canada - Geogaddi (2002) FLAC'), offer('Boards of Canada - Geogaddi (2002) MP3 V0')];
+    await app.newPosts.check();
+    expect(db.select().from(downloads).all()).toMatchObject([{ quality: 'mp3-v0' }]);
+  });
+
   it('decide which of two files of a track is kept', async () => {
     const { app, db, create, patch } = await setup();
     const album = seedAlbum(db, GEOGADDI, { tracks: 1, files: 1, quality: 'lossless' });

@@ -34,6 +34,7 @@ export async function acquisitionApp(
     upstreamTimeoutMs: 2000,
     activity: { autoStart: false, ...activity },
     acquisition: { tickMs: null, gapMs: 0 },
+    indexers: { tickMs: null, minTimeMs: 0 },
     importer: { retryMs: 0 },
     discovery: { schedule: null },
     notifications: { releaseCheckMs: null },

@@ -9,7 +9,8 @@ import { AlbumSearches, type AcquisitionOptions } from './music/acquisition.js';
 import type { Metadata, MusicFileStore } from './music/contracts.js';
 import { loadDownloadPath } from './music/options.js';
 import { Finder } from './finder/finder.js';
-import { prowlarrClientFor } from './integrations/prowlarr/settings.js';
+import { Indexers, type IndexersOptions } from './indexers/indexers.js';
+import { NewPosts, type NewPostsOptions } from './indexers/new-posts.js';
 import { sabnzbdFor } from './integrations/sabnzbd/settings.js';
 import { Discovery, type DiscoveryOptions } from './discovery/discovery.js';
 import type { LoginLimiter } from './auth/login-limiter.js';
@@ -55,6 +56,9 @@ declare module 'fastify' {
     transcoder: Transcoder;
     plays: Plays;
     previews: Previews;
+    /** Prowlarr and the indexers added in Offbeat. */
+    indexers: Indexers;
+    newPosts: NewPosts;
     finder: Finder;
     downloads: Downloads;
     importer: Importer;
@@ -100,6 +104,7 @@ export interface AppOptions {
   notifications?: NotifierOptions;
   acquisition?: AcquisitionOptions;
   importer?: ImporterOptions;
+  indexers?: IndexersOptions & NewPostsOptions;
   /** Override in tests to stand in for MusicBrainz lookups and the disk. */
   music?: { metadata?: Pick<Metadata, 'ensureAlbum'>; library?: Metadata; files?: Pick<MusicFileStore, 'importDownload'> };
   plays?: PlaysOptions;
@@ -127,6 +132,7 @@ export async function buildApp({
   notifications = {},
   acquisition = {},
   importer = {},
+  indexers = {},
   music = {},
   plays = {},
   files = {},
@@ -166,12 +172,10 @@ export async function buildApp({
     new Catalog(db, settings, app.library, app.metadata, musicbrainzClient, artistInfo, imageUrls, (ids) => (searchAlbums ? searchAlbums(ids) : app.acquisition.search(ids)), app.log),
   );
 
-  // Downloads for an album, from the indexers set up in Prowlarr.
+  // Downloads for an album, from Prowlarr and the indexers added in Offbeat.
   const sabnzbd = () => sabnzbdFor(settings, upstreamTimeoutMs);
-  app.decorate(
-    'finder',
-    new Finder(() => prowlarrClientFor(settings, upstreamTimeoutMs), () => sabnzbd() !== null, musicbrainzClient, app.log),
-  );
+  app.decorate('indexers', new Indexers(settings, app.log, { timeoutMs: upstreamTimeoutMs, ...indexers }));
+  app.decorate('finder', new Finder(app.indexers, () => sabnzbd() !== null, musicbrainzClient));
   app.decorate('downloads', new Downloads(db, sabnzbd, app.finder, imageUrls, app.log));
 
   // Audio comes from the root folders, by the ids the library gives its files.
@@ -191,7 +195,7 @@ export async function buildApp({
       settings,
       app.finder,
       app.downloads,
-      () => sabnzbd() !== null && prowlarrClientFor(settings) !== null,
+      () => sabnzbd() !== null && app.indexers.connected(),
       app.log,
       acquisition,
     ),
@@ -204,6 +208,12 @@ export async function buildApp({
     app.acquisition.stop();
     app.importer.stop();
   });
+  app.decorate(
+    'newPosts',
+    new NewPosts(db, settings, app.indexers, app.finder, app.acquisition, music.metadata ?? music.library ?? app.metadata, musicbrainzClient, app.log, indexers),
+  );
+  app.addHook('onReady', async () => app.newPosts.start());
+  app.addHook('onClose', async () => app.newPosts.stop());
 
   app.decorate(
     'activity',

@@ -20,7 +20,7 @@ Offbeat is pre-1.0. Security fixes go into the latest release only, so please st
 Especially interesting:
 
 - Authentication or session bypass, including through `BASE_URL`, reverse-proxy headers, or local network auto-login
-- Anything that exposes stored credentials (Prowlarr, SABnzbd, and Last.fm keys, tokens, and secrets) to a browser, a log, or another host
+- Anything that exposes stored credentials (Prowlarr, indexer, SABnzbd, and Last.fm keys, tokens, and secrets) to a browser, a log, or another host
 - Making the image proxy, previews, or notifications fetch arbitrary URLs, or reach cloud metadata addresses
 - Streaming reading a file outside the music folders, or without the Stream permission
 - Cross-site request forgery or scripting

@@ -43,7 +43,7 @@ Backing up Offbeat means backing up this folder.
 
 ## Settings live in the UI
 
-Environment variables cover deployment only. Everything else (music folders, library options, Prowlarr and SABnzbd, discovery tuning) is configured through onboarding and Settings, and stored in SQLite. Out of the box, adding an artist monitors all their albums and future releases, adding one album monitors just that album, and Offbeat searches right away. Sections that hold credentials are encrypted as a whole with AES-256-GCM using `secret.key`.
+Environment variables cover deployment only. Everything else (music folders, library options, indexers, Prowlarr, and SABnzbd, discovery tuning) is configured through onboarding and Settings, and stored in SQLite. Out of the box, adding an artist monitors all their albums and future releases, adding one album monitors just that album, and Offbeat searches right away. Sections that hold credentials are encrypted as a whole with AES-256-GCM using `secret.key`.
 
 | Variable | Purpose |
 | --- | --- |
@@ -70,7 +70,8 @@ offbeat/
       db/              Drizzle schema (migrations in server/drizzle/)
       discovery/       recommendations
       downloads/       sending releases to SABnzbd and following them
-      finder/          searching indexers and matching releases
+      finder/          searching for an album and matching releases
+      indexers/        where to search, backing off, and the check for new posts
       integrations/    one client per upstream service
       library/         library pages, artwork cache and image proxy, safe file paths
       listening/       plays and ListenBrainz submission
@@ -102,7 +103,7 @@ The shell has three regions: sidebar, main content, and a bottom bar (88px). The
 - Sessions are random tokens in HTTP-only, `SameSite=Lax` cookies scoped to `BASE_URL`, stored server side only as SHA-256 hashes. `Secure` is set when the request arrived over HTTPS through a trusted proxy.
 - State-changing requests must be `application/json`, which cross-site forms cannot send.
 - Failed logins are throttled per client address (proxy aware when `TRUST_PROXY` is set). Unknown usernames take as long as wrong passwords.
-- API keys (Prowlarr, SABnzbd, Last.fm) never reach the browser; Settings shows only their last four characters. Artwork is proxied: remote addresses are HMAC-signed and limited to an allowlist of hosts, re-checked on every redirect.
+- API keys (Prowlarr, indexers, SABnzbd, Last.fm) never reach the browser; Settings shows only their last four characters. Artwork is proxied: remote addresses are HMAC-signed and limited to an allowlist of hosts, re-checked on every redirect.
 - Upstream failures are returned as readable 422 or 503 errors, never 401, so they cannot look like an expired session.
 
 ## Integrations
@@ -120,6 +121,8 @@ The MusicBrainz ID (MBID) is the join key across every service. Pages are routed
 **ListenBrainz (built in, no key).** The default source for discovery, so recommendations work with no API key. Similar artists come from the ListenBrainz Labs similarity data, keyed by MBID, so no name matching is needed. Users can add a ListenBrainz username in Settings, Account to weight seeds by their listening history (checked with `/1/user/<name>/listen-count` when saved).
 
 **Last.fm (optional, preferred when present).** An admin adds an API key in onboarding or Settings, Integrations; it is checked with Last.fm, stored encrypted, and only its last four characters reach the browser. When connected, Last.fm is the preferred source for similar artists and tags, alongside ListenBrainz. Users can add a Last.fm username in Settings, Account (checked with `user.getInfo`). Methods: `artist.getSimilar`, `artist.getTopTags`, `artist.getInfo`, `tag.getTopArtists`, `user.getTopArtists`. Paced at five requests per second.
+
+**Newznab indexers (optional).** Usenet indexers an admin adds in Settings, Integrations, each with a name, address, key, categories, and priority (`server/src/integrations/newznab`). Offbeat asks with `t=search`, and `t=caps` only to show an indexer's music categories. Newznab takes the key in the address, so no address, and no error that could hold one, is logged or shown, and an indexer's own words are shown with the key taken out. One request at a time per indexer, at most one a second. A download link to another server is refused when it leads to a link-local address. The list is stored encrypted as a whole.
 
 **Prowlarr (optional).** One search across the user's indexers (`GET /api/v1/search`, Audio category), with the key in the `X-Api-Key` header. An admin connects it in Settings, Integrations; the key is stored encrypted, and is only reused for the address it was saved with. Release addresses can hold indexer keys, so the browser gets only names, sizes, and a hash as the id.
 
@@ -177,17 +180,28 @@ One server-side poller follows downloads and pushes a snapshot to every open tab
 
 ## Finding releases
 
-`GET /albums/:mbid/releases` (`server/src/finder`) looks for an album across Prowlarr's indexers. Automatic searches use the same search and matching; looking from the album page downloads nothing.
+`GET /albums/:mbid/releases` (`server/src/finder`) looks for an album across Prowlarr and the indexers added in Offbeat, all at once. Automatic searches use the same search and matching; looking from the album page downloads nothing.
 
 - **Searches.** Up to five spellings, plain ones first: without accents and punctuation, without parentheses or a subtitle, as written, then under the artist's other names (MusicBrainz aliases). It stops at the first sure match, since every search spends indexer quota. A self-titled album is searched by year.
 - **Matching** (`match.ts`, pure functions). The release name must hold the artist and the title as whole phrases, and every word left over must be explained by a year, an edition, or a format, so "Blue Motel Room" is not "Blue". Live, remix, karaoke, and single releases are rejected unless the title says so. Size is checked against the album's length only when MusicBrainz knows it: missing details never reject anything.
+- **Several sources.** Prowlarr and each indexer are an `IndexerSource` (`server/src/indexers/source.ts`), a shape that leaves room for Torznab. One that fails is left out, and the answer says so in `problems`; only when none can be searched is it an error. The same post on several indexers is shown once: the same details address, or the same name on two indexers with about the same size and date. The copy from the lowest priority number is used (Prowlarr counts as 25), and the others stand by for when it does not hand over the file.
+- **Backing off** (`backoff.ts`). A limit (HTTP 429, or Newznab errors 500 and 501) pauses that indexer for as long as it asks, or else from 10 minutes (429) or an hour (a used up limit), doubling up to 6 hours. Searching and downloading are paused apart. Other failures pause searches from the second in a row, and are ignored when there is nothing else to search. Pauses are in `settings`, so a restart does not forget them.
 - **Order.** Accepted first, then sure matches, then lossless before lossy. Every rejection carries its reason in plain words.
+
+### New posts
+
+Every 15 minutes (`server/src/indexers/new-posts.ts`), while Offbeat searches automatically, it reads the newest music posts of each source in one request and matches them to the monitored albums that are missing or could be better.
+
+- Matching uses the database alone: albums are looked up by the rarest word of their title, then judged like any search result. The one exception is an album that matched but whose track list was never loaded: that is fetched from MusicBrainz once, since its length tells an album from one song.
+- A good post goes through the same picking rules as a search, but leaves the album's own search schedule alone.
+- The posts of the last answer are remembered per source, so none is looked at twice. When the download client is down, its posts are looked at again next time.
+- When more was posted than an indexer lists in one answer, the rest is not seen. The searches album by album still find it.
 
 ## Downloading
 
 `POST /albums/:mbid/download` (`server/src/downloads`) sends one of those releases to SABnzbd. Automatic searches send theirs the same way.
 
-- **Picking.** The browser sends only the release's id. The addresses from a search stay in memory for an hour; after that, search again. Offbeat fetches the NZB through Prowlarr and uploads it, so SABnzbd never needs to reach Prowlarr. An indexer's refusal (a daily limit, for example) is passed on in its own words.
+- **Picking.** The browser sends only the release's id. The addresses from a search stay in memory for an hour; after that, search again. Offbeat fetches the NZB from the indexer or through Prowlarr and uploads it, so SABnzbd never needs to reach either. An indexer's refusal (a daily limit, for example) is passed on in its own words.
 - **Following.** Each download is a row in `downloads`, so following survives a restart. The Activity poller asks SABnzbd about the active ones. A job missing three polls in a row was removed there. One download per album at a time.
 - **Life of a download.** Active, then completed when SABnzbd is done, then imported, or blocked with reasons. A failed one is handled as described under Acquisition.
 
@@ -273,6 +287,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /tags/:tag` (a tag page), `GET /tags/:tag/albums` (its Top Albums)
 - `GET /account`, `PUT /account/listening` (each user's Last.fm and ListenBrainz usernames, checked with each service), `PUT /account/password`
 - `GET`, `PUT`, and `DELETE /settings/prowlarr` and `/settings/sabnzbd`, `GET /albums/:mbid/releases`, `POST /albums/:mbid/download` (admins only)
+- `GET` and `POST /settings/indexers`, `PUT` and `DELETE /settings/indexers/:id`, `POST /settings/indexers/test` (admins only)
 - `GET /artists/:mbid/preview?name=` and `GET /previews/:deezerTrackId/audio` (Stream permission)
 - `POST /plays` (Stream permission), `GET /plays` (the signed-in user's own)
 - `PUT` and `DELETE /account/listenbrainz-token`

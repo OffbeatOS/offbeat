@@ -118,6 +118,12 @@ export const routes: Routes = [
               import('./features/settings/prowlarr-settings').then((m) => m.ProwlarrSettings),
           },
           {
+            path: 'integrations/indexers',
+            title: 'Indexer settings',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/indexers-settings').then((m) => m.IndexersSettings),
+          },
+          {
             path: 'integrations/sabnzbd',
             title: 'SABnzbd settings',
             canActivate: [adminGuard],

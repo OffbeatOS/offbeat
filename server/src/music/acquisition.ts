@@ -7,8 +7,8 @@ import type { Db } from '../db/index.js';
 import { downloads as downloadRows, musicAlbums, musicArtists, releaseBlocklist } from '../db/schema.js';
 import type { Download, Downloads } from '../downloads/downloads.js';
 import type { Finder } from '../finder/finder.js';
+import { IndexerError } from '../indexers/source.js';
 import { MusicBrainzError, MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
-import { ProwlarrError } from '../integrations/prowlarr/client.js';
 import { SabnzbdError, SabnzbdRefused } from '../integrations/sabnzbd/client.js';
 import type { SettingsStore } from '../settings/store.js';
 import { judgedBy, onDisk } from './album-files.js';
@@ -43,7 +43,7 @@ const NEW_RELEASE_MS = 14 * DAY_MS;
 const MAX_FAILURES_A_DAY = 4;
 /** Releases tried in one search, when an indexer or SABnzbd refuses the best one. */
 const MAX_TRIES = 3;
-/** The schedule waits this long after Prowlarr, SABnzbd, or MusicBrainz could not be reached. */
+/** The schedule waits this long after the indexers, SABnzbd, or MusicBrainz could not be reached. */
 const PAUSE_MS = 30 * MINUTE_MS;
 /** An album whose search went wrong for another reason is left alone this long. */
 const SKIP_MS = 6 * 60 * MINUTE_MS;
@@ -88,7 +88,7 @@ export class AlbumSearches implements Acquisition {
     private readonly settings: SettingsStore,
     private readonly finder: Pick<Finder, 'releases'>,
     private readonly downloads: Downloads,
-    /** Whether both Prowlarr and SABnzbd are connected. */
+    /** Whether there is an indexer to search and a client to download with. */
     private readonly connected: () => boolean,
     private readonly log: FastifyBaseLogger,
     private readonly options: AcquisitionOptions = {},
@@ -255,8 +255,8 @@ export class AlbumSearches implements Acquisition {
     else this.settings.delete(WAITING);
   }
 
-  /** Monitored, released albums whose next search is due, most pressing first. */
-  due(now = Date.now()): Wanted[] {
+  /** Monitored, released albums whose next search is due, or all that are wanted, most pressing first. */
+  due(now = Date.now(), all = false): Wanted[] {
     const optionsOf = optionsByProfile(this.db, this.settings);
     const albums = this.db
       .select({ album: musicAlbums, profileId: musicArtists.profileId })
@@ -285,7 +285,7 @@ export class AlbumSearches implements Acquisition {
       if (!kind) continue;
       const since = kind === 'upgrade' ? disk!.newest : Math.max(album.addedAt.getTime(), released ?? 0);
       const due = nextSearchAt(kind, since, album.searchedAt?.getTime() ?? null);
-      if (due > now) continue;
+      if (due > now && !all) continue;
       found.push({ id: album.id, since, kind, due, isNew: kind === 'missing' && released !== null && now - released < NEW_RELEASE_MS });
     }
     return found.sort(
@@ -368,7 +368,7 @@ export class AlbumSearches implements Acquisition {
     if (this.downloads.has(album.mbid, ['active', 'completed'])) return false;
     if (!wanted(this.files(album), this.optionsFor(album))) return false;
 
-    const { releases } = await this.finder.releases(album.mbid);
+    const { releases, problems = [] } = await this.finder.releases(album.mbid);
     this.failure = null;
     this.pausedUntil = 0;
     const now = this.album(id);
@@ -376,13 +376,27 @@ export class AlbumSearches implements Acquisition {
     if (this.stopped || !now || (reason === 'scheduled' && !now.monitored)) return true;
     this.searched(id, new Date());
     try {
-      this.note(id, await this.download(now, releases, reason));
+      const nothing = await this.download(now, releases, reason);
+      // An indexer that did not answer may be the one that has it.
+      this.note(id, nothing && [nothing, ...problems.slice(0, 2)].join(' '));
     } catch (error) {
       // Not the album's fault, so this search should not lengthen its wait.
       if (error instanceof SabnzbdError) this.searched(id, album.searchedAt);
       throw error;
     }
     return true;
+  }
+
+  /**
+   * Downloads one of these releases if the album still wants it: new posts, found without a
+   * search. True when it did. What a search came to stays as it is, since this was none.
+   */
+  async consider(id: number, releases: FoundRelease[]): Promise<boolean> {
+    const album = this.album(id);
+    if (this.stopped || this.current === id || !album?.monitored || !this.connected()) return false;
+    if (this.downloads.has(album.mbid, ['active', 'completed', 'blocked'])) return false;
+    if (!wanted(this.files(album), this.optionsFor(album))) return false;
+    return (await this.download(album, releases, 'scheduled')) === null;
   }
 
   /** Sends the best release that is accepted, moving on when one is refused. Answers with why nothing was sent, or null. */
@@ -409,7 +423,7 @@ export class AlbumSearches implements Acquisition {
       } catch (error) {
         if (error instanceof SabnzbdRefused) {
           this.downloads.blocklist({ albumMbid: album.mbid, releaseId: release.id, releaseTitle: release.title }, 'SABnzbd would not take it');
-        } else if (!(error instanceof ProwlarrError)) throw error;
+        } else if (!(error instanceof IndexerError)) throw error;
         refusals.push((error as Error).message);
         // An indexer's refusal is often a daily limit, so that release may be fine another day.
         this.log.info({ albumMbid: album.mbid, reason: (error as Error).message }, 'A release was refused; trying the next');
@@ -439,7 +453,7 @@ export class AlbumSearches implements Acquisition {
   private trouble(id: number, error: unknown): boolean {
     const note = troubleNote(error);
     this.note(id, note);
-    if (error instanceof ProwlarrError || error instanceof SabnzbdError) {
+    if (error instanceof IndexerError || error instanceof SabnzbdError) {
       // Whoever asked for the others would otherwise never hear that nothing happened.
       for (const [waiting, reason] of this.queue) if (reason === 'asked') this.note(waiting, note);
       // The rest would run into the same, slowly. The schedule finds them again later.
@@ -482,7 +496,7 @@ export class AlbumSearches implements Acquisition {
 
 /** Without the message of an indexer or download client that cannot be reached, which can hold its address. */
 function troubleNote(error: unknown): string {
-  if (error instanceof ProwlarrError) return 'Could not search, because the indexers did not answer properly. An admin can check them in Settings, Integrations.';
+  if (error instanceof IndexerError) return 'Could not search, because the indexers did not answer properly. An admin can check them in Settings, Integrations.';
   if (error instanceof SabnzbdError) return 'A release was found, but the download client did not answer. An admin can check it in Settings, Integrations.';
   if (error instanceof MusicBrainzError || error instanceof HttpError) return `Could not search. ${error.message}`;
   return 'The search went wrong. The server logs say more.';

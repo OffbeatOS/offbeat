@@ -47,4 +47,6 @@ export interface AlbumReleases {
   canDownload: boolean;
   /** Best first; rejected ones last. */
   releases: FoundRelease[];
+  /** Indexers that could not be searched, each as a sentence. Left out when all of them answered. */
+  problems?: string[];
 }
