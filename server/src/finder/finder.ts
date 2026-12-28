@@ -101,6 +101,7 @@ export class Finder {
     if (!this.indexers.connected()) throw new HttpError(409, NO_INDEXER);
 
     const { target, album } = await this.target(releaseGroupMbid);
+    const downloadable = this.downloadable();
     const posts = new Map<string, IndexerPost>();
     const queries: string[] = [];
     const answered = new Set<string>();
@@ -121,7 +122,8 @@ export class Finder {
         // One spelling failing is no reason to lose what another finds, but an indexer that never answered will not now.
         if (!answered.has(key) || answer.error instanceof IndexerLimited) givenUp.add(key);
       }
-      if ([...posts.values()].some((post) => sure(target, post))) break;
+      // A match nothing here can download is no reason to stop looking for one that can be.
+      if ([...posts.values()].some((post) => (!downloadable.length || downloadable.includes(post.protocol)) && sure(target, post))) break;
     }
     const errors = [...problems.values()];
     if (!answered.size && errors.length) {
@@ -134,7 +136,6 @@ export class Finder {
       if (this.offers.size <= MAX_OFFERS) break;
       this.offers.delete(oldest);
     }
-    const downloadable = this.downloadable();
     return {
       queries,
       canDownload: downloadable.length > 0,

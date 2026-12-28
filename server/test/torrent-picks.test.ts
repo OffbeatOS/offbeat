@@ -5,6 +5,7 @@ import { downloads, musicAlbums } from '../src/db/schema.js';
 import type { DownloadClient } from '../src/downloads/client.js';
 import type { ConnectedClient } from '../src/downloads/clients.js';
 import type { ReleaseFile } from '../src/downloads/release-file.js';
+import { Finder } from '../src/finder/finder.js';
 import { type PickRules, type Takes, picker } from '../src/music/pick.js';
 import { searchNote } from '../src/music/search-note.js';
 import { GEOGADDI, acquisitionApp } from './acquisition-setup.js';
@@ -208,5 +209,39 @@ describe('the options', () => {
     expect((await call('GET', '/settings/release-rules')).json()).toMatchObject({ preferred: 'usenet', delayHours: 0, minSeeders: 1, downloadable: ['usenet'] });
     expect((await call('PUT', '/settings/release-rules', { minSeeders: 5 })).json()).toMatchObject({ minSeeders: 5, delayHours: 0 });
     for (const bad of [{ minSeeders: 0 }, { delayHours: 169 }, { delayHours: 1.5 }, { preferred: 'ftp' }]) expect((await call('PUT', '/settings/release-rules', bad)).statusCode).toBe(400);
+  });
+});
+
+describe('searching with only some kinds of client', () => {
+  const found = async (downloadable: ('usenet' | 'torrent')[]) => {
+    const post = (title: string, protocol: 'usenet' | 'torrent') => ({
+      source: 's', indexerKey: 'i', indexer: 'I', priority: 1, guid: `${title}${protocol}`, title, protocol,
+      sizeBytes: 300e6, postedAt: NOW, ageDays: 1, seeders: protocol === 'torrent' ? 9 : null, downloadUrl: null,
+    });
+    const asked: string[] = [];
+    const indexers = {
+      connected: () => true,
+      // The first spelling only turns up a torrent, the next one the Usenet post.
+      search: (query: string) => {
+        asked.push(query);
+        return Promise.resolve([{ source: { key: 's' }, posts: [post('Sigur Ros - Takk FLAC', asked.length === 1 ? 'torrent' : 'usenet')] }]);
+      },
+    };
+    const musicbrainz = {
+      releaseGroup: () => Promise.resolve({ title: 'Takk...', 'first-release-date': '2005', 'artist-credit': [{ name: 'Sigur Rós', artist: { id: 'a', name: 'Sigur Rós' } }] }),
+      artistAliases: () => Promise.resolve([]),
+      tracks: () => Promise.resolve([]),
+    };
+    const finder = new Finder(indexers as never, () => downloadable, musicbrainz as never, () => ({ rules: [], minScore: null }));
+    return { ...(await finder.releases('x')), asked };
+  };
+
+  it('goes on past a match there is no client for, and stops at one there is', async () => {
+    const usenet = await found(['usenet']);
+    expect(usenet.asked.length).toBeGreaterThan(1);
+    expect(usenet.releases.map((r) => r.protocol).sort()).toEqual(['torrent', 'usenet']);
+    expect((await found(['usenet', 'torrent'])).asked).toHaveLength(1);
+    // Without any client this is only a look around, which should not spend more searches.
+    expect((await found([])).asked).toHaveLength(1);
   });
 });
