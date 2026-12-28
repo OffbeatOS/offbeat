@@ -98,7 +98,7 @@ Offbeat does the whole job itself: add, search, download, import, rename, and up
 
 ## Distribution (ongoing)
 
-- Unraid Community Applications template
+- Listing in Unraid's Community Applications (the template is in `unraid/`)
 - Bare-metal release tarball and a sample systemd unit
 - README with quick start, screenshots, and configuration reference
 

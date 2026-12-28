@@ -87,6 +87,15 @@ services:
       - /path/to/downloads:/downloads
 ```
 
+On Unraid, use the template instead. In the Unraid terminal, run:
+
+```sh
+wget -O /boot/config/plugins/dockerMan/templates-user/my-offbeat.xml \
+  https://raw.githubusercontent.com/OffbeatOS/offbeat/main/unraid/offbeat.xml
+```
+
+Then go to Docker, Add Container, and pick offbeat under Template. Fill in your music share, and your downloads folder if you have a download client. The template uses `latest`; put a version in Repository to stay on it. Containers on Unraid's default bridge network cannot find each other by name, so connect Prowlarr and SABnzbd by your server's IP address.
+
 Then open `http://<host>:3001` and follow the setup:
 
 1. **Account.** Create the admin account.
@@ -107,7 +116,7 @@ Everything Offbeat stores (database, encryption key, image cache, logs) lives in
 - Files are matched by their tags. Settings, Library lists the ones that belong to no album; choose their album yourself, or correct their tags and scan again.
 - Removing an artist, an album, or single files moves files to the recycle folder, and only if you say so. Offbeat deletes music for good in one place: the Empty button of the recycle folder in Settings, Library.
 - You can add more than one folder. Music Folder on an artist's page chooses where their new albums go, and can move the ones you have there too, also to another disk. Removing one in Settings makes Offbeat forget it; nothing on disk is touched.
-- On Unraid, add a Path to the Offbeat container: container path `/music`, host path your music share (for example `/mnt/user/data/media/music`), access mode Read/Write.
+- On Unraid, set Music in the template to your music share (for example `/mnt/user/data/media/music`), access mode Read/Write.
 - Browsers play FLAC, MP3, AAC, and more directly. Anything else (ALAC in Chrome, WMA, APE) is converted to MP3 with ffmpeg as it plays.
 - Playing needs the Stream permission, which Members have unless an admin turns it off.
 
