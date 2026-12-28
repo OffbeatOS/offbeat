@@ -135,7 +135,7 @@ export class Plays {
         artistMbid: row.artistMbid,
         albumTitle: row.albumTitle,
         albumMbid: row.albumMbid,
-        coverUrl: row.albumMbid ? this.images.releaseGroupCover(row.albumMbid, { inLidarr: true }) : null,
+        coverUrl: row.albumMbid ? this.images.releaseGroupCover(row.albumMbid) : null,
         durationMs: row.durationMs,
         playedAt: row.playedAt.toISOString(),
       }));

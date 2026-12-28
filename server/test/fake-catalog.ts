@@ -185,7 +185,7 @@ export async function startFakeCatalog({ world = WORLD }: { world?: CatalogArtis
       const artist = query.match(/artist(?:name)?:\(?"?([^")]+)/)?.[1] ?? '';
       const found =
         byIds(query, 'rgid', albums(), (x) => x.al.mbid) ??
-        albums().filter((x) => alike(x.al.title, words(title)) && (!artist || !/" AND | AND artist:"/.test(query) || alike(x.artist.name, words(artist))));
+        albums().filter((x) => alike(x.al.title, words(title)) && (!artist || query.includes(' OR ') || alike(x.artist.name, words(artist))));
       return json(res, 200, { count: found.length, 'release-groups': page(found).map((x) => ({ ...groupResource(x), score: 100, count: editionsOf(x.al).length })) });
     }
     if (path === 'release-group' && params.get('artist')) {

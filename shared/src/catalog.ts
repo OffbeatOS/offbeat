@@ -1,13 +1,13 @@
 /**
- * Where a release stands in Lidarr. Drives the status chip everywhere:
- * - `available`: not in Lidarr, or in Lidarr but unmonitored with no files (Add)
+ * Where a release stands in the library. Drives the status chip everywhere:
+ * - `available`: not in the library, or there but unmonitored with no files (Add)
  * - `requested`: monitored, no files yet
  * - `partial`: some tracks on disk
  * - `in-library`: every track on disk
  */
 export type ReleaseStatus =
   | { kind: 'available' }
-  /** Offbeat is adding it to Lidarr in the background. */
+  /** Offbeat is adding it in the background. */
   | { kind: 'adding' }
   | { kind: 'requested' }
   | { kind: 'partial'; missingTracks: number }
@@ -56,7 +56,7 @@ export interface ArtistDetail extends ArtistSummary {
   overview: string | null;
   /** Wide artwork for the page header, proxied, or null. */
   bannerUrl: string | null;
-  /** Null when the artist is not in Lidarr. */
+  /** Null when the artist is not in the library. */
   monitored: boolean | null;
   releases: ReleaseSummary[];
 }
@@ -65,9 +65,9 @@ export interface Track {
   position: string;
   title: string;
   durationMs: number | null;
-  /** Null when the album is not in Lidarr. */
+  /** Null when the album is not in the library. */
   hasFile: boolean | null;
-  /** Lidarr's file for this track, streamed from `/stream/:trackFileId`; null when there is none. */
+  /** The file for this track, streamed from `/stream/:trackFileId`; null when there is none. */
   trackFileId: number | null;
   /**
    * The file's media type (for example audio/flac, or audio/mp4; codecs="alac"), so the
@@ -79,9 +79,9 @@ export interface Track {
 /** `GET /albums/:mbid` */
 export interface AlbumDetail extends ReleaseSummary {
   artistInLibrary: boolean;
-  /** Whether Lidarr monitors this album; null when the album is not in Lidarr. */
+  /** Whether this album is monitored; null when it is not in the library. */
   monitored: boolean | null;
-  /** Tracks on disk and in total; null when the album is not in Lidarr. */
+  /** Tracks on disk and in total; null when the album is not in the library. */
   trackFileCount: number | null;
   trackCount: number | null;
   genres: string[];
@@ -99,7 +99,7 @@ export interface UpdateAlbumRequest {
 export interface AddAlbumRequest {
   artistMbid: string;
   /**
-   * Go ahead even though the artist is unmonitored in Lidarr with other albums
+   * Go ahead even though the artist is unmonitored with other albums
    * still monitored, which monitoring it again resumes. Without it, that add
    * answers 409 with a message naming those albums.
    */

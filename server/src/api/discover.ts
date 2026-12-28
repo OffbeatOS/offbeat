@@ -2,7 +2,6 @@ import type { BlockedItem, BlocklistResponse, DiscoverPreferences, DiscoverRespo
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { MBID } from '../catalog/releases.js';
-import { currentClient } from '../integrations/lidarr/settings.js';
 import { HttpError, parse } from './errors.js';
 
 const mode = z.enum(['safer', 'balanced', 'deeper']);
@@ -30,8 +29,6 @@ const tagParams = z.object({ tag: z.string().trim().min(1, 'which tag?').max(64,
 
 /** Each signed-in user's own recommendations, and the tag pages they lead to. */
 export const discoverRoutes: FastifyPluginAsync = async (app) => {
-  const lidarrClient = currentClient(app.settings);
-
   app.get('/discover', async (request): Promise<DiscoverResponse> => {
     const userId = request.user!.id;
     const mode = parse(modeQuery, request.query).mode ?? app.discovery.preferences(userId).defaultMode;
@@ -42,8 +39,8 @@ export const discoverRoutes: FastifyPluginAsync = async (app) => {
       void app.discovery.refresh(userId).catch(() => undefined);
       return { ...current, refreshing: true };
     }
-    const albums = await app.catalog.withStatuses(current.albums);
-    warm(albums.map((a) => a.mbid));
+    const albums = app.catalog.withStatuses(current.albums);
+    app.artwork.warmAlbums(albums.map((a) => a.mbid));
     // Albums are only pending while a refresh runs; after a failed one, say so instead of waiting.
     return { ...current, albums, albumsPending: current.albumsPending && current.refreshing };
   });
@@ -91,16 +88,8 @@ export const discoverRoutes: FastifyPluginAsync = async (app) => {
 
   app.get('/tags/:tag/albums', async (request): Promise<TagAlbums> => {
     const { tag } = parse(tagParams, request.params);
-    const albums = await app.catalog.withStatuses(await app.discovery.tagAlbums(tag));
-    warm(albums.map((a) => a.mbid));
+    const albums = app.catalog.withStatuses(await app.discovery.tagAlbums(tag));
+    app.artwork.warmAlbums(albums.map((a) => a.mbid));
     return { albums };
   });
-
-  /** Start fetching the covers the browser is about to ask for (see ArtworkCache.warmAlbums). */
-  function warm(mbids: string[]) {
-    app.artwork.warmAlbums(
-      mbids.map((mbid) => ({ mbid })),
-      lidarrClient,
-    );
-  }
 };

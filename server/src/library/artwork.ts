@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
 import { mkdir, readFile, readdir, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { LidarrClient } from '../integrations/lidarr/client.js';
 import { imageVersion } from './library.js';
 import { fetchAllowedImage } from './remote-image.js';
 
@@ -22,11 +21,6 @@ const WARM_CONCURRENCY = 8;
 /** At most this many covers warmed per page. */
 const WARM_LIMIT = 60;
 
-export interface AlbumCoverRequest {
-  mbid: string;
-  /** Lidarr has this album: its local copy is one LAN hop away, so try it first. */
-  preferLidarr?: boolean;
-}
 export const DEFAULT_CACHE_BYTES = 512 * 1024 * 1024;
 
 export interface Artwork {
@@ -35,9 +29,8 @@ export interface Artwork {
 }
 
 interface ArtworkSource {
-  lidarrId: number;
-  imagePath: string | null;
-  imageRemoteUrl: string | null;
+  id: number;
+  imageUrl: string | null;
 }
 
 interface Entry {
@@ -47,7 +40,7 @@ interface Entry {
 }
 
 /**
- * Artwork fetched server side, so Lidarr's API key never reaches the browser,
+ * Public artwork fetched server side, so browsers only ever talk to Offbeat,
  * and cached under `config/cache/images`. The cache is capped: when it grows
  * past `maxBytes` the least recently used images are evicted. Last use is
  * recorded as the file's modified time, so the order survives restarts.
@@ -64,35 +57,24 @@ export class ArtworkCache {
     private readonly maxBytes = DEFAULT_CACHE_BYTES,
   ) {}
 
-  /** Artwork for a library artist, from Lidarr's MediaCover (or a public fallback). */
-  artist(source: ArtworkSource, client: () => LidarrClient | null): Promise<Artwork | null> {
+  /** The photo of an artist in the library. */
+  artist(source: ArtworkSource): Promise<Artwork | null> {
+    const { id, imageUrl } = source;
     const version = imageVersion(source);
-    if (!version) return Promise.resolve(null);
-    return this.get(`artist-${source.lidarrId}-${version}`, async () => {
-      const artwork = await this.fromLidarr(source, client);
-      if (artwork) await this.removeByPrefix(`artist-${source.lidarrId}-`, `artist-${source.lidarrId}-${version}`);
+    if (!version || !imageUrl) return Promise.resolve(null);
+    return this.get(`artist-${id}-${version}`, async () => {
+      const artwork = await this.fetchRemote(imageUrl);
+      if (artwork) await this.removeByPrefix(`artist-${id}-`, `artist-${id}-${version}`);
       return artwork;
     });
   }
 
-  /**
-   * An album cover: Cover Art Archive first, then Lidarr's own cover (its
-   * MediaCover, then the remote URL it knows). Null when nobody has one.
-   */
-  async album(
-    releaseGroupMbid: string,
-    client: () => LidarrClient | null,
-    { preferLidarr = false }: { preferLidarr?: boolean } = {},
-  ): Promise<Artwork | null> {
+  /** An album's cover from Cover Art Archive, or null when it has none. */
+  async album(releaseGroupMbid: string): Promise<Artwork | null> {
     const name = `album-${releaseGroupMbid}`;
     const missedAt = this.misses.get(name);
     if (missedAt !== undefined && Date.now() - missedAt < MISS_TTL_MS) return null;
-    const artwork = await this.get(name, async () => {
-      // Cover Art Archive takes one to two seconds per cover; Lidarr's copy of an album it has is local.
-      const fromCaa = () => this.fetchRemote(`https://coverartarchive.org/release-group/${releaseGroupMbid}/front-250`);
-      const fromLidarr = () => this.fromLidarrAlbum(releaseGroupMbid, client);
-      return preferLidarr ? ((await fromLidarr()) ?? fromCaa()) : ((await fromCaa()) ?? fromLidarr());
-    });
+    const artwork = await this.get(name, () => this.fetchRemote(`https://coverartarchive.org/release-group/${releaseGroupMbid}/front-250`));
     if (artwork) this.misses.delete(name);
     else this.misses.set(name, Date.now());
     return artwork;
@@ -104,41 +86,18 @@ export class ArtworkCache {
    * few images at a time over plain HTTP, and each cold cover can take
    * seconds, so waiting for the browser to ask one by one adds up.
    */
-  warmAlbums(requests: AlbumCoverRequest[], client: () => LidarrClient | null): void {
-    const queue = requests.slice(0, WARM_LIMIT);
+  warmAlbums(releaseGroupMbids: string[]): void {
+    const queue = releaseGroupMbids.slice(0, WARM_LIMIT);
     const worker = async () => {
-      for (let next = queue.shift(); next; next = queue.shift()) {
-        await this.album(next.mbid, client, { preferLidarr: next.preferLidarr }).catch(() => null);
-      }
+      for (let next = queue.shift(); next; next = queue.shift()) await this.album(next).catch(() => null);
     };
     for (let i = 0; i < WARM_CONCURRENCY; i++) void worker();
-  }
-
-  /** Lidarr's cover for an album it has: its MediaCover (with the key, on the server), then its remote URL. */
-  private async fromLidarrAlbum(releaseGroupMbid: string, client: () => LidarrClient | null): Promise<Artwork | null> {
-    const lidarr = client();
-    const album = lidarr ? await lidarr.albumByMbid(releaseGroupMbid).catch(() => null) : null;
-    const cover = album?.images?.find((i) => i.coverType === 'cover');
-    if (!lidarr || !cover) return null;
-    if (cover.url) {
-      const sized = cover.url.replace(/\/cover(\.\w+)(\?|$)/, (_m, ext: string, q: string) => `/cover-250${ext}${q}`);
-      for (const candidate of new Set([sized, cover.url])) {
-        const image = await lidarr.mediaCover(candidate).catch(() => null);
-        if (image && accept(image)) return image;
-      }
-    }
-    return cover.remoteUrl ? this.fetchRemote(cover.remoteUrl) : null;
   }
 
   /** Artwork from an allowlisted public host. The caller must have verified the URL's signature. */
   remote(url: string): Promise<Artwork | null> {
     const name = `remote-${createHash('sha256').update(url).digest('hex').slice(0, 32)}`;
     return this.get(name, () => this.fetchRemote(url));
-  }
-
-  /** Drops every cached image for an artist that left Lidarr. */
-  async removeArtist(lidarrId: number) {
-    await this.removeByPrefix(`artist-${lidarrId}-`);
   }
 
   /** Current cache size in bytes, for tests and diagnostics. */
@@ -162,22 +121,6 @@ export class ArtworkCache {
       this.inFlight.set(name, pending);
     }
     return pending;
-  }
-
-  private async fromLidarr(source: ArtworkSource, client: () => LidarrClient | null): Promise<Artwork | null> {
-    const lidarr = client();
-    if (source.imagePath && lidarr) {
-      // Lidarr serves resized posters as poster-250.jpg; fall back to the original.
-      const sized = source.imagePath.replace(
-        /\/(poster|fanart)(\.\w+)(\?|$)/,
-        (_m, type: string, ext: string, q: string) => `/${type}-${type === 'poster' ? 250 : 360}${ext}${q}`,
-      );
-      for (const candidate of new Set([sized, source.imagePath])) {
-        const image = await lidarr.mediaCover(candidate);
-        if (image && accept(image)) return image;
-      }
-    }
-    return source.imageRemoteUrl ? this.fetchRemote(source.imageRemoteUrl) : null;
   }
 
   private async fetchRemote(url: string): Promise<Artwork | null> {
@@ -231,7 +174,7 @@ export class ArtworkCache {
     this.log.debug({ bytes: this.total }, 'Artwork cache trimmed');
   }
 
-  private async removeByPrefix(prefix: string, keep?: string) {
+  private async removeByPrefix(prefix: string, keep: string) {
     const index = await this.loadIndex();
     for (const [name, entry] of [...index.entries()]) {
       if (name.startsWith(prefix) && name !== keep) {

@@ -2,7 +2,7 @@ import Fastify, { type FastifyServerOptions } from 'fastify';
 import { Activity, type ActivityOptions } from './activity/activity.js';
 import { type ApiRouteInfo, api } from './api/index.js';
 import { findDockerStandIns } from './auth/sign-in.js';
-import { Catalog, type CatalogOptions } from './catalog/catalog.js';
+import { Catalog } from './catalog/catalog.js';
 import { Downloads } from './downloads/downloads.js';
 import { Finder } from './finder/finder.js';
 import { prowlarrClientFor } from './integrations/prowlarr/settings.js';
@@ -26,6 +26,9 @@ import { DeezerClient } from './integrations/deezer/client.js';
 import { ListenBrainzClient } from './integrations/listenbrainz/client.js';
 import { MUSICBRAINZ_URL, MusicBrainzClient } from './integrations/musicbrainz/client.js';
 import { Library } from './library/library.js';
+import { ArtistInfo } from './library/artist-info.js';
+import { WikipediaClient } from './integrations/wikipedia/client.js';
+import { MusicMetadata, type MusicMetadataOptions } from './music/metadata.js';
 import { SettingsStore } from './settings/store.js';
 import { registerWeb } from './web.js';
 
@@ -37,6 +40,7 @@ declare module 'fastify' {
     artwork: ArtworkCache;
     imageUrls: ImageUrls;
     catalog: Catalog;
+    metadata: MusicMetadata;
     activity: Activity;
     discovery: Discovery;
     notifier: Notifier;
@@ -69,10 +73,19 @@ export interface AppOptions {
   upstreamTimeoutMs?: number;
   /** Override in tests to point at a fake MusicBrainz without the 1 request per second pacing. */
   musicbrainz?: { url: string; minTimeMs: number };
-  catalog?: CatalogOptions;
+  metadata?: MusicMetadataOptions;
+  /** Searches the indexers for albums that were added or asked for. */
+  searchAlbums?: (albumIds: number[]) => void;
   activity?: ActivityOptions;
-  /** Override in tests to point at fake Last.fm and ListenBrainz servers. */
-  sources?: { lastfmUrl?: string; listenbrainzUrl?: string; listenbrainzLabsUrl?: string; deezerUrl?: string };
+  /** Override in tests to point at fake servers. */
+  sources?: {
+    lastfmUrl?: string;
+    listenbrainzUrl?: string;
+    listenbrainzLabsUrl?: string;
+    deezerUrl?: string;
+    wikipediaUrl?: string;
+    wikidataUrl?: string;
+  };
   discovery?: DiscoveryOptions;
   notifications?: NotifierOptions;
   plays?: PlaysOptions;
@@ -91,7 +104,8 @@ export async function buildApp({
   loginLimiter,
   upstreamTimeoutMs,
   musicbrainz = { url: MUSICBRAINZ_URL, minTimeMs: 1100 },
-  catalog = {},
+  metadata = {},
+  searchAlbums = () => undefined,
   activity = {},
   sources = {},
   discovery = {},
@@ -119,26 +133,18 @@ export async function buildApp({
   app.decorate('artwork', artwork);
   const imageUrls = new ImageUrls(secretKey);
   app.decorate('imageUrls', imageUrls);
-  app.decorate(
-    'library',
-    new Library(db, settings, app.log, upstreamTimeoutMs, (ids) => {
-      for (const id of ids) void artwork.removeArtist(id);
-    }),
-  );
+  app.decorate('library', new Library(db));
 
   // One client, so MusicBrainz's one request per second holds across every caller.
   const musicbrainzClient = new MusicBrainzClient(db, app.log, musicbrainz.url, musicbrainz.minTimeMs);
+  const deezer = new DeezerClient(sources.deezerUrl);
+  const artistInfo = new ArtistInfo(db, deezer, new WikipediaClient(sources.wikipediaUrl, sources.wikidataUrl), app.log);
+  app.decorate('metadata', new MusicMetadata(db, musicbrainzClient, artistInfo, app.log, metadata));
+  app.addHook('onReady', async () => app.metadata.start());
+  app.addHook('onClose', async () => app.metadata.stop());
   app.decorate(
     'catalog',
-    new Catalog(
-      db,
-      settings,
-      app.library,
-      musicbrainzClient,
-      imageUrls,
-      app.log,
-      { timeoutMs: upstreamTimeoutMs, ...catalog },
-    ),
+    new Catalog(db, settings, app.library, app.metadata, musicbrainzClient, artistInfo, imageUrls, (ids) => searchAlbums(ids), app.log),
   );
 
   // Downloads for an album, from the indexers set up in Prowlarr.
@@ -161,7 +167,7 @@ export async function buildApp({
 
   // Plays in Offbeat: History, Discover seeds, and ListenBrainz for users who add their token.
   // Previews of artists not in the library, from Deezer, matched against MusicBrainz.
-  app.decorate('previews', new Previews(db, new DeezerClient(sources.deezerUrl), musicbrainzClient, imageUrls, app.log));
+  app.decorate('previews', new Previews(db, deezer, musicbrainzClient, imageUrls, app.log));
 
   app.decorate('plays', new Plays(db, settings, currentClient(settings), imageUrls, app.sources.listenbrainz, app.log, plays));
   app.addHook('onReady', async () => app.plays.start());
@@ -175,8 +181,8 @@ export async function buildApp({
       {
         lastfm: app.sources.lastfm,
         listenbrainz: app.sources.listenbrainz,
-        lidarr: currentClient(settings),
         musicbrainz: musicbrainzClient,
+        info: artistInfo,
         plays: app.plays,
       },
       imageUrls,

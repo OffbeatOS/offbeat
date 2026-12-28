@@ -104,7 +104,7 @@ export class Activity {
   constructor(
     private readonly db: Db,
     private readonly settings: SettingsStore,
-    private readonly library: Library,
+    _library: Library,
     private readonly catalog: Catalog,
     private readonly downloads: Downloads,
     private readonly musicbrainz: MusicBrainzClient,
@@ -309,11 +309,6 @@ export class Activity {
         this.historyAt = Date.now();
         this.noticeGrabs();
       }
-      if (finished) {
-        // Something left the queue (imported or removed): refresh album statuses.
-        this.catalog.forgetAlbums();
-        void this.library.sync().catch(() => undefined);
-      }
       this.noticeStuckImports(client, queue);
       this.stage = 'searching albums';
       const searching = await this.searchingAlbums(client, commands, queue);
@@ -491,7 +486,7 @@ export class Activity {
         albumTitle: h.album?.title ?? h.sourceTitle ?? 'Unknown release',
         artistMbid: h.artist?.foreignArtistId ?? null,
         artistName: h.artist?.artistName ?? '',
-        coverUrl: h.album?.foreignAlbumId ? this.images.releaseGroupCover(h.album.foreignAlbumId, { inLidarr: true }) : null,
+        coverUrl: h.album?.foreignAlbumId ? this.images.releaseGroupCover(h.album.foreignAlbumId) : null,
         date: h.date,
         source: sourceFor(h.album?.foreignAlbumId, h.albumId, h.downloadId),
       }));
@@ -519,7 +514,7 @@ export class Activity {
       albumTitle,
       artistMbid,
       artistName,
-      coverUrl: albumMbid ? this.images.releaseGroupCover(albumMbid, { inLidarr: true }) : null,
+      coverUrl: albumMbid ? this.images.releaseGroupCover(albumMbid) : null,
       progress: null,
       detail: '',
       reason: null,
