@@ -1,0 +1,161 @@
+<header class="title">
+  <h1>Wanted</h1>
+  <p>Monitored albums that are missing, or that you want in a better quality.</p>
+</header>
+
+@if (data(); as d) {
+  @if (!d.connected) {
+    <p class="notice" role="status">
+      <ob-icon name="alert" [size]="15" [strokeWidth]="2" />
+      <span>
+        Nothing can be searched yet: Offbeat needs an indexer and a download client.
+        @if (isAdmin()) {
+          <a routerLink="/settings/integrations">Connect them</a>
+        }
+      </span>
+    </p>
+  } @else if (!d.automatic) {
+    <p class="notice" role="status">
+      <ob-icon name="alert" [size]="15" [strokeWidth]="2" />
+      <span>Automatic searching is off in Settings, Library, so albums are only searched when you ask.</span>
+    </p>
+  }
+  @if (d.backlog.waiting) {
+    <div class="backlog" role="status">
+      <span>
+        {{ d.backlog.waiting }} {{ d.backlog.waiting === 1 ? 'album is' : 'albums are' }} waiting to be searched, one at a time.
+        This takes {{ timeUntil(d.backlog.finishesAt!) }}.
+      </span>
+      @if (can('add-albums')) {
+        <button class="quiet" type="button" [disabled]="!!busy()" (click)="stopSearching()">Stop Searching</button>
+      }
+    </div>
+  }
+
+  <div class="toolbar">
+    <div class="pills" role="group" aria-label="Show">
+      <button type="button" [attr.aria-pressed]="kind() === 'missing'" (click)="show('missing')">Missing ({{ d.counts.missing }})</button>
+      <button type="button" [attr.aria-pressed]="kind() === 'upgrade'" (click)="show('upgrade')">Better Quality ({{ d.counts.upgrade }})</button>
+    </div>
+    <div class="controls">
+      <label class="search">
+        <span class="visually-hidden">Filter wanted albums</span>
+        <ob-icon name="search" [size]="16" [strokeWidth]="2" />
+        <input type="text" placeholder="Filter" [value]="query()" (input)="onQuery($any($event.target).value)" />
+      </label>
+      <label class="select sort">
+        <span class="visually-hidden">Sort</span>
+        <select class="input" (change)="onSort($any($event.target).value)">
+          @for (s of sorts; track s.id) {
+            <option [value]="s.id" [selected]="s.id === sort()">{{ s.label }}</option>
+          }
+        </select>
+      </label>
+    </div>
+  </div>
+
+  @if (d.albums.length) {
+    @if (can('add-albums') || can('change-monitoring')) {
+      <div class="bulk">
+        <label class="all">
+          <input type="checkbox" [checked]="allSelected()" [indeterminate]="selected().size > 0 && !allSelected()" (change)="toggleAll()" />
+          {{ selected().size ? selected().size + ' selected' : 'Select shown' }}
+        </label>
+        @if (selected().size) {
+          @if (can('add-albums')) {
+            <button class="btn btn-primary btn-sm" type="button" [disabled]="!!busy() || !d.connected" (click)="searchSelected()">Search Selected</button>
+          }
+          @if (can('change-monitoring')) {
+            <button class="btn btn-outline btn-sm" type="button" [disabled]="!!busy()" (click)="stopMonitoring()">Stop Monitoring</button>
+          }
+        } @else if (can('add-albums')) {
+          <button class="btn btn-outline btn-sm" type="button" [disabled]="!!busy() || !d.connected" (click)="confirmAll.set(true)">
+            Search All {{ d.total }}
+          </button>
+        }
+      </div>
+    }
+    @if (confirmAll()) {
+      <div class="confirm" role="alert">
+        <p>
+          Search {{ d.total === 1 ? 'this album' : 'all ' + d.total + ' albums' }}? Indexers limit how much can be searched in a day, so
+          Offbeat takes them one at a time. This takes {{ timeUntil(d.allFinishesAt!) }}.
+        </p>
+        <button class="btn btn-primary btn-sm" type="button" [disabled]="!!busy()" (click)="searchAll()">Search All</button>
+        <button class="btn btn-ghost btn-sm" type="button" (click)="confirmAll.set(false)">Cancel</button>
+      </div>
+    }
+  }
+  @if (message()) {
+    <p class="message" role="status">{{ message() }}</p>
+  }
+  @if (actionError()) {
+    <p class="error" role="alert">{{ actionError() }}</p>
+  }
+
+  @if (d.albums.length) {
+    <ul class="rows">
+      @for (album of d.albums; track album.mbid) {
+        <li [class.selected]="selected().has(album.mbid)">
+          @if (can('add-albums') || can('change-monitoring')) {
+            <label class="pick">
+              <input type="checkbox" [checked]="selected().has(album.mbid)" [attr.aria-label]="'Select ' + album.title" (change)="toggle(album.mbid)" />
+            </label>
+          }
+          <ob-cover class="art" [src]="album.coverUrl" radius="6px" />
+          <div class="who">
+            <a class="name" [routerLink]="['/album', album.mbid]">{{ album.title }}</a>
+            <span class="sub"><a [routerLink]="['/artist', album.artistMbid]">{{ album.artistName }}</a>{{ released(album) }}</span>
+            <span class="sub">{{ have(album) }}</span>
+          </div>
+          <div class="came">
+            @if (album.state; as state) {
+              <span class="state" [class.failed]="state === 'blocked'">
+                {{ stateLabel[state] }}
+                @if (state === 'blocked') {
+                  <a routerLink="/activity">See Activity</a>
+                }
+              </span>
+            }
+            @if (album.searchNote && album.state !== 'downloading') {
+              <span class="note">{{ album.searchNote }}</span>
+            }
+            <span class="when">{{ searched(album) }}</span>
+          </div>
+          @if (can('add-albums')) {
+            <button
+              class="btn btn-outline btn-sm"
+              type="button"
+              [attr.aria-label]="'Search for ' + album.title"
+              [disabled]="!!busy() || !d.connected || album.state === 'searching' || album.state === 'downloading'"
+              (click)="searchOne(album)"
+            >
+              Search
+            </button>
+          }
+        </li>
+      }
+    </ul>
+    @if (d.albums.length < d.total) {
+      <button class="btn btn-outline btn-sm more" type="button" [disabled]="loading()" (click)="showMore()">
+        Show More ({{ d.total - d.albums.length }} left)
+      </button>
+    }
+  } @else if (query()) {
+    <ob-empty-state icon="search" heading="No albums match" message="Try other words." />
+  } @else if (kind() === 'missing') {
+    <ob-empty-state icon="check" heading="Nothing is missing" message="Every monitored album that is out is in your library. Monitor more from an artist's page." />
+  } @else {
+    <ob-empty-state icon="check" heading="Nothing to improve" message="Everything you have is in the quality you want. Settings, Library says which that is." />
+  }
+} @else if (loadError()) {
+  <ob-empty-state icon="alert" heading="Could not load what is wanted" [message]="loadError()">
+    <button class="btn btn-outline btn-sm" type="button" (click)="load()">Try again</button>
+  </ob-empty-state>
+} @else {
+  <div class="loading" aria-busy="true" aria-label="Loading wanted albums">
+    @for (i of [1, 2, 3, 4, 5]; track i) {
+      <span class="ghost"></span>
+    }
+  </div>
+}

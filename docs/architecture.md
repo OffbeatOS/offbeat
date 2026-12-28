@@ -116,7 +116,7 @@ The MusicBrainz ID (MBID) is the join key across every service. Pages are routed
 
 **Deezer (built in, no key).** Artist photos, and 30-second previews for artists not in the library (see Previews).
 
-**Wikipedia (built in, no key).** Artist biographies, found through the artist's Wikidata or Wikipedia link on MusicBrainz.
+**Wikipedia (built in, no key).** Artist biographies, found through the artist's Wikidata or Wikipedia link on MusicBrainz. The text is CC BY-SA, so the artist page links to the article and the licence (`overviewSource`).
 
 **ListenBrainz (built in, no key).** The default source for discovery, so recommendations work with no API key. Similar artists come from the ListenBrainz Labs similarity data, keyed by MBID, so no name matching is needed. Users can add a ListenBrainz username in Settings, Account to weight seeds by their listening history (checked with `/1/user/<name>/listen-count` when saved).
 
@@ -163,6 +163,9 @@ Offbeat is its own library manager. Database rows are the truth; the parts read 
 
 - Searches the indexers for wanted albums: when something is added (unless turned off), on Search Missing, and on a schedule for monitored albums that are missing and for new releases.
 - It picks the best release that matches the album and has an accepted quality, in the order set in Settings, Library, and sends it to a download client.
+- **Pace.** The schedule searches one album every 15 minutes, 60 a day at most. Albums somebody asked for in bulk (Wanted) wait in a list kept in the settings and take turns two minutes apart, under the same daily limit, since one search can cost several requests at every indexer. New releases go first. Wanted says how long the list takes.
+- **Quality profiles.** An artist can have a profile with its own accepted qualities and limit; without one, the qualities in Settings, Library hold. `music/profiles.ts` gives the options for an artist, and everything that judges a release or a file asks it: searching, picking, upgrades, Wanted, importing, and linking files.
+- **Never silent.** A search that downloads nothing leaves the reason on the album (`music_albums.search_note`, written by `music/search-note.ts`), judged by the releases that came closest: "Found only in MP3 320, which you do not accept." The album page and Wanted show it. Asking for a search that would do nothing (not out yet, already downloading, nothing connected) answers 409 with the reason.
 - **Upgrades.** An album below the upgrade limit is searched for something better, and an import then replaces its files.
 - **Failures.** A failed release goes on a blocklist so it is never picked again, and an automatic download is followed by another search.
 - Every grab, import, upgrade, and failure is a row in `music_history`, which Activity and notifications read.
@@ -297,8 +300,12 @@ All routes live under `/api/v1`. Implemented:
 - `GET /users`, `POST /users` (answers with a temporary password), `PATCH /users/:id` (role and permissions), `POST /users/:id/password` (a new temporary password), `DELETE /users/:id`: admins only
 - `GET /library`, `POST /library/refresh`
 - `GET /search?q=`
-- `GET /artists/:mbid`, `POST /artists/:mbid` (add), `PATCH /artists/:mbid` (monitoring)
+- `GET /artists/:mbid`, `POST /artists/:mbid` (add), `PATCH /artists/:mbid` (monitoring), `PATCH /artists` (monitoring for several; nothing is searched at once, the schedule gets to it)
 - `GET /albums/:mbid`, `POST /albums/:mbid` (add), `PATCH /albums/:mbid` (monitoring), `POST /albums/:mbid/search`
+- `GET /wanted?kind=missing|upgrade&q=&sort=&offset=&limit=`, `POST /wanted/search` (some albums, or all that match) and `DELETE /wanted/search` (add albums permission), `POST /wanted/unmonitor` (change monitoring permission)
+- `GET /profiles` (change monitoring permission), `POST /profiles`, `PUT` and `DELETE /profiles/:id` (admins); `PATCH /artists/:mbid` and `PATCH /artists` (several) take `profileId`
+- `GET /about` (the version for everyone; database, disks, ffmpeg, and scheduled jobs for admins). Jobs note their last run and result in the `jobs` table through `library/jobs.ts`, without addresses
+- `GET /calendar`; `GET`, `POST`, and `DELETE /calendar/feed` (each user's own feed address); `GET /calendar/feed/:token.ics` (public: the secret in the address is the key. It is stored encrypted, compared in constant time, and never logged by Offbeat. A reverse proxy that asks for a sign-in keeps calendar apps out unless this path is let through, and may write the address to its own log)
 - `GET /activity`, `POST /activity/:id/retry`, `DELETE /activity/:id` (cancel or dismiss a download, with `deleteFiles` to take a blocked one's files along), `POST /activity/:id/import` (import a blocked download anyway, admins only)
 - `GET /events` (Server-Sent Events: `activity` snapshots and `add-result`)
 - `GET /images/artist/:id`, `GET /images/album/:mbid`, `GET /images/remote` (signed)

@@ -268,11 +268,13 @@ describe('artist and album pages', () => {
     const { call } = await setup(quiet);
     const before = (await call('GET', `/artists/${BOC.mbid}`)).json<ArtistDetail>();
     expect(before).toMatchObject({ name: 'Boards of Canada', inLibrary: false, monitored: null, overview: 'Boards of Canada biography' });
+    const source = { name: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Boards_of_Canada', licence: 'CC BY-SA 4.0' };
+    expect(before.overviewSource).toMatchObject(source);
     expect(before.releases.map((r) => r.title)).toEqual(['Geogaddi', 'In a Beautiful Place Out in the Country', 'Music Has the Right to Children']);
 
     await call('POST', `/artists/${BOC.mbid}`, {});
     const after = (await call('GET', `/artists/${BOC.mbid}`)).json<ArtistDetail>();
-    expect(after).toMatchObject({ inLibrary: true, monitored: false });
+    expect(after).toMatchObject({ inLibrary: true, monitored: false, overviewSource: source });
     expect(after.releases).toEqual(before.releases);
   });
 

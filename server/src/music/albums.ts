@@ -4,7 +4,7 @@ import { musicAlbums, musicFiles, musicTracks } from '../db/schema.js';
 import type { SettingsStore } from '../settings/store.js';
 import type { Metadata, MusicAlbum, MusicTrack } from './contracts.js';
 import { matchTracks } from './match.js';
-import { loadLibraryOptions } from './options.js';
+import { optionsForArtist } from './profiles.js';
 import { asQuality, qualityRank } from './quality.js';
 import { type FileFacts, factsOf, parseStoredTags } from './tags.js';
 
@@ -75,10 +75,10 @@ export async function fitEdition(
  * have passed since they were matched.
  */
 export function linkFiles(db: Db, settings: SettingsStore, albumId: number, fileIds: number[]): number {
-  const options = loadLibraryOptions(settings);
   return db.transaction((tx) => {
     const album = tx.select().from(musicAlbums).where(eq(musicAlbums.id, albumId)).get();
     if (!album) return 0;
+    const options = optionsForArtist(tx as unknown as Db, settings, album.artistId);
     const files = [];
     for (let i = 0; i < fileIds.length; i += 500) {
       files.push(...tx.select().from(musicFiles).where(inArray(musicFiles.id, fileIds.slice(i, i + 500))).all());

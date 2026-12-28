@@ -27,6 +27,8 @@ const album = (tracks: Track[], extra: Partial<AlbumDetail> = {}): AlbumDetail =
   monitored: true,
   trackFileCount: tracks.length,
   trackCount: tracks.length,
+  searchedAt: null,
+  searchNote: null,
   genres: [],
   tracks,
   more: [],

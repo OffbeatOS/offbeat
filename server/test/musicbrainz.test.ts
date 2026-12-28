@@ -176,13 +176,16 @@ describe('artist photos and biographies', () => {
 
   it('reads the linked article, through Wikidata when needed, but not a list of namesakes', async () => {
     const asked: URL[] = [];
-    let page: object = { extract: 'A band.\n' };
+    let page: object = { title: 'The Band (group)', extract: 'A band.\n' };
     vi.stubGlobal('fetch', async (url: string) => {
       asked.push(new URL(url));
       return Response.json(String(url).startsWith('http://wd') ? { entities: { Q9: { sitelinks: { enwiki: { title: 'The Band (group)' } } } } } : { query: { pages: [page] } });
     });
     const wikipedia = new WikipediaClient('http://wp/api', 'http://wd/api');
-    expect(await wikipedia.biography([{ type: 'wikidata', url: 'https://www.wikidata.org/wiki/Q9' }])).toBe('A band.');
+    expect(await wikipedia.biography([{ type: 'wikidata', url: 'https://www.wikidata.org/wiki/Q9' }])).toEqual({
+      text: 'A band.',
+      url: 'https://en.wikipedia.org/wiki/The_Band_(group)',
+    });
     expect(asked.map((u) => u.searchParams.get('ids') ?? u.searchParams.get('titles'))).toEqual(['Q9', 'The Band (group)']);
     await wikipedia.biography([{ type: 'wikipedia', url: 'https://en.wikipedia.org/wiki/Beyonc%C3%A9_(singer)' }]);
     expect(asked[2]!.searchParams.get('titles')).toBe('Beyoncé (singer)');

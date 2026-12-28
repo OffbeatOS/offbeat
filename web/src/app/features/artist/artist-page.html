@@ -34,6 +34,17 @@
             <ob-icon name="plus" [size]="16" [strokeWidth]="2.4" />{{ busy() ? 'Adding' : 'Add Artist' }}
           </button>
         }
+        @if (a.inLibrary && can('change-monitoring') && profiles().length) {
+          <label class="select quality">
+            <span class="visually-hidden">Quality</span>
+            <select class="input" [disabled]="busy()" (change)="setProfile($any($event.target).value)">
+              <option value="" [selected]="a.profileId === null">Usual qualities</option>
+              @for (profile of profiles(); track profile.id) {
+                <option [value]="profile.id" [selected]="a.profileId === profile.id">{{ profile.name }}</option>
+              }
+            </select>
+          </label>
+        }
         @if (!a.inLibrary) {
           <ob-preview-button look="pill" [mbid]="a.mbid" [name]="a.name" />
         }
@@ -66,6 +77,24 @@
         <ob-empty-state icon="library" heading="No releases found" message="MusicBrainz has no albums or EPs listed for this artist yet." />
       }
     </section>
+    @if (a.overview) {
+      <section class="about">
+        <h2>About</h2>
+        <p class="overview">{{ a.overview }}</p>
+        @if (a.overviewSource; as source) {
+          <p class="source">
+            From
+            @if (source.url) {
+              <a [href]="source.url" target="_blank" rel="noopener noreferrer">{{ source.name }}</a
+              >,
+            } @else {
+              {{ source.name }},
+            }
+            under <a [href]="source.licenceUrl" target="_blank" rel="noopener noreferrer">{{ source.licence }}</a>
+          </p>
+        }
+      </section>
+    }
   </div>
 } @else if (loadError(); as error) {
   <ob-empty-state

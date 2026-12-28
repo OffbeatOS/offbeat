@@ -17,6 +17,7 @@ import { Session } from '../../core/session';
 import { EmptyState } from '../../shared/empty-state/empty-state';
 import { Icon } from '../../shared/icon/icon';
 import { ArtistCard } from './artist-card';
+import { LibraryEditBar } from './library-edit-bar';
 
 type Filter = 'all' | 'monitored' | 'missing' | 'recent';
 type Sort = 'name-asc' | 'name-desc' | 'added-desc';
@@ -49,7 +50,7 @@ const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLo
  */
 @Component({
   selector: 'ob-library-page',
-  imports: [ArtistCard, EmptyState, Icon, RouterLink],
+  imports: [ArtistCard, EmptyState, Icon, LibraryEditBar, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './library-page.scss',
   templateUrl: './library-page.html',
@@ -58,6 +59,8 @@ export class LibraryPage {
   private readonly api = inject(Api);
   private readonly session = inject(Session);
   protected readonly scan = inject(LibraryScan);
+  /** Hides what the server would refuse this user (see Session.can). */
+  protected readonly can = this.session.can;
   protected readonly isAdmin = computed(() => this.session.user()?.role === 'admin');
 
   protected readonly filters = FILTERS;
@@ -74,6 +77,12 @@ export class LibraryPage {
   protected readonly query = signal('');
   protected readonly view = signal<View>(readView());
   protected readonly visible = signal(BATCH);
+
+  /** Changing several artists at once: cards are checkboxes meanwhile. */
+  protected readonly editing = signal(false);
+  protected readonly none: ReadonlySet<string> = new Set();
+  protected readonly selected = signal(this.none);
+  protected readonly selectedMbids = computed(() => [...this.selected()]);
 
   private readonly sentinel = viewChild<ElementRef<HTMLElement>>('sentinel');
 
@@ -156,6 +165,24 @@ export class LibraryPage {
       clearTimeout(poll);
       unwatch();
     });
+  }
+
+  protected toggle(mbid: string) {
+    this.selected.update((chosen) => {
+      const next = new Set(chosen);
+      if (!next.delete(mbid)) next.add(mbid);
+      return next;
+    });
+  }
+
+  /** Everything the filter lets through, also what is not scrolled to yet, on top of what was selected. */
+  protected selectAll() {
+    this.selected.update((chosen) => new Set([...chosen, ...this.results().map((artist) => artist.mbid)]));
+  }
+
+  protected stopEditing() {
+    this.editing.set(false);
+    this.selected.set(this.none);
   }
 
   protected setFilter(filter: Filter) {

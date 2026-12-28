@@ -27,6 +27,8 @@ const UNTRUE: AlbumDetail = {
   monitored: true,
   trackFileCount: 4,
   trackCount: 4,
+  searchedAt: null,
+  searchNote: null,
   genres: [],
   tracks: [1, 2, 3, 4].map(track),
   more: [],

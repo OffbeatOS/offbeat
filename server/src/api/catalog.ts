@@ -1,4 +1,4 @@
-import type { AlbumDetail, ArtistDetail, ReleaseStatus, SearchResponse } from '@offbeat/shared';
+import type { AlbumDetail, ArtistDetail, ReleaseStatus, SearchResponse, UpdatedArtists } from '@offbeat/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { MBID } from '../catalog/releases.js';
@@ -14,8 +14,14 @@ const addAlbumBody = z.object({
   // Confirms monitoring an unmonitored artist again even though other albums would resume.
   resumeMonitoring: z.boolean().default(false),
 });
-// PATCH bodies for artists and albums share one shape.
-const updateArtistBody = z.object({ monitored: z.boolean() });
+const updateAlbumBody = z.object({ monitored: z.boolean() });
+const profileId = z.number().int().positive().nullable().optional();
+const updateArtistBody = z.object({ monitored: z.boolean().optional(), profileId });
+const updateArtistsBody = z.object({
+  mbids: z.array(z.string().regex(MBID, 'not a MusicBrainz id').transform((m) => m.toLowerCase())).min(1, 'choose at least one artist').max(20_000),
+  monitor: z.enum(['all', 'latest', 'future', 'none']).optional(),
+  profileId,
+});
 
 /**
  * Search, artist, and album pages, plus one-click adds. Upstream problems come
@@ -56,8 +62,13 @@ export const catalogRoutes: FastifyPluginAsync = async (app) => {
 
   app.patch('/artists/:mbid', { config: { permission: 'change-monitoring' } }, async (request): Promise<ArtistDetail> => {
     const { mbid } = parse(mbidParams, request.params);
-    const { monitored } = parse(updateArtistBody, request.body);
-    return upstream(() => app.catalog.setMonitored(mbid.toLowerCase(), monitored));
+    const change = parse(updateArtistBody, request.body);
+    return upstream(() => app.catalog.updateArtist(mbid.toLowerCase(), change));
+  });
+
+  app.patch('/artists', { config: { permission: 'change-monitoring' } }, async (request): Promise<UpdatedArtists> => {
+    const { mbids, ...change } = parse(updateArtistsBody, request.body);
+    return { updated: app.catalog.updateArtists(mbids, change) };
   });
 
   app.get('/albums/:mbid', async (request): Promise<AlbumDetail> => {
@@ -67,7 +78,7 @@ export const catalogRoutes: FastifyPluginAsync = async (app) => {
 
   app.patch('/albums/:mbid', { config: { permission: 'change-monitoring' } }, async (request): Promise<AlbumDetail> => {
     const { mbid } = parse(mbidParams, request.params);
-    const { monitored } = parse(updateArtistBody, request.body);
+    const { monitored } = parse(updateAlbumBody, request.body);
     return upstream(() => app.catalog.setAlbumMonitored(mbid.toLowerCase(), monitored));
   });
 

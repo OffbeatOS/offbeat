@@ -18,6 +18,9 @@
 }
 
 @if (data() && total() > 0) {
+  @if (editing()) {
+    <ob-library-edit-bar [mbids]="selectedMbids()" (selectAll)="selectAll()" (selectNone)="selected.set(none)" (changed)="load()" (done)="stopEditing()" />
+  }
   <div class="toolbar">
     <div class="pills" role="group" aria-label="Filter">
       @for (f of filters; track f.id) {
@@ -45,6 +48,9 @@
           }
         </select>
       </label>
+      @if (can('change-monitoring') && !editing()) {
+        <button class="btn btn-outline btn-sm edit" type="button" (click)="editing.set(true)">Edit</button>
+      }
       <div class="segmented" role="group" aria-label="View">
         <button type="button" aria-label="Grid view" [attr.aria-pressed]="view() === 'grid'" (click)="setView('grid')">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -98,7 +104,13 @@
 } @else {
   <div [class.grid]="view() === 'grid'" [class.list]="view() === 'list'">
     @for (artist of shown(); track artist.id) {
-      <ob-artist-card [artist]="artist" [layout]="view()" />
+      <ob-artist-card
+        [artist]="artist"
+        [layout]="view()"
+        [selectable]="editing()"
+        [selected]="selected().has(artist.mbid)"
+        (toggled)="toggle(artist.mbid)"
+      />
     }
   </div>
   @if (shown().length < results().length) {

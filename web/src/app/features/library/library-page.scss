@@ -301,6 +301,12 @@
     width: 100%;
   }
 
+  .edit {
+    grid-column: 1 / -1;
+    order: 1;
+    height: var(--touch-target);
+  }
+
   .grid {
     grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
     column-gap: 16px;

@@ -15,14 +15,6 @@ const placeholder = (
   data: { heading, icon, emptyHeading, emptyMessage },
 });
 
-const settingsPlaceholder = (path: string, heading: string, description: string): Route => ({
-  path,
-  title: `${heading} settings`,
-  loadComponent: () =>
-    import('./features/settings/settings-placeholder').then((m) => m.SettingsPlaceholder),
-  data: { heading, description },
-});
-
 export const routes: Routes = [
   {
     path: 'onboarding',
@@ -91,6 +83,16 @@ export const routes: Routes = [
         path: 'activity',
         title: 'Activity',
         loadComponent: () => import('./features/activity/activity-page').then((m) => m.ActivityPage),
+      },
+      {
+        path: 'wanted',
+        title: 'Wanted',
+        loadComponent: () => import('./features/wanted/wanted-page').then((m) => m.WantedPage),
+      },
+      {
+        path: 'calendar',
+        title: 'Calendar',
+        loadComponent: () => import('./features/calendar/calendar-page').then((m) => m.CalendarPage),
       },
       {
         path: 'settings',
@@ -163,7 +165,11 @@ export const routes: Routes = [
             loadComponent: () =>
               import('./features/settings/notifications-settings').then((m) => m.NotificationsSettings),
           },
-          settingsPlaceholder('about', 'About', 'Version and project information.'),
+          {
+            path: 'about',
+            title: 'About',
+            loadComponent: () => import('./features/settings/about-settings').then((m) => m.AboutSettings),
+          },
         ],
       },
       {

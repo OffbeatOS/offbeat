@@ -5,7 +5,8 @@
   contain-intrinsic-size: auto 190px;
 }
 
-a {
+.card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -14,6 +15,35 @@ a {
 
   &:hover .art {
     filter: brightness(1.08);
+  }
+}
+
+label.card {
+  cursor: pointer;
+
+  input {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  &.row input {
+    position: static;
+    flex-shrink: 0;
+  }
+
+  &.selected .name {
+    color: var(--accent);
+  }
+
+  &:not(.selected) .art {
+    opacity: 0.6;
   }
 }
 
@@ -76,7 +106,7 @@ img {
 }
 
 // List layout: one row per artist.
-a.row {
+.card.row {
   flex-direction: row;
   gap: 14px;
   padding: 10px 0;
