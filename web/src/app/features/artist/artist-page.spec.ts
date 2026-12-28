@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import type { ArtistDetail, QualityProfile } from '@offbeat/shared';
+import type { ArtistDetail, QualityProfile, ReleaseStatus, ReleaseSummary } from '@offbeat/shared';
 import { ADMIN, MEMBER, signIn } from '../../testing/users';
 import { ArtistPage } from './artist-page';
 
@@ -55,6 +55,22 @@ describe('ArtistPage', () => {
     request.flush(artist({ profileId: 4 }));
     await settle();
     expect(select.value).toBe('4');
+  });
+
+  it('can show only the albums that are in the library, also in part', async () => {
+    const release = (mbid: string, status: ReleaseStatus): ReleaseSummary => ({ mbid, title: mbid, type: 'Album', year: 2007, coverUrl: null, artistMbid: 'burial', artistName: 'Burial', status });
+    const { el, settle } = await render(
+      artist({ releases: [release('Untrue', { kind: 'in-library' }), release('Burial', { kind: 'partial', missingTracks: 2 }), release('Tunes', { kind: 'available' }), release('Antidawn', { kind: 'requested' })] }),
+    );
+    const pills = [...el.querySelectorAll<HTMLButtonElement>('.pills button')];
+    expect(pills.map((b) => b.textContent)).toEqual(['All', 'In Library']);
+    expect(el.querySelectorAll('ob-album-card')).toHaveLength(4);
+    pills[1]!.click();
+    await settle();
+    expect(el.querySelectorAll('ob-album-card')).toHaveLength(2);
+    TestBed.resetTestingModule();
+    // It would change nothing.
+    expect((await render(artist({ releases: [release('Untrue', { kind: 'in-library' })] }))).el.querySelector('.pills')).toBeNull();
   });
 
   it('says where the biography is from', async () => {
