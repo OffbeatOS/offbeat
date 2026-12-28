@@ -99,6 +99,13 @@
       "when": 1798419889189,
       "tag": "0013_remove_lidarr",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1798420346046,
+      "tag": "0014_library_management",
+      "breakpoints": true
     }
   ]
 }

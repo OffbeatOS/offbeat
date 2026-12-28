@@ -215,6 +215,8 @@ export const downloads = sqliteTable(
     id: integer('id').primaryKey({ autoIncrement: true }),
     /** The download client's own id for the job. */
     jobId: text('job_id').notNull(),
+    /** Which of the connected download clients has it. */
+    clientId: text('client_id').notNull().default('sabnzbd'),
     /** Release group MBID. */
     albumMbid: text('album_mbid').notNull(),
     albumTitle: text('album_title').notNull(),
@@ -259,6 +261,15 @@ export const rootFolders = sqliteTable('root_folders', {
 });
 
 /** Artists in the library, whether or not they have files yet. */
+/** Accepted qualities for the artists that use it, in place of the ones in Settings, Library. */
+export const qualityProfiles = sqliteTable('quality_profiles', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull().unique(),
+  /** JSON array of ReleaseQuality, best first. */
+  qualities: text('qualities').notNull(),
+  upgradeUntil: text('upgrade_until'),
+});
+
 export const musicArtists = sqliteTable('music_artists', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   mbid: text('mbid').notNull().unique(),
@@ -276,6 +287,8 @@ export const musicArtists = sqliteTable('music_artists', {
   monitored: integer('monitored', { mode: 'boolean' }).notNull(),
   /** Whether releases that appear later are monitored too. */
   monitorNew: integer('monitor_new', { mode: 'boolean' }).notNull().default(true),
+  /** Null uses the qualities in Settings, Library. */
+  profileId: integer('profile_id').references(() => qualityProfiles.id, { onDelete: 'set null' }),
   addedAt: integer('added_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
   /** Last successful metadata refresh; null until the first. */
   refreshedAt: integer('refreshed_at', { mode: 'timestamp' }),
@@ -300,6 +313,8 @@ export const musicAlbums = sqliteTable(
     addedAt: integer('added_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
     /** Last automatic search of the indexers. */
     searchedAt: integer('searched_at', { mode: 'timestamp' }),
+    /** What that search came to when it downloaded nothing, in plain words; null when it did. */
+    searchNote: text('search_note'),
   },
   (table) => [index('music_albums_artist_idx').on(table.artistId)],
 );
