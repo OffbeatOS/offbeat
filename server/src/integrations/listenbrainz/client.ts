@@ -55,6 +55,65 @@ const topArtistsSchema = z.object({
   }),
 });
 
+const topAlbumsSchema = z.object({
+  payload: z.object({
+    release_groups: z.array(
+      z.object({
+        release_group_mbid: z.string().nullish(),
+        release_group_name: z.string(),
+        artist_name: z.string(),
+        artist_mbids: z.array(z.string()).nullish(),
+      }),
+    ),
+  }),
+});
+const TRACK_EXTENSION = 'https://musicbrainz.org/doc/jspf#track';
+const playlistSchema = z.object({
+  playlist: z.object({
+    track: z
+      .array(
+        z.object({
+          creator: z.string().nullish(),
+          album: z.string().nullish(),
+          extension: z
+            .object({
+              [TRACK_EXTENSION]: z
+                .object({
+                  additional_metadata: z
+                    .object({
+                      artists: z.array(z.object({ artist_credit_name: z.string().nullish(), artist_mbid: z.string().nullish() })).nullish(),
+                      caa_release_mbid: z.string().nullish(),
+                    })
+                    .nullish(),
+                })
+                .nullish(),
+            })
+            .nullish(),
+        }),
+      )
+      .nullish(),
+  }),
+});
+
+/** ListenBrainz's names for how far back a user's stats go. */
+export type ListenBrainzRange = 'all_time' | 'week' | 'month' | 'year';
+
+export interface ListenedAlbum {
+  /** Release group. */
+  mbid: string | null;
+  name: string;
+  artistName: string;
+  artistMbid: string | null;
+}
+
+export interface PlaylistTrack {
+  artistName: string;
+  artists: { mbid: string; name: string }[];
+  album: string | null;
+  /** An edition of the album, when ListenBrainz knows its cover. */
+  releaseMbid: string | null;
+}
+
 /** An artist ListenBrainz users play in the same sessions, with its raw strength. */
 export interface ListenBrainzSimilar {
   mbid: string;
@@ -186,9 +245,9 @@ export class ListenBrainzClient {
     if (!response.ok) throw new ListenBrainzError(`ListenBrainz did not take the listens (HTTP ${response.status})`);
   }
 
-  /** A user's most played artists of all time. Users without stats yet have none. */
-  async userTopArtists(username: string, count = 100): Promise<ListenedArtist[]> {
-    const response = await this.get(`stats/user/${encodeURIComponent(username)}/artists?count=${count}&range=all_time`);
+  /** A user's most played artists, of all time unless a range is given. Users without stats yet have none. */
+  async userTopArtists(username: string, count = 100, range: ListenBrainzRange = 'all_time'): Promise<ListenedArtist[]> {
+    const response = await this.get(`stats/user/${encodeURIComponent(username)}/artists?count=${count}&range=${range}`);
     if (response.status === 204 || response.status === 404) return [];
     if (!response.ok) throw new ListenBrainzError(`ListenBrainz stats failed (HTTP ${response.status})`);
     const parsed = topArtistsSchema.safeParse(await response.json().catch(() => undefined));
@@ -198,6 +257,39 @@ export class ListenBrainzClient {
       name: a.artist_name,
       plays: a.listen_count,
     }));
+  }
+
+  /** A user's most played albums. Users without stats yet have none. */
+  async userTopAlbums(username: string, range: ListenBrainzRange, count = 100): Promise<ListenedAlbum[]> {
+    const response = await this.get(`stats/user/${encodeURIComponent(username)}/release-groups?count=${count}&range=${range}`);
+    if (response.status === 204 || response.status === 404) return [];
+    if (!response.ok) throw new ListenBrainzError(`ListenBrainz stats failed (HTTP ${response.status})`);
+    const parsed = topAlbumsSchema.safeParse(await response.json().catch(() => undefined));
+    if (!parsed.success) throw new ListenBrainzError('ListenBrainz stats answered in an unexpected format');
+    return parsed.data.payload.release_groups.map((g) => ({
+      mbid: g.release_group_mbid || null,
+      name: g.release_group_name,
+      artistName: g.artist_name,
+      artistMbid: g.artist_mbids?.[0] ?? null,
+    }));
+  }
+
+  /** The tracks of a public playlist, or null when there is none with this id (or it is private). */
+  async playlist(mbid: string): Promise<PlaylistTrack[] | null> {
+    const response = await this.get(`playlist/${encodeURIComponent(mbid)}`);
+    if ([400, 401, 403, 404].includes(response.status)) return null;
+    if (!response.ok) throw new ListenBrainzError(`ListenBrainz did not hand over the playlist (HTTP ${response.status})`);
+    const parsed = playlistSchema.safeParse(await response.json().catch(() => undefined));
+    if (!parsed.success) throw new ListenBrainzError('ListenBrainz sent the playlist in an unexpected format');
+    return (parsed.data.playlist.track ?? []).map((track) => {
+      const more = track.extension?.[TRACK_EXTENSION]?.additional_metadata;
+      return {
+        artistName: track.creator ?? '',
+        artists: (more?.artists ?? []).flatMap((a) => (a.artist_mbid ? [{ mbid: a.artist_mbid, name: a.artist_credit_name ?? track.creator ?? '' }] : [])),
+        album: track.album || null,
+        releaseMbid: more?.caa_release_mbid || null,
+      };
+    });
   }
 
   /** How many listens the user has, or null when ListenBrainz has no such user. */
