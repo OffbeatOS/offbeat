@@ -56,8 +56,9 @@ export class Stalled {
   }
 
   private set(id: number, entry: { since: number; progress: number } | null) {
-    const { [id]: _, ...others } = this.entries();
-    const next = entry ? { ...others, [id]: entry } : others;
+    const next = this.entries();
+    if (entry) next[id] = entry;
+    else delete next[id];
     if (Object.keys(next).length) this.settings.set(KEY, next, { encrypted: false });
     else this.settings.delete(KEY);
   }
