@@ -188,13 +188,15 @@ export class Catalog {
       genres: (JSON.parse(artist.genres) as string[]).slice(0, 2),
       tracks: tracks.map((t): Track => {
         const file = t.fileId === null ? undefined : files.get(t.fileId);
+        // Both what mimeTypeFor takes now and the plain music_files row it will take.
+        const source = file && { ...file, mediaInfo: { audioCodec: file.codec } };
         return {
           position: trackLabel(t, severalDiscs),
           title: t.title,
           durationMs: t.durationMs,
           hasFile: !!file,
           trackFileId: file?.id ?? null,
-          mimeType: file ? mimeTypeFor({ ...file, mediaInfo: { audioCodec: file.codec } }) : null,
+          mimeType: source ? mimeTypeFor(source) : null,
         };
       }),
       more: moreBy(this.libraryDiscography(artist), releaseGroupMbid),

@@ -50,6 +50,19 @@ describe('MusicBrainz client', () => {
     const missing = stub(() => new Response(null, { status: 404 }));
     await expect(client().artist(MBID)).rejects.toBeInstanceOf(MusicBrainzNotFound);
     expect(missing).toHaveLength(1);
+    // Tags can hold something that is not an MBID at all.
+    stub(() => new Response(null, { status: 400 }));
+    await expect(client().releaseGroup('nonsense')).rejects.toBeInstanceOf(MusicBrainzNotFound);
+  });
+
+  it('reads on when MusicBrainz cuts a page of releases with tracks short', async () => {
+    const releases = ['a', 'b', 'c'].map((id) => ({ id, status: 'Official', media: [{ position: 1, tracks: [{ position: 1, title: id }] }] }));
+    const asked = stub((path) => {
+      const offset = Number(path.match(/offset=(\d+)/)![1]);
+      return Response.json({ 'release-count': 3, releases: releases.slice(offset, offset + 2) });
+    });
+    expect((await client().editionsWithTracks('g')).map((e) => e.mbid)).toEqual(['a', 'b', 'c']);
+    expect(asked).toHaveLength(2);
   });
 
   it('shares overlapping requests, caches, and serves an old copy when MusicBrainz fails', async () => {
@@ -64,6 +77,9 @@ describe('MusicBrainz client', () => {
     const failing = stub(() => new Response(null, { status: 503 }));
     expect((await musicbrainz.artist(MBID)).name).toBe('Cached');
     expect(failing).toHaveLength(1); // no point in waiting for retries
+    // Gone is an answer, not a failure.
+    stub(() => new Response(null, { status: 404 }));
+    await expect(musicbrainz.artist(MBID)).rejects.toBeInstanceOf(MusicBrainzNotFound);
   });
 
   it('escapes what was typed', async () => {

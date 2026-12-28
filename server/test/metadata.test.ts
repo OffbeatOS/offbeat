@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../src/db/index.js';
 import { musicAlbums, musicArtists, musicFiles, musicTracks, musicbrainzCache } from '../src/db/schema.js';
 import { DeezerClient } from '../src/integrations/deezer/client.js';
-import { MusicBrainzClient } from '../src/integrations/musicbrainz/client.js';
+import { MusicBrainzClient, MusicBrainzError, MusicBrainzNotFound } from '../src/integrations/musicbrainz/client.js';
 import { WikipediaClient } from '../src/integrations/wikipedia/client.js';
 import { ArtistInfo } from '../src/library/artist-info.js';
 import { plainTitle } from '../src/music/identify.js';
@@ -166,6 +166,49 @@ describe('ensureAlbum and useRelease', () => {
   });
 });
 
+describe('editions', () => {
+  it('lists every edition with its tracks in one cached request, official ones first', async () => {
+    const world = structuredClone(WORLD);
+    const target = world[0]!.albums[1]!;
+    const bonus = track(target.mbid, 9, 'Bonus', 100);
+    const edition = (n: number) => `11111111-000e-4000-8000-00000000020${n}`;
+    target.editions = [
+      { mbid: edition(1), date: '2001-01-01', status: 'Bootleg' },
+      { mbid: edition(2), date: '2013-01-01', discs: [target.tracks, [bonus]] },
+      { mbid: edition(3), date: '2002-02-18' },
+      { mbid: edition(4), date: '2000-01-01', discs: [[]] },
+    ];
+    const { metadata, fake } = await setup(world);
+    const editions = await metadata.editions(target.mbid);
+    expect(editions.map((e) => [e.releaseMbid, e.tracks.length])).toEqual([[edition(3), 3], [edition(2), 4], [edition(1), 3]]);
+    expect(editions[1]!.tracks[3]).toEqual({ title: 'Bonus', medium: 2, position: 1, durationMs: 100_000, recordingMbid: bonus.recordingMbid });
+    expect(fake.hits).toHaveLength(1);
+    expect(await metadata.editions(target.mbid)).toEqual(editions);
+    expect(fake.hits).toHaveLength(1);
+  });
+});
+
+describe('what MusicBrainz does not have', () => {
+  const unknown = '00000000-0000-4000-8000-000000000999';
+
+  it('is told apart from MusicBrainz being down', async () => {
+    const { metadata, db, fake } = await setup();
+    const asks = [
+      () => metadata.ensureArtist(unknown, 'none'),
+      () => metadata.ensureAlbum(unknown),
+      () => metadata.editions(unknown),
+    ];
+    for (const ask of asks) await expect(ask()).rejects.toBeInstanceOf(MusicBrainzNotFound);
+    expect(db.select().from(musicArtists).all()).toEqual([]);
+    fake.down.musicbrainz = true;
+    for (const ask of [...asks, () => metadata.identify({ artist: 'Bibio', album: 'Ambivalence Avenue' })]) {
+      const error = await ask().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(MusicBrainzError);
+      expect(error).not.toBeInstanceOf(MusicBrainzNotFound);
+    }
+  });
+});
+
 describe('identify', () => {
   it('finds an album from tags, however they are written', async () => {
     const { metadata } = await setup();
@@ -174,6 +217,16 @@ describe('identify', () => {
     expect(best!.score).toBeGreaterThanOrEqual(90);
     // A reissue's year costs little.
     expect((await metadata.identify({ artist: 'Boards of Canada', album: 'Geogaddi', year: 2013 }))[0]!.score).toBeGreaterThanOrEqual(85);
+  });
+
+  it('is never sure of a name that is only similar, or of a live or remix album', async () => {
+    const { metadata } = await setup();
+    for (const name of ['Geogaddi Live', 'Geogaddi (Live)', 'Geogaddi (Live Deluxe Edition)', 'Geogaddi [Remixes]', 'Geogaddi Volume 2']) {
+      const [best] = await metadata.identify({ artist: 'Boards of Canada', album: name, year: 2002, trackCount: 3 });
+      expect(best?.score ?? 0, name).toBeLessThan(80);
+    }
+    const [other] = await metadata.identify({ artist: 'Boards of Canada Tribute', album: 'Geogaddi', year: 2002 });
+    expect(other?.score ?? 0).toBeLessThan(80);
   });
 
   it('does not guess', async () => {
@@ -190,10 +243,34 @@ describe('identify', () => {
     const { metadata } = await setup([
       { mbid: '77777777-0000-4000-8000-000000000000', name: 'Weezer', albums: [make(1, '1994-05-10', 10), make(2, '2001-05-15', 11), make(3, '2008-06-03', 14)] },
     ]);
-    expect((await metadata.identify({ artist: 'Weezer', album: 'Weezer', year: 2001 }))[0]!.releaseGroupMbid).toMatch(/2$/);
-    const byCount = await metadata.identify({ artist: 'Weezer', album: 'Weezer', trackCount: 14 });
-    expect(byCount[0]!.releaseGroupMbid).toMatch(/3$/);
-    expect(byCount[0]!.score).toBeGreaterThan(byCount[1]!.score);
+    const ask = async (hint: { year?: number; trackCount?: number }) => {
+      const found = await metadata.identify({ artist: 'Weezer', album: 'Weezer', ...hint });
+      expect(found.slice(1).every((f) => f.score < 80)).toBe(true);
+      expect(found.every((f) => f.score >= 0 && f.score <= 100)).toBe(true);
+      return { id: found[0]!.releaseGroupMbid.at(-1), sure: found[0]!.score >= 80 };
+    };
+    expect(await ask({ year: 2001 })).toEqual({ id: '2', sure: true });
+    expect(await ask({ trackCount: 14 })).toEqual({ id: '3', sure: true });
+    // Nothing to tell them apart, or a year and a track count that disagree.
+    expect((await ask({})).sure).toBe(false);
+    expect((await ask({ year: 1999 })).sure).toBe(false);
+    expect((await ask({ year: 1994, trackCount: 14 })).sure).toBe(false);
+  });
+
+  it('tells an album from the single of its title track', async () => {
+    const make = (n: number, type: string, count: number) => {
+      const mbid = `88888888-0000-4000-8000-00000000000${n}`;
+      return album(mbid, 'Title', { type, tracks: Array.from({ length: count }, (_, i) => track(mbid, i + 1, `T${i}`, 60)) });
+    };
+    const { metadata } = await setup([{ mbid: '88888888-0000-4000-8000-000000000000', name: 'Band', albums: [make(1, 'Single', 2), make(2, 'Album', 10)] }]);
+    const best = async (trackCount?: number) => (await metadata.identify({ artist: 'Band', album: 'Title', year: 2001, trackCount }))[0]!;
+    expect((await best()).releaseGroupMbid).toMatch(/2$/);
+    // Eight files are most of the album, and more than the single has.
+    for (const [count, id] of [[10, /2$/], [8, /2$/], [2, /1$/]] as const) {
+      const found = await best(count);
+      expect(found.releaseGroupMbid).toMatch(id);
+      expect(found.score).toBeGreaterThanOrEqual(80);
+    }
   });
 
   it.each([
