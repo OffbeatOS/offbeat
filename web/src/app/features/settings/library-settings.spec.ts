@@ -145,6 +145,18 @@ describe('LibrarySettings', () => {
     expect(adding.querySelector('.saved')?.textContent).toContain('Saved');
   });
 
+  it('writes no tags until asked, and offers covers only then', async () => {
+    const page = await render();
+    const tags = page.part('tags');
+    const switches = () => [...tags.querySelectorAll<HTMLButtonElement>('[role=switch]')];
+    expect(switches().map((s) => s.getAttribute('aria-checked'))).toEqual(['false']);
+    switches()[0]!.click();
+    await page.settle();
+    expect(switches()).toHaveLength(2);
+    await page.click(tags, 'Save');
+    expect(page.put().request.body).toEqual({ options: { writeTags: true, writeCovers: true } });
+  });
+
   it('orders and accepts qualities, never none, with an upgrade limit that is accepted', async () => {
     const page = await render();
     const quality = page.part('quality');

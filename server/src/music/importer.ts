@@ -6,11 +6,11 @@ import { access, lstat, opendir, realpath, rm, stat, unlink } from 'node:fs/prom
 import path from 'node:path';
 import { z } from 'zod';
 import type { Db } from '../db/index.js';
-import { musicArtists, musicFiles, musicTracks, plays } from '../db/schema.js';
+import { musicAlbums, musicArtists, musicFiles, musicTracks, plays } from '../db/schema.js';
 import { downloadFolders } from '../downloads/clients.js';
 import { mimeTypeFor } from '../library/music-files.js';
 import type { SettingsStore } from '../settings/store.js';
-import { type Editions, fitEdition } from './albums.js';
+import { type Editions, fitEdition, tracksOf } from './albums.js';
 import { artistFolder } from './artist-folder.js';
 import { Blocked, type FileChanges, type Step, StepFailed } from './changes.js';
 import type { ImportResult, Metadata, MusicAlbum, MusicArtist, MusicFile, MusicTrack } from './contracts.js';
@@ -24,6 +24,8 @@ import { optionsForArtist } from './profiles.js';
 import { QUALITY_NAMES, asQuality, qualityRank } from './quality.js';
 import type { RecycleFolder } from './recycle-folder.js';
 import { type RootFolder, type RootFolders, freeBytes, isSystemFolder, resolved } from './root-folders.js';
+import { Unusual } from './tagging/fields.js';
+import type { ImportTags } from './tagging/on-import.js';
 import { type AudioInfo, type FileFacts, factsOf, isAudio, readAudio } from './tags.js';
 import { similarity } from './text.js';
 import { type FoundFile, RECYCLE_FOLDER, walk } from './walk.js';
@@ -161,6 +163,7 @@ export class Importer {
     private readonly changes: FileChanges,
     private readonly recycleFolder: RecycleFolder,
     private readonly log: FastifyBaseLogger,
+    private readonly tags: ImportTags,
     private readonly editions?: Editions,
   ) {}
 
@@ -438,8 +441,11 @@ export class Importer {
     return force || out.some((p) => p.track) ? out : [];
   }
 
-  /** Copies everything, then swaps it in. `download` is noted as done with it, when there is one. */
-  private async carryOut(plan: Placement[], download: FromDownload | null): Promise<Done | null> {
+  /**
+   * Copies everything, then swaps it in. `download` is noted as done with it, when there is one.
+   * Files get their tags in the copy, when Settings asks for that. `untagged` are ones where that did not work.
+   */
+  private async carryOut(plan: Placement[], download: FromDownload | null, untagged = new Set<string>()): Promise<Done | null> {
     const steps: Step[] = [];
     const taken = new Set<string>();
     const vacated = new Set<string>();
@@ -451,20 +457,54 @@ export class Importer {
       vacated.add(nameKey(old.path));
     }
     const places = new Map<Placement, string>();
+    const tagged = await this.tags.prepare(plan.filter(({ there, file }) => !there && !untagged.has(file.path)).map(({ file, home, track }) => ({ path: file.path, size: file.size, modifiedAt: file.modifiedAt, known: this.known(home, track) })));
+    const writing: (() => Promise<void>)[] = [];
+    /** What is in the copies that got tags. */
+    const written = new Map<Placement, AudioInfo>();
     for (const placement of plan) {
       const { file, target, there, home } = placement;
       if (!there) {
         const to = await freeName(target, taken, vacated);
         taken.add(nameKey(to));
-        steps.push({ do: 'copy', source: file.path, size: file.size, temp: path.join(path.dirname(to), tempName()), to, within: home.root.path });
+        const copy: Step = { do: 'copy', source: file.path, size: file.size, temp: path.join(path.dirname(to), tempName()), to, within: home.root.path };
+        const write = tagged.get(file.path);
+        steps.push(write ? { do: 'move', from: copy.temp, to, within: copy.within } : copy);
+        if (write) {
+          writing.push(async () => {
+            const info = await write(copy.temp).catch((error: unknown) => {
+              if (!(error instanceof Unusual)) throw new StepFailed(copy, error);
+              untagged.add(file.path);
+              throw error;
+            });
+            written.set(placement, info);
+          });
+        }
         places.set(placement, to);
       } else places.set(placement, there);
     }
-    return this.changes.run(steps, async () => {
+    const settle = async () => {
       const placed: Placed[] = [];
-      for (const [placement, at] of places) placed.push({ placement, ...(await foundFile(at)) });
+      for (const [placement, at] of places) {
+        const info = written.get(placement) ?? placement.file.info;
+        placed.push({ placement: { ...placement, file: { ...placement.file, info } }, ...(await foundFile(at)) });
+      }
       return () => this.record(placed, download);
-    });
+    };
+    const make = async () => {
+      for (const write of writing) await write();
+    };
+    try {
+      return await this.changes.run(steps, settle, writing.length ? make : undefined);
+    } catch (error) {
+      if (!(error instanceof Unusual)) throw error;
+      this.log.warn({ err: error }, 'Could not write tags to an imported file, so it is copied as it is');
+      return this.carryOut(plan, download, untagged);
+    }
+  }
+
+  /** What to write in a file. Read again, since the album can have another edition by now. */
+  private known({ album, artist }: Home, track: MusicTrack | null) {
+    return { album: this.db.select().from(musicAlbums).where(eq(musicAlbums.id, album.id)).get() ?? album, artist, tracks: tracksOf(this.db, album.id), track };
   }
 
   private record(placed: Placed[], download: FromDownload | null): Done | null {

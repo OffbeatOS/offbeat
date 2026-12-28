@@ -31,6 +31,8 @@ export const librarySettings = (extra: Partial<LibrarySettingsView> = {}): Libra
     upgradeUntil: 'lossless',
     naming: '{artist}/{album} ({year})/{disc}{track:00} - {title}',
     recycleFolder: null,
+    writeTags: false,
+    writeCovers: true,
   },
   rootFolders: [rootFolder()],
   scan: scanStatus(),

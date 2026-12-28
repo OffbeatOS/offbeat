@@ -17,6 +17,7 @@ import { Renamer } from './renaming.js';
 import { type RootFolder, RootFolders } from './root-folders.js';
 import { Scanner } from './scanner.js';
 import type { FetchCover } from './tagging/cover.js';
+import { ImportTags } from './tagging/on-import.js';
 import { Tagger } from './tagging/tagger.js';
 
 const KEY = 'library-scan';
@@ -79,7 +80,7 @@ export class FileStore implements MusicFileStore {
     this.tagger = new Tagger(db, this.folders, this.changes, this.recycleFolder, fetchCover);
     this.jobs = new FileJobs(log);
     this.scanner = new Scanner(db, settings, metadata, this.folders, this.changes, removed, log, options.editions);
-    this.importer = new Importer(db, settings, metadata, this.folders, this.changes, this.recycleFolder, log, options.editions);
+    this.importer = new Importer(db, settings, metadata, this.folders, this.changes, this.recycleFolder, log, new ImportTags(settings, fetchCover, log), options.editions);
   }
 
   /** Scans on a schedule, and at once when a restart cut a scan short. */
