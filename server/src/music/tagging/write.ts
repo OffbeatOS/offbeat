@@ -3,9 +3,10 @@ import path from 'node:path';
 import { type AudioInfo, readAudio } from '../tags.js';
 import { type Edit, type Field, type Kept, type Layout, Unusual, type Values, asJson, merged } from './fields.js';
 import { readFlac } from './flac.js';
+import { readMp3 } from './id3.js';
 import { copyRange, sameRange, writeAll } from './io.js';
 
-const READERS: Record<string, (file: FileHandle, size: number) => Promise<Layout>> = { '.flac': readFlac };
+const READERS: Record<string, (file: FileHandle, size: number) => Promise<Layout>> = { '.flac': readFlac, '.mp3': readMp3 };
 /** Two readings of a length can differ a little, since some are worked out from the size of the file. */
 const SAME_LENGTH_MS = 100;
 
@@ -19,7 +20,7 @@ export const canTag = (file: string) => path.extname(file).toLowerCase() in READ
 
 async function layoutOf(file: FileHandle, name: string, size: number): Promise<Layout> {
   const read = READERS[path.extname(name).toLowerCase()];
-  if (!read) throw new Unusual('Offbeat can write tags to FLAC files only, so it was left alone.');
+  if (!read) throw new Unusual('Offbeat can write tags to FLAC and MP3 files only, so it was left alone.');
   return read(file, size);
 }
 
