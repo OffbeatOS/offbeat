@@ -116,7 +116,7 @@ The MusicBrainz ID (MBID) is the join key across every service. Pages are routed
 
 **Deezer (built in, no key).** Artist photos, and 30-second previews for artists not in the library (see Previews).
 
-**Wikipedia (built in, no key).** Artist biographies, found through the artist's Wikidata or Wikipedia link on MusicBrainz.
+**Wikipedia (built in, no key).** Artist biographies, found through the artist's Wikidata or Wikipedia link on MusicBrainz. The text is CC BY-SA, so the artist page links to the article and the licence (`overviewSource`).
 
 **ListenBrainz (built in, no key).** The default source for discovery, so recommendations work with no API key. Similar artists come from the ListenBrainz Labs similarity data, keyed by MBID, so no name matching is needed. Users can add a ListenBrainz username in Settings, Account to weight seeds by their listening history (checked with `/1/user/<name>/listen-count` when saved).
 

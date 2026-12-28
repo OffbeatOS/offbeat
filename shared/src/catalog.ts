@@ -53,9 +53,20 @@ export interface SearchResponse {
   artists: ArtistSummary[];
 }
 
+/** Where a text comes from, to be shown with it. */
+export interface TextSource {
+  name: string;
+  /** The page it is from, or null when that is not known. */
+  url: string | null;
+  licence: string;
+  licenceUrl: string;
+}
+
 /** `GET /artists/:mbid`, also returned by adds and monitoring changes. */
 export interface ArtistDetail extends ArtistSummary {
   overview: string | null;
+  /** Null without an overview. */
+  overviewSource: TextSource | null;
   /** Wide artwork for the page header, proxied, or null. */
   bannerUrl: string | null;
   /** Null when the artist is not in the library. */

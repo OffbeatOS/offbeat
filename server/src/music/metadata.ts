@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import { SHOWN_TYPES, releaseType } from '../catalog/releases.js';
 import type { Db } from '../db/index.js';
 import { musicAlbums, musicArtists, musicTracks } from '../db/schema.js';
+import { SEE_LOG, recordJob } from '../library/jobs.js';
 import { VARIOUS_ARTISTS } from '../discovery/engine.js';
 import { pickGenres } from '../discovery/genres.js';
 import {
@@ -289,8 +290,9 @@ export class MusicMetadata implements Metadata {
     }
   }
 
-  /** Refreshes every artist that is due, one after another, until done or stopped. */
-  async refreshDue(): Promise<void> {
+  /** Refreshes every artist that is due, one after another, until done or stopped. Answers with what went wrong, if anything. */
+  async refreshDue(): Promise<string | null> {
+    let problem: string | null = null;
     const before = (ms: number) => or(isNull(musicArtists.refreshedAt), lt(musicArtists.refreshedAt, new Date(Date.now() - ms)));
     const due = this.db
       .select()
@@ -299,25 +301,33 @@ export class MusicMetadata implements Metadata {
       .orderBy(asc(musicArtists.refreshedAt))
       .all();
     for (const artist of due) {
-      if (this.stopped) return;
+      if (this.stopped) return null;
       try {
         await this.refreshArtist(artist);
       } catch (error) {
-        if (this.stopped) return;
+        if (this.stopped) return null;
         this.log.warn({ err: error, mbid: artist.mbid }, 'Could not refresh an artist');
         // Gone from MusicBrainz: ask again when the next refresh is due, not every few minutes.
         if (error instanceof MusicBrainzNotFound) this.db.update(musicArtists).set({ refreshedAt: new Date() }).where(eq(musicArtists.id, artist.id)).run();
         // MusicBrainz is having trouble, so the rest can wait for the next round.
-        else if (error instanceof MusicBrainzError) return;
+        else if (error instanceof MusicBrainzError) return 'MusicBrainz did not answer properly. Offbeat tries again in a few minutes.';
+        else problem = 'Some artists could not be brought up to date. The server log says more.';
       }
     }
+    return problem;
   }
 
   private schedule(delayMs: number) {
     if (this.stopped) return;
     this.timer = setTimeout(() => {
       void this.refreshDue()
-        .catch((error: unknown) => this.log.warn({ err: error }, 'Library refresh failed'))
+        .then((problem) => {
+          if (!this.stopped) recordJob(this.db, 'metadata', problem);
+        })
+        .catch((error: unknown) => {
+          this.log.warn({ err: error }, 'Library refresh failed');
+          if (!this.stopped) recordJob(this.db, 'metadata', SEE_LOG);
+        })
         .finally(() => this.schedule(this.options.refreshEveryMs ?? REFRESH_EVERY_MS));
     }, delayMs);
     this.timer.unref();
@@ -366,11 +376,11 @@ export class MusicMetadata implements Metadata {
   private async addExtras(artistId: number, details: MbArtist): Promise<void> {
     try {
       const titles = this.db.select({ title: musicAlbums.title }).from(musicAlbums).where(eq(musicAlbums.artistId, artistId)).limit(200).all();
-      const [photo, overview] = await Promise.all([
+      const [photo, biography] = await Promise.all([
         this.info.photo(details.mbid, details.name, titles.map((t) => t.title)),
         this.info.biography(details.mbid, details.links),
       ]);
-      const found = { ...(photo ?? {}), ...(overview ? { overview } : {}) };
+      const found = { ...(photo ?? {}), ...(biography ? { overview: biography.text } : {}) };
       if (Object.keys(found).length) this.db.update(musicArtists).set(found).where(eq(musicArtists.id, artistId)).run();
     } catch (error) {
       this.log.debug({ err: error, artistId }, 'Could not save an artist photo or biography');

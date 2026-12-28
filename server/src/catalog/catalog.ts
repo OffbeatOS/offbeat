@@ -6,6 +6,7 @@ import type {
   ReleaseSummary,
   SearchResponse,
   SearchTop,
+  TextSource,
   Track,
   UpdateArtistRequest,
   UpdateArtistsRequest,
@@ -126,6 +127,7 @@ export class Catalog {
       return {
         ...this.librarySummary(row),
         overview: row.overview,
+        overviewSource: row.overview ? creditFor(this.info.biographyUrl(mbid)) : null,
         bannerUrl: this.images.remote(row.bannerUrl),
         monitored: row.monitored,
         profileId: row.profileId,
@@ -133,7 +135,7 @@ export class Catalog {
       };
     }
     const [details, groups] = await Promise.all([this.musicbrainz.artist(mbid), this.musicbrainz.releaseGroups(mbid)]);
-    const [photo, overview] = await Promise.all([
+    const [photo, biography] = await Promise.all([
       within(ARTIST_EXTRAS_MS, this.info.photo(details.mbid, details.name, groups.map((g) => g.title))),
       within(ARTIST_EXTRAS_MS, this.info.biography(details.mbid, details.links)),
     ]);
@@ -144,7 +146,8 @@ export class Catalog {
       genres: pickGenres(details.genres, { artistName: details.name, source: 'musicbrainz' }),
       imageUrl: this.images.remote(photo?.imageUrl),
       inLibrary: false,
-      overview,
+      overview: biography?.text ?? null,
+      overviewSource: biography && creditFor(biography.url),
       bannerUrl: this.images.remote(photo?.bannerUrl),
       monitored: null,
       profileId: null,
@@ -477,3 +480,11 @@ function rankGroups(groups: MbReleaseGroup[], wanted: string) {
     .filter(({ group, artistMbid }) => artistMbid && SHOWN_TYPES.has(releaseType(group['primary-type'], group['secondary-types'])))
     .sort((a, b) => Number(b.exact) - Number(a.exact) || (a.exact ? b.editions - a.editions : (b.group.score ?? 0) - (a.group.score ?? 0)));
 }
+
+/** Wikipedia's licence asks for its name, a link to the article, and one to the licence. */
+const creditFor = (url: string | null): TextSource => ({
+  name: 'Wikipedia',
+  url,
+  licence: 'CC BY-SA 4.0',
+  licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+});

@@ -11,6 +11,7 @@ const artist = (extra: Partial<ArtistDetail> = {}): ArtistDetail => ({
   name: 'Burial',
   disambiguation: null,
   overview: null,
+  overviewSource: null,
   genres: [],
   imageUrl: null,
   bannerUrl: null,
@@ -54,6 +55,13 @@ describe('ArtistPage', () => {
     request.flush(artist({ profileId: 4 }));
     await settle();
     expect(select.value).toBe('4');
+  });
+
+  it('says where the biography is from', async () => {
+    const overviewSource = { name: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Burial', licence: 'CC BY-SA 4.0', licenceUrl: 'https://creativecommons.org/licenses/by-sa/4.0/' };
+    const { el } = await render(artist({ overview: 'A producer from London.', overviewSource }));
+    expect(el.querySelector('.source')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('From Wikipedia, under CC BY-SA 4.0');
+    expect([...el.querySelectorAll('.source a')].map((a) => a.getAttribute('href'))).toEqual([overviewSource.url, overviewSource.licenceUrl]);
   });
 
   it('offers no profile without permission, outside the library, or when there are none', async () => {
