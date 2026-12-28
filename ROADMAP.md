@@ -83,10 +83,10 @@ Offbeat does the whole job itself: add, search, download, import, rename, and up
 - [x] Quality profiles per artist, and editing several artists at once
 - [x] Managing files: remove, rename with a preview, import by hand, choose an edition, and a recycle folder. Every change can be undone if it is cut short
 - [x] About page: version, disk space, ffmpeg, and scheduled work
-- [ ] Writing tags to files
+- [x] Writing tags to FLAC and MP3 files, and moving an artist to another music folder
 - [x] Torrent clients (qBittorrent, Transmission, Deluge) and Torznab indexers
 - [x] Custom scoring of releases
-- [ ] Import lists
+- [x] Import lists (Last.fm, ListenBrainz, MusicBrainz, an address, or typed names)
 
 ## Phase 6: Subsonic
 

@@ -67,13 +67,6 @@ export function saveProfile(db: Db, id: number | null, { name, qualities, upgrad
   return saved?.id ?? null;
 }
 
-/**
- * Its artists go back to the qualities in Settings, Library. Done by hand: the column was added
- * by a migration without the ON DELETE rule that schema.ts gives it.
- */
-export function deleteProfile(db: Db, id: number): boolean {
-  return db.transaction((tx) => {
-    tx.update(musicArtists).set({ profileId: null }).where(eq(musicArtists.profileId, id)).run();
-    return tx.delete(qualityProfiles).where(eq(qualityProfiles.id, id)).run().changes > 0;
-  });
-}
+/** Its artists go back to the qualities in Settings, Library (the database clears their `profile_id`). */
+export const deleteProfile = (db: Db, id: number): boolean =>
+  db.delete(qualityProfiles).where(eq(qualityProfiles.id, id)).run().changes > 0;
