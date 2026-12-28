@@ -48,7 +48,7 @@ const SNAPSHOT: ActivitySnapshot = {
   ],
   inProgress: [item({}), item({ id: 'search:9', state: 'searching', albumTitle: "Tomorrow's Harvest", progress: null, detail: 'Checking indexers', canCancel: false })],
   completed: [
-    { id: 'history:1', albumMbid: null, albumTitle: 'Untrue', artistMbid: null, artistName: 'Burial', coverUrl: null, date: new Date().toISOString(), source: 'requested by sam' },
+    { id: 'history:1', outcome: 'imported', albumMbid: null, albumTitle: 'Untrue', artistMbid: null, artistName: 'Burial', coverUrl: null, date: new Date().toISOString(), source: 'requested by sam' },
   ],
   updatedAt: new Date().toISOString(),
   error: null,

@@ -126,6 +126,8 @@ The MusicBrainz ID (MBID) is the join key across every service. Pages are routed
 
 **Prowlarr (optional).** One search across the user's indexers (`GET /api/v1/search`, Audio category), with the key in the `X-Api-Key` header. An admin connects it in Settings, Integrations; the key is stored encrypted, and is only reused for the address it was saved with. Release addresses can hold indexer keys, so the browser gets only names, sizes, and a hash as the id.
 
+**SABnzbd (optional).** Takes the releases an admin picks. Every call is a POST to `/api` with the key in the body, so it stays out of access logs; the key is stored encrypted, and only reused for the address it was saved with. Its queue calls every job in a running queue "Downloading", so a job at zero is shown as queued.
+
 **Navidrome (later).** Subsonic API for publishing flow libraries and smart playlists.
 
 **slskd (later, if there is demand).** External Soulseek client, used through its REST API. Offbeat does not embed a Soulseek client.
@@ -147,11 +149,19 @@ One server-side poller reads Lidarr's queue, commands, and history, and pushes a
 
 ## Finding releases
 
-`GET /albums/:mbid/releases` (`server/src/finder`) looks for an album across Prowlarr's indexers. It downloads nothing.
+`GET /albums/:mbid/releases` (`server/src/finder`) looks for an album across Prowlarr's indexers. Looking downloads nothing.
 
 - **Searches.** Up to five spellings, plain ones first: without accents and punctuation, without parentheses or a subtitle, as written, then under the artist's other names (MusicBrainz aliases). It stops at the first sure match, since every search spends indexer quota. A self-titled album is searched by year.
 - **Matching** (`match.ts`, pure functions). The release name must hold the artist and the title as whole phrases, and every word left over must be explained by a year, an edition, or a format, so "Blue Motel Room" is not "Blue". Live, remix, karaoke, and single releases are rejected unless the title says so. Size is checked against the album's length only when MusicBrainz knows it: missing details never reject anything.
 - **Order.** Accepted first, then sure matches, then lossless before lossy. Every rejection carries its reason in plain words.
+
+## Downloading
+
+`POST /albums/:mbid/download` (`server/src/downloads`) sends one of those releases to SABnzbd.
+
+- **Picking.** The browser sends only the release's id. The addresses from a search stay in memory for an hour; after that, search again. Offbeat fetches the NZB through Prowlarr and uploads it, so SABnzbd never needs to reach Prowlarr. An indexer's refusal (a daily limit, for example) is passed on in its own words.
+- **Following.** Each download is a row in `downloads`, so following survives a restart. The Activity poller asks SABnzbd about the active ones. A job missing three polls in a row was removed there. One download per album at a time.
+- **With Lidarr.** Until Offbeat imports by itself, Lidarr does: it picks up finished downloads in the category it watches, even ones it did not start, when the name matches an artist in its library. Activity matches the two by SABnzbd's job id, shows Lidarr's version of a download it knows about, and marks it imported from Lidarr's history.
 
 ## Music files
 
@@ -230,7 +240,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /account`, `PUT /account/listening` (each user's Last.fm and ListenBrainz usernames, checked with each service), `PUT /account/password`
 - `GET`, `PUT`, and `DELETE /settings/lidarr/webhook`, `POST /settings/lidarr/webhook/test`, `POST /settings/lidarr/webhook/token` (admins only); `POST /webhooks/lidarr` (Lidarr, Basic auth)
 - `GET` and `PUT /settings/music-files` (where Offbeat reads each root folder, and whether ffmpeg was found), `POST /settings/music-files/check` (admins only)
-- `GET`, `PUT`, and `DELETE /settings/prowlarr`, `GET /albums/:mbid/releases` (admins only)
+- `GET`, `PUT`, and `DELETE /settings/prowlarr` and `/settings/sabnzbd`, `GET /albums/:mbid/releases`, `POST /albums/:mbid/download` (admins only)
 - `GET /artists/:mbid/preview?name=` and `GET /previews/:deezerTrackId/audio` (Stream permission)
 - `POST /plays` (Stream permission), `GET /plays` (the signed-in user's own)
 - `PUT` and `DELETE /account/listenbrainz-token`

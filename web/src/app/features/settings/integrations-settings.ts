@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { LastfmSettingsView, LidarrSettingsView, ProwlarrSettingsView } from '@offbeat/shared';
+import type { LastfmSettingsView, LidarrSettingsView, ProwlarrSettingsView, SabnzbdSettingsView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { Icon } from '../../shared/icon/icon';
 import { SettingsSection } from './settings-section';
@@ -144,6 +144,19 @@ import { SettingsSection } from './settings-section';
           }
         </div>
         <div class="row">
+          <div class="mark" aria-hidden="true">S</div>
+          <div class="about">
+            <span class="name">SABnzbd</span>
+            <span class="desc">Optional. Download the releases Prowlarr finds, from an album's page</span>
+          </div>
+          @if (sabnzbd()?.configured) {
+            <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
+            <a class="configure" routerLink="sabnzbd">Configure</a>
+          } @else if (loaded()) {
+            <a class="connect" routerLink="sabnzbd">Connect</a>
+          }
+        </div>
+        <div class="row">
           <div class="mark" aria-hidden="true">fm</div>
           <div class="about">
             <span class="name">Last.fm</span>
@@ -176,19 +189,22 @@ export class IntegrationsSettings implements OnInit {
   protected readonly lidarr = signal<LidarrSettingsView | null>(null);
   protected readonly lastfm = signal<LastfmSettingsView | null>(null);
   protected readonly prowlarr = signal<ProwlarrSettingsView | null>(null);
+  protected readonly sabnzbd = signal<SabnzbdSettingsView | null>(null);
   protected readonly loaded = signal(false);
   protected readonly error = signal('');
 
   async ngOnInit() {
     try {
-      const [{ settings }, lastfm, prowlarr] = await Promise.all([
+      const [{ settings }, lastfm, prowlarr, sabnzbd] = await Promise.all([
         this.api.get<{ settings: LidarrSettingsView | null }>('settings/lidarr'),
         this.api.get<LastfmSettingsView>('settings/lastfm'),
         this.api.get<ProwlarrSettingsView>('settings/prowlarr'),
+        this.api.get<SabnzbdSettingsView>('settings/sabnzbd'),
       ]);
       this.lidarr.set(settings);
       this.lastfm.set(lastfm);
       this.prowlarr.set(prowlarr);
+      this.sabnzbd.set(sabnzbd);
     } catch (error) {
       this.error.set(error instanceof ApiError ? error.message : 'Could not load integrations');
     } finally {

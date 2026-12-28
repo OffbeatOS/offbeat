@@ -6,6 +6,7 @@ export const STATE_LABEL: Record<ActivityState, string> = {
   searching: 'Searching',
   queued: 'Queued',
   downloading: 'Downloading',
+  processing: 'Unpacking',
   importing: 'Importing',
   paused: 'Paused',
   'import-blocked': 'Import blocked',

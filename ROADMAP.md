@@ -69,7 +69,8 @@ How it is built is in [docs/architecture.md](docs/architecture.md); how it looks
 Offbeat takes over Lidarr's job, one step at a time. Lidarr keeps working until the last step.
 
 - [x] Prowlarr connection, and Find Releases on the album page: what the indexers have, matched and ranked, with the reason for each rejection
-- [ ] Download clients, added in Settings the way Lidarr does it: SABnzbd and NZBGet first, torrent clients after
+- [x] SABnzbd, connected in Settings: download a release from Find Releases and follow it in Activity
+- [ ] More download clients: NZBGet, then torrent clients
 - [ ] Offbeat's own library: artists, albums, tracks, and files imported from Lidarr, then kept up to date by scanning the music folders. Ids stay stable, so plays and history survive
 - [ ] Artist lookup, images, and biographies without Lidarr
 - [ ] Quality profiles, naming, and root folders

@@ -6,6 +6,7 @@ import type { ReleaseStatus } from './catalog.js';
  * - `adding`: Offbeat is still adding it to Lidarr
  * - `searching`: Lidarr is searching indexers for it
  * - `queued`, `downloading`, `importing`: in the download client, or being imported
+ * - `processing`: downloaded, and being checked and unpacked by the download client
  * - `paused`: paused in the download client
  * - `import-blocked`: downloaded, but Lidarr would not import it (usually fixed in Lidarr)
  * - `import-stuck`: Lidarr has said "importing" for over an hour without importing it
@@ -16,6 +17,7 @@ export type ActivityState =
   | 'searching'
   | 'queued'
   | 'downloading'
+  | 'processing'
   | 'importing'
   | 'paused'
   | 'import-blocked'
@@ -23,7 +25,7 @@ export type ActivityState =
   | 'failed';
 
 export interface ActivityItem {
-  /** Stable key: `queue:<lidarr queue id>`, `search:<album id>`, or `add:<release group mbid>`. */
+  /** Stable key: `queue:<lidarr queue id>`, `search:<album id>`, `add:<release group mbid>`, or `download:<id>` for one Offbeat started. */
   id: string;
   state: ActivityState;
   /** Release group MBID, when the item maps to a known album. */
@@ -50,12 +52,14 @@ export interface ActivityItem {
 
 export interface CompletedItem {
   id: string;
+  /** `downloaded`: finished in the download client, but not in the library (yet). */
+  outcome: 'imported' | 'downloaded';
   albumMbid: string | null;
   albumTitle: string;
   artistMbid: string | null;
   artistName: string;
   coverUrl: string | null;
-  /** ISO timestamp of the import. */
+  /** ISO timestamp of the import, or of the download finishing. */
   date: string;
   source: string;
 }
@@ -65,9 +69,9 @@ export interface ActivitySnapshot {
   attention: ActivityItem[];
   inProgress: ActivityItem[];
   completed: CompletedItem[];
-  /** ISO timestamp of the last successful poll of Lidarr. */
+  /** ISO timestamp of the last successful poll. */
   updatedAt: string | null;
-  /** Set when Lidarr could not be reached on the last poll. */
+  /** Set when Lidarr or the download client could not be reached on the last poll. */
   error: string | null;
 }
 

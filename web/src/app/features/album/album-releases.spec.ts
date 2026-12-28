@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import type { AlbumReleases, FoundRelease } from '@offbeat/shared';
+import { provideRouter } from '@angular/router';
 import { AlbumReleasesPanel } from './album-releases';
 
 const release = (over: Partial<FoundRelease>): FoundRelease => ({
@@ -20,7 +21,7 @@ const release = (over: Partial<FoundRelease>): FoundRelease => ({
 });
 
 async function render() {
-  TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+  TestBed.configureTestingModule({ providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()] });
   const fixture = TestBed.createComponent(AlbumReleasesPanel);
   fixture.componentRef.setInput('mbid', 'one');
   const settle = async () => {
@@ -44,6 +45,7 @@ describe('AlbumReleasesPanel', () => {
     await press('Find Releases');
     const body: AlbumReleases = {
       queries: ['burial untrue'],
+      canDownload: false,
       releases: [release({}), release({ id: 'b', title: 'Burial - Antidawn', accepted: false, reasons: ['A different album'] })],
     };
     http.expectOne('api/v1/albums/one/releases').flush(body);
@@ -53,6 +55,29 @@ describe('AlbumReleasesPanel', () => {
     expect(el.textContent).not.toContain('Antidawn');
     await press('Show 1 that did not match');
     expect(el.textContent).toContain('A different album');
+  });
+
+  it('downloads the chosen release, and shows a refusal on its row', async () => {
+    const { el, settle, press, http } = await render();
+    await press('Find Releases');
+    http.expectOne('api/v1/albums/one/releases').flush({
+      queries: [],
+      canDownload: true,
+      releases: [release({}), release({ id: 't', title: 'Torrent one', protocol: 'torrent' })],
+    } satisfies AlbumReleases);
+    await settle();
+    expect(el.querySelectorAll('li button')).toHaveLength(1); // SABnzbd cannot take the torrent
+    await press('Download');
+    const refused = http.expectOne('api/v1/albums/one/download');
+    expect(refused.request.body).toEqual({ releaseId: 'a' });
+    refused.flush({ error: 'x', message: 'The indexer refused this download: limit reached' }, { status: 422, statusText: 'x' });
+    await settle();
+    expect(el.querySelector('li [role=alert]')?.textContent).toContain('limit reached');
+    await press('Download');
+    http.expectOne('api/v1/albums/one/download').flush({ queued: true });
+    await settle();
+    expect(el.textContent).toContain('Sent to SABnzbd');
+    expect(el.querySelector('li [role=alert]')).toBeNull();
   });
 
   it('says why a search failed, and forgets the last album when the page changes', async () => {

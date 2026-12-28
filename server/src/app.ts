@@ -3,8 +3,10 @@ import { Activity, type ActivityOptions } from './activity/activity.js';
 import { type ApiRouteInfo, api } from './api/index.js';
 import { findDockerStandIns } from './auth/sign-in.js';
 import { Catalog, type CatalogOptions } from './catalog/catalog.js';
+import { Downloads } from './downloads/downloads.js';
 import { Finder } from './finder/finder.js';
 import { prowlarrClientFor } from './integrations/prowlarr/settings.js';
+import { sabnzbdFor } from './integrations/sabnzbd/settings.js';
 import { Discovery, type DiscoveryOptions } from './discovery/discovery.js';
 import type { LoginLimiter } from './auth/login-limiter.js';
 import type { Config } from './config.js';
@@ -43,6 +45,7 @@ declare module 'fastify' {
     plays: Plays;
     previews: Previews;
     finder: Finder;
+    downloads: Downloads;
     /** Listening and similarity sources. Last.fm is null until an admin connects it. */
     sources: { lastfm: () => LastfmClient | null; listenbrainz: ListenBrainzClient };
   }
@@ -139,11 +142,16 @@ export async function buildApp({
   );
 
   // Downloads for an album, from the indexers set up in Prowlarr.
-  app.decorate('finder', new Finder(() => prowlarrClientFor(settings, upstreamTimeoutMs), musicbrainzClient, app.log));
+  const sabnzbd = () => sabnzbdFor(settings, upstreamTimeoutMs);
+  app.decorate(
+    'finder',
+    new Finder(() => prowlarrClientFor(settings, upstreamTimeoutMs), () => sabnzbd() !== null, musicbrainzClient, app.log),
+  );
+  app.decorate('downloads', new Downloads(db, sabnzbd, app.finder, imageUrls, app.log));
 
   app.decorate(
     'activity',
-    new Activity(db, settings, app.library, app.catalog, musicbrainzClient, imageUrls, app.log, activity),
+    new Activity(db, settings, app.library, app.catalog, app.downloads, musicbrainzClient, imageUrls, app.log, activity),
   );
   // Polling runs for the life of the app, so no caller can forget to start it.
   app.addHook('onReady', async () => {

@@ -60,7 +60,7 @@ export class BottomBar {
   protected readonly fill = computed(() => {
     const item = this.item();
     if (!item) return 0;
-    if (item.state === 'importing') return 100;
+    if (item.state === 'importing' || item.state === 'processing') return 100;
     return Math.round((item.progress ?? 0) * 100);
   });
 

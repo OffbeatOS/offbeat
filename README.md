@@ -28,9 +28,9 @@ Self-hosted music discovery for Lidarr. Find new artists based on what you alrea
 - **Notifications.** Discord or any webhook when an album is imported, a download fails, an import is blocked, or a monitored artist has a new release. See [Notifications](#notifications).
 - **One small container.** One process, one port, SQLite. No external database or cache.
 
-- **Find Releases.** Connect Prowlarr in Settings, Integrations, and admins can see what their indexers have for any album, best match first, with the reason anything was rejected. It only looks for now; Lidarr still does the downloading.
+- **Find Releases.** Connect Prowlarr in Settings, Integrations, and admins can see what their indexers have for any album, best match first, with the reason anything was rejected. Connect SABnzbd too, and they can download the one they choose and follow it in Activity. Lidarr still does the importing: use the SABnzbd category it watches.
 
-Coming next: Offbeat takes over Lidarr's job, starting with download clients, so it can run without Lidarr. Then streaming to Subsonic apps (Feishin, Symfonium, and others). Flows and playlists come later.
+Coming next: Offbeat takes over Lidarr's job, next with its own library and importing, so it can run without Lidarr. Then streaming to Subsonic apps (Feishin, Symfonium, and others). Flows and playlists come later.
 
 Offbeat talks to Lidarr for everything in your library; it never writes to your music folders itself.
 

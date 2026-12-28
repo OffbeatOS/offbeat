@@ -4,6 +4,7 @@ import type { FastifyBaseLogger } from 'fastify';
 import type { Catalog } from '../catalog/catalog.js';
 import type { Db } from '../db/index.js';
 import { requests, users } from '../db/schema.js';
+import type { DownloadActivity, Downloads } from '../downloads/downloads.js';
 import {
   type LidarrAlbumRef,
   type LidarrClient,
@@ -62,7 +63,7 @@ const FAILED_ADD_TTL_MS = 24 * 60 * 60 * 1000;
 const IMPORT_STUCK_MS = 60 * 60 * 1000;
 
 /**
- * The single poller for Lidarr's activity. Browsers subscribe (over SSE)
+ * The single poller for Lidarr's activity, and for the downloads Offbeat started. Browsers subscribe (over SSE)
  * instead of polling Lidarr themselves; the poll rate follows how busy things
  * are and whether anyone is watching. Also runs Offbeat's background album
  * adds, so a slow add never blocks a request.
@@ -72,7 +73,11 @@ export class Activity {
   private readonly pending = new Map<string, PendingAdd>();
   private readonly failedAdds = new Map<string, FailedAdd>();
   private readonly albumRefs = new Map<number, LidarrAlbumRef>();
-  private snapshot: ActivitySnapshot = { attention: [], inProgress: [], completed: [], updatedAt: null, error: null };
+  /** Lidarr's part, as of its last good answer; `snapshot` adds Offbeat's own downloads to it. */
+  private fromLidarr: ActivitySnapshot = { attention: [], inProgress: [], completed: [], updatedAt: null, error: null };
+  private snapshot: ActivitySnapshot = this.fromLidarr;
+  /** Download client ids Lidarr is showing itself, so one download is never listed twice. */
+  private lidarrDownloadIds: ReadonlySet<string> = new Set();
   private lastKey = '';
   private history: LidarrHistoryItem[] = [];
   private historyAt = 0;
@@ -101,6 +106,7 @@ export class Activity {
     private readonly settings: SettingsStore,
     private readonly library: Library,
     private readonly catalog: Catalog,
+    private readonly downloads: Downloads,
     private readonly musicbrainz: MusicBrainzClient,
     private readonly images: ImageUrls,
     private readonly log: FastifyBaseLogger,
@@ -210,9 +216,14 @@ export class Activity {
     await this.expectMovement();
   }
 
-  /** Cancel: removes a download from the queue without blocklisting it. */
+  /** Cancel: removes a download from the queue without blocklisting it, or clears a failed one Offbeat started. */
   async cancel(id: string): Promise<void> {
     const [kind, key] = splitId(id);
+    if (kind === 'download') {
+      if (!(await this.downloads.remove(Number(key)))) throw new NotFound();
+      await this.wake();
+      return;
+    }
     if (kind !== 'queue') throw new NotFound();
     await this.client().removeQueueItem(Number(key), { blocklist: false });
     await this.wake();
@@ -258,7 +269,7 @@ export class Activity {
       const outcome = await Promise.race([this.poll().then(() => 'done' as const), timedOut]);
       if (outcome === 'timeout') {
         this.log.warn({ stage: this.stage, ms: limit }, 'Lidarr activity poll got stuck; abandoned it');
-        this.publish({ ...this.snapshot }, 'Lidarr is taking too long to answer. Showing the last known activity.');
+        this.publish(this.fromLidarr, 'Lidarr is taking too long to answer. Showing the last known activity.');
       }
     } finally {
       clearTimeout(timer);
@@ -274,7 +285,13 @@ export class Activity {
       this.log.debug({ err: error }, 'Activity poll skipped: settings unavailable');
       return;
     }
-    if (!settings) return;
+    // Its own trouble stays in `downloads.error`, so SABnzbd being down never hides what Lidarr says.
+    const own = this.downloads.refresh();
+    if (!settings) {
+      await own;
+      this.publish({ ...this.fromLidarr, updatedAt: new Date().toISOString() }, null);
+      return;
+    }
     const client = clientFor(settings);
     try {
       this.stage = 'queue and commands';
@@ -285,6 +302,9 @@ export class Activity {
       if (finished || Date.now() - this.historyAt > (this.options.historyEveryMs ?? 30_000)) {
         this.stage = 'history';
         this.history = await client.history(60);
+        this.downloads.noticeImported(
+          this.history.flatMap((h) => (h.eventType === 'downloadImported' && h.downloadId ? [h.downloadId] : [])),
+        );
         this.observer?.history?.(this.history);
         this.historyAt = Date.now();
         this.noticeGrabs();
@@ -299,6 +319,9 @@ export class Activity {
       const searching = await this.searchingAlbums(client, commands, queue);
       this.stage = 'building the snapshot';
       const snapshot = this.build(settings.url, queue, searching);
+      this.lidarrDownloadIds = new Set(queue.flatMap((q) => (q.downloadId ? [q.downloadId] : [])));
+      this.stage = 'downloads';
+      await own;
       this.publish(snapshot, null);
       this.observer?.attention?.(snapshot.attention);
       this.stage = 'idle';
@@ -306,7 +329,8 @@ export class Activity {
     } catch (error) {
       const message = error instanceof LidarrError ? error.message : 'Could not load activity from Lidarr';
       this.log.warn({ err: error }, 'Could not poll Lidarr activity');
-      this.publish({ ...this.snapshot }, message);
+      await own;
+      this.publish(this.fromLidarr, message);
     }
   }
 
@@ -386,7 +410,12 @@ export class Activity {
 
   private build(lidarrUrl: string, queue: LidarrQueueItem[], searching: LidarrAlbumRef[]): ActivitySnapshot {
     const sources = this.requestSources();
-    const sourceFor = (albumMbid: string | null | undefined, albumId: number | null | undefined) =>
+    // Downloads Offbeat started, which Lidarr shows because it watches the same category.
+    const started = this.downloads.sources(
+      [...queue, ...this.history].flatMap(({ downloadId }) => (downloadId ? [downloadId] : [])),
+    );
+    const sourceFor = (albumMbid: string | null | undefined, albumId: number | null | undefined, downloadId?: string | null) =>
+      (downloadId && started.get(downloadId)) ||
       (albumId != null && sources.byAlbumId.get(albumId)) || (albumMbid && sources.byMbid.get(albumMbid)) || 'Added in Lidarr';
 
     const items: ActivityItem[] = [];
@@ -442,7 +471,7 @@ export class Activity {
           q.artist?.artistName ?? '',
         ),
         ...described,
-        source: sourceFor(albumMbid, q.albumId),
+        source: sourceFor(albumMbid, q.albumId, q.downloadId),
         lidarrLink:
           described.state === 'import-blocked' || described.state === 'import-stuck'
             ? `${lidarrUrl}/activity/queue`
@@ -457,13 +486,14 @@ export class Activity {
       .slice(0, 20)
       .map((h) => ({
         id: `history:${h.id}`,
+        outcome: 'imported',
         albumMbid: h.album?.foreignAlbumId ?? null,
         albumTitle: h.album?.title ?? h.sourceTitle ?? 'Unknown release',
         artistMbid: h.artist?.foreignArtistId ?? null,
         artistName: h.artist?.artistName ?? '',
         coverUrl: h.album?.foreignAlbumId ? this.images.releaseGroupCover(h.album.foreignAlbumId, { inLidarr: true }) : null,
         date: h.date,
-        source: sourceFor(h.album?.foreignAlbumId, h.albumId),
+        source: sourceFor(h.album?.foreignAlbumId, h.albumId, h.downloadId),
       }));
 
     return {
@@ -528,8 +558,24 @@ export class Activity {
     return { byAlbumId, byMbid, users: names };
   }
 
-  private publish(snapshot: ActivitySnapshot, error: string | null) {
-    const next = { ...snapshot, error, updatedAt: error ? snapshot.updatedAt : snapshot.updatedAt };
+  /** Sends out Lidarr's part and Offbeat's own downloads as one, if anything changed. */
+  private publish(fromLidarr: ActivitySnapshot, error: string | null) {
+    this.fromLidarr = fromLidarr;
+    let own: DownloadActivity;
+    try {
+      own = this.downloads.activity(this.lidarrDownloadIds);
+    } catch (error) {
+      // During shutdown the database can close under a running poll.
+      this.log.debug({ err: error }, 'Activity not published: downloads unavailable');
+      return;
+    }
+    const next: ActivitySnapshot = {
+      attention: [...own.attention, ...fromLidarr.attention],
+      inProgress: [...own.inProgress, ...fromLidarr.inProgress],
+      completed: [...own.completed, ...fromLidarr.completed].sort((a, b) => Date.parse(b.date) - Date.parse(a.date)).slice(0, 20),
+      updatedAt: fromLidarr.updatedAt,
+      error: error ?? this.downloads.error,
+    };
     const key = JSON.stringify({ ...next, updatedAt: null });
     this.snapshot = next;
     if (key === this.lastKey) return;

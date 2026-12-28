@@ -135,7 +135,7 @@ export function describeQueueItem(
 }
 
 /** States that change on their own, so the poller should check often. */
-export const ACTIVE_STATES: ReadonlySet<ActivityState> = new Set(['adding', 'searching', 'queued', 'downloading', 'importing']);
+export const ACTIVE_STATES: ReadonlySet<ActivityState> = new Set(['adding', 'searching', 'queued', 'downloading', 'processing', 'importing']);
 
 /** States that need someone to act. */
 export const ATTENTION_STATES: ReadonlySet<ActivityState> = new Set(['import-blocked', 'import-stuck', 'failed']);

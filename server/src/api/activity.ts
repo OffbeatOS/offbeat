@@ -4,9 +4,10 @@ import type { ServerResponse } from 'node:http';
 import { z } from 'zod';
 import { NotFound } from '../activity/activity.js';
 import { LidarrError } from '../integrations/lidarr/client.js';
+import { SabnzbdError } from '../integrations/sabnzbd/client.js';
 import { HttpError, parse } from './errors.js';
 
-const itemParams = z.object({ id: z.string().regex(/^(queue|add|search):[A-Za-z0-9-]{1,64}$/, 'not an activity id') });
+const itemParams = z.object({ id: z.string().regex(/^(queue|add|search|download):[A-Za-z0-9-]{1,64}$/, 'not an activity id') });
 const HEARTBEAT_MS = 25_000;
 
 /**
@@ -70,7 +71,7 @@ async function guard(run: () => Promise<void>) {
     await run();
   } catch (error) {
     if (error instanceof NotFound) throw new HttpError(404, 'That item is no longer in the queue');
-    if (error instanceof LidarrError) throw new HttpError(422, error.message);
+    if (error instanceof LidarrError || error instanceof SabnzbdError) throw new HttpError(422, error.message);
     throw error;
   }
 }

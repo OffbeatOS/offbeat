@@ -120,6 +120,12 @@ export const routes: Routes = [
               import('./features/settings/prowlarr-settings').then((m) => m.ProwlarrSettings),
           },
           {
+            path: 'integrations/sabnzbd',
+            title: 'SABnzbd settings',
+            canActivate: [adminGuard],
+            loadComponent: () => import('./features/settings/sabnzbd-settings').then((m) => m.SabnzbdSettings),
+          },
+          {
             path: 'integrations/lastfm',
             title: 'Last.fm settings',
             canActivate: [adminGuard],

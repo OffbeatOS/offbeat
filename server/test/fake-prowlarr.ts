@@ -8,6 +8,9 @@ export async function startFakeProwlarr(port = 0) {
   const state = {
     queries: [] as string[],
     keys: [] as string[],
+    /** What the indexer hands over for a download. */
+    nzb: '<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>',
+    downloads: [] as string[],
     /** What a search answers with; a number is an HTTP error. */
     results: (() => []) as (query: string) => object[] | number,
   };
@@ -15,6 +18,11 @@ export async function startFakeProwlarr(port = 0) {
     const url = new URL(req.url!, 'http://fake');
     const send = (status: number, body: unknown) =>
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    // As in Prowlarr, a download carries the key in its address.
+    if (url.pathname === '/1/download' && url.searchParams.get('apikey') === PROWLARR_KEY) {
+      state.downloads.push(url.searchParams.get('file') ?? '');
+      return void res.writeHead(200, { 'content-type': 'application/x-nzb' }).end(state.nzb);
+    }
     state.keys.push(String(req.headers['x-api-key']));
     if (req.headers['x-api-key'] !== PROWLARR_KEY) return void send(401, {});
     if (url.pathname === '/api/v1/system/status') return void send(200, { appName: 'Prowlarr', version: '2.0.0' });
@@ -44,7 +52,7 @@ export async function startFakeProwlarr(port = 0) {
 /** A release as Prowlarr returns it, including the addresses that must never reach the browser. */
 export const prowlarrRelease = (title: string, over: object = {}) => ({
   guid: `https://indexer.example/details/${encodeURIComponent(title)}?apikey=SECRET`,
-  downloadUrl: `http://prowlarr/1/download?apikey=${PROWLARR_KEY}&link=SECRET`,
+  downloadUrl: `http://prowlarr/1/download?apikey=${PROWLARR_KEY}&link=SECRET&file=${encodeURIComponent(title)}`,
   title,
   indexer: 'Alpha',
   indexerId: 1,

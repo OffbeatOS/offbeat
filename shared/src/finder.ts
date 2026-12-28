@@ -43,6 +43,8 @@ export interface FoundRelease {
 export interface AlbumReleases {
   /** What was searched for, in order. */
   queries: string[];
+  /** Whether a download client is connected, so a release can be downloaded from here. */
+  canDownload: boolean;
   /** Best first; rejected ones last. */
   releases: FoundRelease[];
 }

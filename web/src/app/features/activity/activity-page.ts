@@ -88,6 +88,11 @@ export class ActivityPage {
     await this.run(item.id, () => this.store.retry(item.id));
   }
 
+  /** Clears a failed download from the list; there is nothing left to stop. */
+  protected async dismiss(item: ActivityItem) {
+    await this.run(item.id, () => this.store.cancel(item.id));
+  }
+
   /** First click asks, second click removes the download. */
   protected async cancel(item: ActivityItem) {
     if (this.confirmCancel() !== item.id) {

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import type { AlbumReleases, FoundRelease, ReleaseQuality } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { formatBytes } from '../../shared/format';
@@ -15,6 +16,7 @@ const QUALITY: Record<ReleaseQuality, string> = {
 /** Admins: what the indexers in Prowlarr have for this album, and why each does or does not match. */
 @Component({
   selector: 'ob-album-releases',
+  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     :host {
@@ -43,6 +45,11 @@ const QUALITY: Record<ReleaseQuality, string> = {
       color: var(--text-3);
     }
 
+    .note a {
+      color: var(--text-2);
+      text-decoration: underline;
+    }
+
     .error {
       font-size: 13px;
       color: var(--status-failed);
@@ -57,10 +64,22 @@ const QUALITY: Record<ReleaseQuality, string> = {
 
     li {
       display: flex;
-      flex-direction: column;
-      gap: 4px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
       padding: 12px;
       border-bottom: 1px solid var(--surface-input);
+    }
+
+    .about {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    li .btn {
+      flex-shrink: 0;
     }
 
     .name {
@@ -98,15 +117,38 @@ const QUALITY: Record<ReleaseQuality, string> = {
     @if (error()) {
       <p class="error" role="alert">{{ error() }}</p>
     } @else if (result(); as r) {
-      <p class="note" role="status">{{ summary() }}</p>
+      <p class="note" role="status">
+        {{ summary() }}
+        @if (sent()) {
+          Sent to SABnzbd. Follow it in <a routerLink="/activity">Activity</a>.
+        } @else if (!r.canDownload && r.releases.length) {
+          To download from here, connect SABnzbd in <a routerLink="/settings/integrations/sabnzbd">Settings</a>.
+        }
+      </p>
       @if (shown().length) {
         <ul>
           @for (release of shown(); track release.id) {
             <li [class.rejected]="!release.accepted">
-              <span class="name">{{ release.title }}</span>
-              <span class="facts">{{ facts(release) }}</span>
-              @if (release.reasons.length) {
-                <span class="why">{{ release.reasons.join('. ') }}</span>
+              <div class="about">
+                <span class="name">{{ release.title }}</span>
+                <span class="facts">{{ facts(release) }}</span>
+                @if (release.reasons.length) {
+                  <span class="why">{{ release.reasons.join('. ') }}</span>
+                }
+                @if (failed()?.id === release.id) {
+                  <span class="error" role="alert">{{ failed()!.message }}</span>
+                }
+              </div>
+              @if (r.canDownload && release.protocol === 'usenet') {
+                <button
+                  class="btn btn-outline btn-sm"
+                  type="button"
+                  [disabled]="!!sending() || sent() === release.id"
+                  [attr.aria-label]="'Download ' + release.title"
+                  (click)="download(release)"
+                >
+                  {{ sending() === release.id ? 'Sending' : sent() === release.id ? 'Sent' : 'Download' }}
+                </button>
               }
             </li>
           }
@@ -118,7 +160,7 @@ const QUALITY: Record<ReleaseQuality, string> = {
         </button>
       }
     } @else if (!busy()) {
-      <p class="note">See what your indexers have for this album. This only looks; it does not download anything.</p>
+      <p class="note">See what your indexers have for this album. Nothing downloads until you choose a release.</p>
     }
   `,
 })
@@ -130,6 +172,10 @@ export class AlbumReleasesPanel {
   protected readonly error = signal('');
   protected readonly result = signal<AlbumReleases | null>(null);
   protected readonly showRejected = signal(false);
+  /** Release ids: the one being sent to SABnzbd, the last one sent, and the last one refused. */
+  protected readonly sending = signal<string | null>(null);
+  protected readonly sent = signal<string | null>(null);
+  protected readonly failed = signal<{ id: string; message: string } | null>(null);
 
   protected readonly accepted = computed(() => (this.result()?.releases ?? []).filter((r) => r.accepted));
   protected readonly rejected = computed(() => (this.result()?.releases ?? []).filter((r) => !r.accepted));
@@ -147,6 +193,8 @@ export class AlbumReleasesPanel {
       this.result.set(null);
       this.error.set('');
       this.showRejected.set(false);
+      this.sent.set(null);
+      this.failed.set(null);
     });
   }
 
@@ -163,6 +211,22 @@ export class AlbumReleasesPanel {
       .join(', ');
   }
 
+  protected async download(release: FoundRelease) {
+    if (this.sending()) return;
+    const mbid = this.mbid();
+    this.sending.set(release.id);
+    this.failed.set(null);
+    try {
+      await this.api.post(`albums/${mbid}/download`, { releaseId: release.id });
+      if (mbid === this.mbid()) this.sent.set(release.id);
+    } catch (error) {
+      const message = error instanceof ApiError ? error.message : 'Could not send this to SABnzbd';
+      if (mbid === this.mbid()) this.failed.set({ id: release.id, message });
+    } finally {
+      this.sending.set(null);
+    }
+  }
+
   protected async find() {
     if (this.busy()) return;
     const mbid = this.mbid();
@@ -170,7 +234,11 @@ export class AlbumReleasesPanel {
     this.error.set('');
     try {
       const result = await this.api.get<AlbumReleases>(`albums/${mbid}/releases`);
-      if (mbid === this.mbid()) this.result.set(result);
+      if (mbid === this.mbid()) {
+        this.result.set(result);
+        this.sent.set(null);
+        this.failed.set(null);
+      }
     } catch (error) {
       if (mbid === this.mbid()) this.error.set(error instanceof ApiError ? error.message : 'Could not search');
     } finally {

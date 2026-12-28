@@ -7,6 +7,8 @@ export class ProwlarrError extends Error {}
 const DEFAULT_TIMEOUT_MS = 8000;
 /** A search waits for every indexer, and a slow one can take most of a minute. */
 const SEARCH_TIMEOUT_MS = 60_000;
+/** An indexer can take a while to hand over a file. */
+const DOWNLOAD_TIMEOUT_MS = 30_000;
 const MAX_BYTES = 20 * 1024 * 1024;
 /** Newznab's Audio category, which includes MP3 and Lossless. */
 const AUDIO = 3000;
@@ -22,6 +24,8 @@ const releaseSchema = z.object({
   size: z.number().nullish(),
   age: z.number().nullish(),
   seeders: z.number().nullish(),
+  /** Goes through Prowlarr, and holds its API key: never log it or send it to the browser. */
+  downloadUrl: z.string().nullish(),
 });
 export type ProwlarrRelease = z.infer<typeof releaseSchema>;
 
@@ -67,6 +71,34 @@ export class ProwlarrClient {
   searchAudio(query: string): Promise<ProwlarrRelease[]> {
     const params = new URLSearchParams({ query, type: 'search', categories: String(AUDIO), limit: '100', offset: '0' });
     return this.get(`search?${params}`, z.array(releaseSchema), this.options.timeoutMs ?? SEARCH_TIMEOUT_MS);
+  }
+
+  /** Fetches a release's NZB file through Prowlarr. */
+  async nzb(release: Pick<ProwlarrRelease, 'downloadUrl'>): Promise<Uint8Array<ArrayBuffer>> {
+    let link: URL;
+    try {
+      link = new URL(release.downloadUrl ?? '');
+    } catch {
+      throw new ProwlarrError('Prowlarr gave no download for this release');
+    }
+    // Prowlarr builds this address from how it was asked, which behind a proxy can be one Offbeat
+    // cannot reach. The saved address is known to work, so only the path is taken from it.
+    const url = `${new URL(this.baseUrl).origin}${link.pathname}${link.search}`;
+    let response: Response;
+    try {
+      response = await fetchBuffered(url, { timeoutMs: this.options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS, maxBytes: MAX_BYTES });
+    } catch {
+      // Without the cause: it can hold the address, and so the key.
+      throw new ProwlarrError('Could not fetch this release from its indexer through Prowlarr. Try again, or choose another.');
+    }
+    const body = new Uint8Array(await response.arrayBuffer());
+    const start = Buffer.from(body.subarray(0, 4096)).toString('utf8');
+    // Indexers report trouble, such as a used up daily limit, as a small XML file.
+    const reason = start.match(/<error\b[^>]*\bdescription="([^"]{1,200})"/i)?.[1];
+    if (reason) throw new ProwlarrError(`The indexer refused this download: ${reason}`);
+    if (!response.ok) throw new ProwlarrError(`The indexer did not hand over this release (HTTP ${response.status})`);
+    if (!/<nzb\b/i.test(start)) throw new ProwlarrError('The indexer did not send an NZB file for this release. Choose another.');
+    return body;
   }
 
   private async get<T extends z.ZodType>(path: string, schema: T, timeoutMs = this.options.timeoutMs ?? DEFAULT_TIMEOUT_MS): Promise<z.infer<T>> {

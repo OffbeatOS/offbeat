@@ -238,3 +238,40 @@ export const plays = sqliteTable(
   },
   (table) => [index('plays_user_played_idx').on(table.userId, table.playedAt)],
 );
+
+/** Releases Offbeat sent to a download client itself, followed until they are done. */
+export const downloads = sqliteTable(
+  'downloads',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** The download client's own id for the job. */
+    jobId: text('job_id').notNull(),
+    /** Release group MBID. */
+    albumMbid: text('album_mbid').notNull(),
+    albumTitle: text('album_title').notNull(),
+    artistMbid: text('artist_mbid').notNull(),
+    artistName: text('artist_name').notNull(),
+    releaseTitle: text('release_title').notNull(),
+    indexer: text('indexer').notNull(),
+    quality: text('quality').notNull(),
+    /**
+     * `removed`: taken out of the download client. `imported`: in the library.
+     * `dismissed`: failed, and someone has seen it or tried another release.
+     */
+    status: text('status', { enum: ['active', 'completed', 'failed', 'removed', 'imported', 'dismissed'] })
+      .notNull()
+      .default('active'),
+    /** The download client's reason for a failure. */
+    error: text('error'),
+    /** Where the finished files are, as the download client sees the path. */
+    path: text('path'),
+    userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
+    /** Their username then, so it stays attributed after the user is removed. */
+    requestedBy: text('requested_by'),
+    createdAt: integer('created_at', { mode: 'timestamp' })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    finishedAt: integer('finished_at', { mode: 'timestamp' }),
+  },
+  (table) => [index('downloads_status_idx').on(table.status), index('downloads_job_idx').on(table.jobId)],
+);
