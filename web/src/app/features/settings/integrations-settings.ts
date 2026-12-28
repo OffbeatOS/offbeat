@@ -1,13 +1,13 @@
 import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { LastfmSettingsView, ProwlarrSettingsView, SabnzbdSettingsView } from '@offbeat/shared';
+import type { IndexersView, LastfmSettingsView, ProwlarrSettingsView, SabnzbdSettingsView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { Icon } from '../../shared/icon/icon';
 import { SettingsSection } from './settings-section';
 
 /**
- * Integrations list (settings mockup). Prowlarr and SABnzbd download
- * music together; Last.fm is optional; ListenBrainz needs no setup. The others in
+ * Integrations list (settings mockup). Indexers or Prowlarr find
+ * music, and SABnzbd downloads it; Last.fm is optional; ListenBrainz needs no setup. The others in
  * the mockup arrive with the phases that use them.
  */
 @Component({
@@ -111,7 +111,7 @@ import { SettingsSection } from './settings-section';
   template: `
     <ob-settings-section
       heading="Integrations"
-      description="Prowlarr and SABnzbd together download music. Everything here is optional."
+      description="An indexer or Prowlarr finds music, and SABnzbd downloads it. Everything here is optional."
     >
       @if (error()) {
         <p class="error" role="alert">{{ error() }}</p>
@@ -121,7 +121,7 @@ import { SettingsSection } from './settings-section';
           <div class="mark" aria-hidden="true">P</div>
           <div class="about">
             <span class="name">Prowlarr</span>
-            <span class="desc">Finds music: Offbeat searches your indexers through it</span>
+            <span class="desc">Finds music: Offbeat searches the indexers you have there</span>
           </div>
           @if (prowlarr()?.configured) {
             <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
@@ -131,10 +131,23 @@ import { SettingsSection } from './settings-section';
           }
         </div>
         <div class="row">
+          <div class="mark" aria-hidden="true">In</div>
+          <div class="about">
+            <span class="name">Indexers</span>
+            <span class="desc">Finds music: Usenet indexers added in Offbeat, with or without Prowlarr</span>
+          </div>
+          @if (indexers(); as count) {
+            <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />{{ count }} added</span>
+            <a class="configure" routerLink="indexers">Configure</a>
+          } @else if (loaded()) {
+            <a class="connect" routerLink="indexers">Add</a>
+          }
+        </div>
+        <div class="row">
           <div class="mark" aria-hidden="true">S</div>
           <div class="about">
             <span class="name">SABnzbd</span>
-            <span class="desc">Downloads music: Offbeat sends it what Prowlarr found, then imports the files</span>
+            <span class="desc">Downloads music: Offbeat sends it what it found, then imports the files</span>
           </div>
           @if (sabnzbd()?.configured) {
             <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />Connected</span>
@@ -175,20 +188,24 @@ export class IntegrationsSettings implements OnInit {
   private readonly api = inject(Api);
   protected readonly lastfm = signal<LastfmSettingsView | null>(null);
   protected readonly prowlarr = signal<ProwlarrSettingsView | null>(null);
+  /** How many are added in Offbeat. */
+  protected readonly indexers = signal(0);
   protected readonly sabnzbd = signal<SabnzbdSettingsView | null>(null);
   protected readonly loaded = signal(false);
   protected readonly error = signal('');
 
   async ngOnInit() {
     try {
-      const [lastfm, prowlarr, sabnzbd] = await Promise.all([
+      const [lastfm, prowlarr, sabnzbd, indexers] = await Promise.all([
         this.api.get<LastfmSettingsView>('settings/lastfm'),
         this.api.get<ProwlarrSettingsView>('settings/prowlarr'),
         this.api.get<SabnzbdSettingsView>('settings/sabnzbd'),
+        this.api.get<IndexersView>('settings/indexers'),
       ]);
       this.lastfm.set(lastfm);
       this.prowlarr.set(prowlarr);
       this.sabnzbd.set(sabnzbd);
+      this.indexers.set(indexers.indexers.length);
     } catch (error) {
       this.error.set(error instanceof ApiError ? error.message : 'Could not load integrations');
     } finally {

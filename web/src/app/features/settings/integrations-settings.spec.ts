@@ -15,6 +15,7 @@ describe('IntegrationsSettings', () => {
     const http = TestBed.inject(HttpTestingController);
     http.expectOne('api/v1/settings/prowlarr').flush({ configured: true, url: 'http://prowlarr:9696', keyEnding: 'abcd' });
     http.expectOne('api/v1/settings/sabnzbd').flush({ configured: false, url: null, keyEnding: null, category: null });
+    http.expectOne('api/v1/settings/indexers').flush({ indexers: [], newPosts: { checkedAt: null, error: null } });
     http.expectOne('api/v1/settings/lastfm').flush({ configured: false, keyEnding: null });
     http.verify();
     await new Promise((resolve) => setTimeout(resolve));
@@ -25,6 +26,7 @@ describe('IntegrationsSettings', () => {
     ]);
     expect(rows).toEqual([
       ['Prowlarr', 'Configure'],
+      ['Indexers', 'Add'],
       ['SABnzbd', 'Connect'],
       ['Last.fm', 'Connect'],
       ['ListenBrainz', 'Built in'],
