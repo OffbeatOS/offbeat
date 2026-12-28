@@ -197,7 +197,12 @@ section {
 
 .outline {
   border: 1px solid var(--border-button);
+  background: transparent;
   color: var(--text-soft);
+
+  &:disabled {
+    opacity: 0.6;
+  }
 }
 
 .solid {

@@ -44,10 +44,11 @@ body:
     validations:
       required: true
   - type: input
-    id: lidarr
+    id: services
     attributes:
-      label: Lidarr version
-      placeholder: "3.1.0.4875"
+      label: Prowlarr and SABnzbd versions
+      description: If the problem is about finding or downloading music.
+      placeholder: "Prowlarr 2.0.5, SABnzbd 4.5.3"
   - type: textarea
     id: setup
     attributes:

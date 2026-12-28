@@ -12,7 +12,7 @@ const FILTER_LABELS: Record<string, string> = { All: 'All', Album: 'Albums', EP:
 
 /**
  * Artist mockup, keyed by MusicBrainz id so the same page works before and
- * after adding. Library artists show Lidarr's status per album; others show
+ * after adding. Library artists show each album's status; others show
  * their MusicBrainz discography with Add buttons.
  */
 @Component({

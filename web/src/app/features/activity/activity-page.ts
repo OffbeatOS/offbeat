@@ -27,6 +27,8 @@ export class ActivityPage {
   protected readonly store = inject(ActivityStore);
   /** Hides what the server would refuse this user (see Session.can). */
   protected readonly can = inject(Session).can;
+  private readonly session = inject(Session);
+  protected readonly isAdmin = computed(() => this.session.user()?.role === 'admin');
 
   protected readonly filters: { id: Filter; label: string }[] = [
     { id: 'all', label: 'All' },
@@ -36,6 +38,8 @@ export class ActivityPage {
   ];
   protected readonly filter = signal<Filter>('all');
   protected readonly busy = signal<string | null>(null);
+  /** Which button started what `busy` is about. */
+  protected readonly running = signal<'retry' | 'import' | 'remove' | null>(null);
   protected readonly confirmCancel = signal<string | null>(null);
   protected readonly errors = signal<ReadonlyMap<string, string>>(new Map());
   protected readonly expanded = signal<ReadonlySet<string>>(new Set());
@@ -69,10 +73,9 @@ export class ActivityPage {
     return [item.artistName, item.source].filter(Boolean).join(', ');
   }
 
-  /** What the Lidarr link does: its queue (with Manual Import there), or the album for a manual search. */
-  protected linkLabel(item: ActivityItem): string {
-    if (item.state === 'import-stuck') return 'Manual Import in Lidarr';
-    return item.state === 'import-blocked' ? 'Open in Lidarr' : 'Search Manually';
+  /** Retrying a download never fetches the same release again. */
+  protected retryHint(item: ActivityItem): string {
+    return item.id.startsWith('add:') ? 'Try adding this again' : 'Look for another release of this album';
   }
 
   protected toggleDetails(id: string) {
@@ -85,12 +88,17 @@ export class ActivityPage {
   }
 
   protected async retry(item: ActivityItem) {
-    await this.run(item.id, () => this.store.retry(item.id));
+    await this.run('retry', item.id, () => this.store.retry(item.id));
+  }
+
+  /** Takes the files as this album even though they matched poorly. */
+  protected async importAnyway(item: ActivityItem) {
+    await this.run('import', item.id, () => this.store.importAnyway(item.id));
   }
 
   /** Clears a failed download from the list; there is nothing left to stop. */
   protected async dismiss(item: ActivityItem) {
-    await this.run(item.id, () => this.store.cancel(item.id));
+    await this.run('remove', item.id, () => this.store.cancel(item.id));
   }
 
   /** First click asks, second click removes the download. */
@@ -100,12 +108,13 @@ export class ActivityPage {
       return;
     }
     this.confirmCancel.set(null);
-    await this.run(item.id, () => this.store.cancel(item.id));
+    await this.run('remove', item.id, () => this.store.cancel(item.id));
   }
 
-  private async run(id: string, action: () => Promise<void>) {
+  private async run(kind: 'retry' | 'import' | 'remove', id: string, action: () => Promise<void>) {
     if (this.busy()) return;
     this.busy.set(id);
+    this.running.set(kind);
     this.errors.update((map) => {
       const next = new Map(map);
       next.delete(id);
@@ -118,6 +127,7 @@ export class ActivityPage {
       this.errors.update((map) => new Map(map).set(id, message));
     } finally {
       this.busy.set(null);
+      this.running.set(null);
     }
   }
 }

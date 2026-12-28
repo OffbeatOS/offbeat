@@ -28,7 +28,7 @@
       <ob-empty-state icon="activity" heading="Nothing in progress" message="Searches and downloads show up here while they run." />
     }
     @case ('completed') {
-      <ob-empty-state icon="library" heading="Nothing imported recently" message="Albums show up here once they are downloaded or imported." />
+      <ob-empty-state icon="library" heading="Nothing imported recently" message="Albums show up here once they are imported." />
     }
     @default {
       <ob-empty-state icon="activity" heading="Nothing happening" message="Requests, downloads, and imports will be listed here." />
@@ -55,7 +55,7 @@
               <span class="reason">{{ item.reason }}</span>
               @if (item.messages.length) {
                 <button class="details" type="button" [attr.aria-expanded]="expanded().has(item.id)" (click)="toggleDetails(item.id)">
-                  {{ expanded().has(item.id) ? 'Hide details' : 'Details from Lidarr' }}
+                  {{ expanded().has(item.id) ? 'Hide details' : 'Show details' }}
                 </button>
                 @if (expanded().has(item.id)) {
                   <ul class="messages">
@@ -70,17 +70,23 @@
               }
             </div>
             <div class="actions">
-              @if (item.lidarrLink) {
-                <a class="outline" [href]="item.lidarrLink" target="_blank" rel="noopener noreferrer">
-                  {{ linkLabel(item) }}
-                </a>
-              }
               @if (item.canCancel && can('delete')) {
                 <button class="outline" type="button" [disabled]="busy() === item.id" (click)="dismiss(item)">Dismiss</button>
               }
+              @if (item.canImport && isAdmin()) {
+                <button
+                  class="outline"
+                  type="button"
+                  title="Import these files as this album, even though they do not match well"
+                  [disabled]="busy() === item.id"
+                  (click)="importAnyway(item)"
+                >
+                  {{ running() === 'import' && busy() === item.id ? 'Importing' : 'Import Anyway' }}
+                </button>
+              }
               @if (item.canRetry && can('add-albums')) {
-                <button class="solid" type="button" [disabled]="busy() === item.id" (click)="retry(item)">
-                  {{ busy() === item.id ? 'Retrying' : 'Retry' }}
+                <button class="solid" type="button" [title]="retryHint(item)" [disabled]="busy() === item.id" (click)="retry(item)">
+                  {{ running() === 'retry' && busy() === item.id ? 'Retrying' : 'Retry' }}
                 </button>
               }
             </div>
@@ -148,9 +154,7 @@
               }
               <span class="sub">{{ sub(item) }}</span>
             </div>
-            <span class="imported"><ob-icon name="check" [size]="15" [strokeWidth]="2.6" />{{
-              item.outcome === 'imported' ? 'Imported to library' : 'Downloaded'
-            }}</span>
+            <span class="imported"><ob-icon name="check" [size]="15" [strokeWidth]="2.6" />Imported to library</span>
             <span class="when">{{ timeAgo(item.date) }}</span>
           </div>
         }

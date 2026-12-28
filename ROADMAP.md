@@ -1,6 +1,6 @@
 # Roadmap
 
-Offbeat is an open-source, self-hosted music discovery and (eventually) streaming suite. The first phases cover discovery: find new artists, add them to Lidarr, track downloads, and build scheduled discovery playlists. Later phases add native streaming, then take over what Lidarr does, so Offbeat becomes an all-in-one music app.
+Offbeat is an open-source, self-hosted music app: it manages your library, finds new music, downloads it, and plays it. It began as a discovery companion for Lidarr (phases 0 to 4), and since phase 5 it stands on its own.
 
 - **Distribution:** Docker (primary) or a bare-metal Node install.
 - **No website.** The README is the landing page.
@@ -66,19 +66,18 @@ How it is built is in [docs/architecture.md](docs/architecture.md); how it looks
 
 ## Phase 5: Standing alone
 
-Offbeat takes over Lidarr's job, one step at a time. Lidarr keeps working until the last step.
+Offbeat does the whole job itself: add, search, download, import, rename, and upgrade. Lidarr is no longer used.
 
 - [x] Prowlarr connection, and Find Releases on the album page: what the indexers have, matched and ranked, with the reason for each rejection
 - [x] SABnzbd, connected in Settings: download a release from Find Releases and follow it in Activity
-- [ ] More download clients: NZBGet, then torrent clients
-- [ ] Offbeat's own library: artists, albums, tracks, and files imported from Lidarr, then kept up to date by scanning the music folders. Ids stay stable, so plays and history survive
-- [ ] Artist lookup, images, and biographies without Lidarr
-- [ ] Quality profiles, naming, and root folders
-- [ ] Grab, track, and import: identify what was downloaded, rename, tag, and move it into the library. Nothing is overwritten or deleted without a recycle folder
-- [ ] Automatic searches for new releases and missing albums, retries after a failure, and quality upgrades
-- [ ] Setup without Lidarr, with a one-time import for people coming from it
-
-The music folder becomes writable when importing arrives. Until then Offbeat only reads it.
+- [x] Offbeat's own library: artists, albums, tracks, and files, built and kept up to date by scanning the music folders
+- [x] Artist and album details, images, and biographies from MusicBrainz, the Cover Art Archive, Deezer, and Wikipedia, with no key
+- [x] Settings, Library: music folders, scanning, files without an album, what to monitor, quality order, upgrades, and file names
+- [x] Importing: match what was downloaded, name it, and move it into the library. Nothing is overwritten or deleted without going to a recycle folder
+- [x] Automatic searches for new releases and missing albums, another try after a failure, and quality upgrades
+- [x] Setup without Lidarr: choose a music folder, and optionally connect Prowlarr and SABnzbd
+- [ ] NZBGet as a download client
+- [ ] Torrent clients
 
 ## Phase 6: Subsonic
 
@@ -106,7 +105,7 @@ Ideas for after Phase 6, roughly grouped. Not scheduled or committed.
 - **Artist news:** optional RSS feeds matched against library and recommended artists, shown in the Inbox
 - **Synced playlists:** playlists that stay in sync with Spotify, Last.fm or ListenBrainz, beyond one-time imports
 - **Profile:** favorites and listening history
-- **Wanted view:** missing albums and quality upgrades from Lidarr, in Activity
+- **Wanted view:** missing albums and pending quality upgrades, in Activity
 - **Theming:** light mode and alternate color palettes
 - **Admin tools:** storage health checks, a scheduled tasks page, and a server-wide date format
 - **More playback destinations:** Plex and Jellyfin, including per-user Plex accounts

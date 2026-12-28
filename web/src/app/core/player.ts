@@ -131,7 +131,7 @@ export class Player {
 
   /** Something has been queued: the bottom bar is the player. */
   readonly active = computed(() => !!this.current());
-  /** Seconds, from the file once the browser knows it, otherwise from Lidarr. */
+  /** Seconds, from the file once the browser knows it, otherwise from the library. */
   readonly duration = computed(() => {
     const known = this.mediaDuration();
     if (known) return known;

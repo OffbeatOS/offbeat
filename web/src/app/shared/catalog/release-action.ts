@@ -12,8 +12,7 @@ import { Session } from '../../core/session';
  * and the like (with a pulsing dot, so they read as work under way), Downloading
  * (with a bar), Import blocked, Failed, or Add. Adding answers at once with
  * "Adding"; the background add reports back over the activity stream. When
- * adding would resume other albums the user left monitored in Lidarr, it asks
- * first.
+ * adding would resume other albums the user left monitored, it asks first.
  */
 @Component({
   selector: 'ob-release-action',

@@ -13,7 +13,7 @@ import { Session } from './core/session';
 function fakeSession(state: {
   needsAdmin?: boolean;
   user?: CurrentUser | null;
-  lidarrConfigured?: boolean;
+  libraryConfigured?: boolean;
   unknownProxyUser?: string | null;
 }) {
   return {
@@ -22,7 +22,7 @@ function fakeSession(state: {
     signOutUrl: signal<string | null>(null),
     unknownProxyUser: signal<string | null>(state.unknownProxyUser ?? null),
     needsAdmin: signal(state.needsAdmin ?? false),
-    lidarrConfigured: signal(state.lidarrConfigured ?? true),
+    libraryConfigured: signal(state.libraryConfigured ?? true),
     unreachable: signal(false),
     ensureLoaded: () => Promise.resolve(),
   };
@@ -67,16 +67,16 @@ describe('routing', () => {
     expect(router.url).toBe('/activity');
   });
 
-  it('sends an admin without Lidarr back to the Lidarr step', async () => {
-    const { router, el } = await boot(fakeSession({ user: admin, lidarrConfigured: false }), '/library');
+  it('sends an admin without a music folder back to that step', async () => {
+    const { router, el } = await boot(fakeSession({ user: admin, libraryConfigured: false }), '/library');
     expect(router.url).toBe('/onboarding');
-    expect(el.querySelector('h1')?.textContent).toBe('Connect Lidarr');
-    expect(el.querySelector('[aria-current=step]')?.textContent?.trim()).toBe('2. Lidarr');
+    expect(el.querySelector('h1')?.textContent).toBe('Your music');
+    expect(el.querySelector('[aria-current=step]')?.textContent?.trim()).toBe('2. Your music');
   });
 
-  it('does not hold non-admins at onboarding when Lidarr is missing', async () => {
+  it('does not hold non-admins at onboarding when there is no music folder', async () => {
     const member: CurrentUser = { id: 2, username: 'member', role: 'user', permissions: [], mustChangePassword: false };
-    const { router } = await boot(fakeSession({ user: member, lidarrConfigured: false }), '/library');
+    const { router } = await boot(fakeSession({ user: member, libraryConfigured: false }), '/library');
     expect(router.url).toBe('/library');
   });
 
@@ -91,6 +91,12 @@ describe('routing', () => {
       'Account',
       'About',
     ]);
+  });
+
+  it('opens Settings, Library for admins', async () => {
+    const { router, el } = await boot(fakeSession({ user: admin }), '/settings/library');
+    expect(router.url).toBe('/settings/library');
+    expect(el.querySelector('ob-settings-layout a.active')?.textContent?.trim()).toBe('Library');
   });
 
   it('holds someone with a temporary password on the choose-a-password page', async () => {

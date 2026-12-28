@@ -4,7 +4,7 @@
 
 ## How I verified it
 
-<!-- Done means verified in a real browser. What did you click through, and against what (real Lidarr, the fake Lidarr, both)? -->
+<!-- Done means verified in a real browser. What did you click through, and against what (which browser, a real library, real Prowlarr and SABnzbd or none)? -->
 
 ## Screenshots
 

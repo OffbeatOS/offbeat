@@ -1,17 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { AlbumReleases, FoundRelease, ReleaseQuality } from '@offbeat/shared';
+import type { AlbumReleases, FoundRelease } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
+import { QUALITY_LABEL } from '../../shared/catalog/quality';
 import { formatBytes } from '../../shared/format';
-
-const QUALITY: Record<ReleaseQuality, string> = {
-  'lossless-hires': 'Lossless 24-bit',
-  lossless: 'Lossless',
-  'mp3-320': 'MP3 320',
-  'mp3-v0': 'MP3 V0',
-  lossy: 'Lossy',
-  unknown: 'Unknown quality',
-};
 
 /** Admins: what the indexers in Prowlarr have for this album, and why each does or does not match. */
 @Component({
@@ -200,7 +192,7 @@ export class AlbumReleasesPanel {
 
   protected facts(release: FoundRelease): string {
     return [
-      QUALITY[release.quality],
+      QUALITY_LABEL[release.quality],
       release.sizeBytes ? formatBytes(release.sizeBytes) : '',
       release.indexer,
       release.ageDays !== null ? `${release.ageDays} ${release.ageDays === 1 ? 'day' : 'days'} old` : '',
