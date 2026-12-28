@@ -51,7 +51,7 @@ export class FileStore implements MusicFileStore {
   constructor(
     private readonly db: Db,
     private readonly settings: SettingsStore,
-    metadata: Metadata,
+    readonly metadata: Metadata,
     private readonly log: FastifyBaseLogger,
     private readonly options: FileStoreOptions = {},
   ) {

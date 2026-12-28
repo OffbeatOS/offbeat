@@ -1,19 +1,45 @@
-import type { RemovalPreview, RenamePlan, RenameResult } from '@offbeat/shared';
+import type { ImportAlbum, ImportFolders, ImportLook, ManualImportResult, RemovalPreview, RenamePlan, RenameResult } from '@offbeat/shared';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 import { MBID } from '../catalog/releases.js';
 import { downloads, musicAlbums } from '../db/schema.js';
+import { MusicBrainzError, MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
 import { SabnzbdError } from '../integrations/sabnzbd/client.js';
 import { Blocked, StepFailed } from '../music/changes.js';
 import { plainReason } from '../music/importer.js';
 import { isInside } from '../music/paths.js';
+import { ManualImport } from '../music/manual-import.js';
+import { loadDownloadPath } from '../music/options.js';
+import { Places } from '../music/places.js';
 import { type Target, filesOf } from '../music/removing.js';
 import { HttpError, parse } from './errors.js';
 
 const mbidParams = z.object({ mbid: z.string().regex(MBID).transform((m) => m.toLowerCase()) });
 const removeBody = z.object({ withFiles: z.boolean() });
 const renameBody = z.object({ token: z.string().length(64) });
+const mbid = z.string().regex(MBID).transform((m) => m.toLowerCase());
+const filePath = z.string().min(1).max(4096);
+const importSource = z.union([z.strictObject({ downloadId: z.number().int().positive() }), z.strictObject({ path: filePath })]);
+const foldersQuery = z.object({ path: filePath.optional() });
+const matchBody = z.object({ source: importSource, albumMbid: mbid, paths: z.array(filePath).min(1).max(300) });
+const importBody = z.object({
+  source: importSource,
+  files: z
+    .array(
+      z.object({
+        path: filePath,
+        size: z.number(),
+        modifiedAt: z.number(),
+        albumMbid: mbid,
+        releaseMbid: mbid.nullable(),
+        track: z.object({ medium: z.number().int(), position: z.number().int() }).nullable(),
+      }),
+    )
+    .min(1)
+    .max(300)
+    .refine((files) => new Set(files.map((file) => file.path)).size === files.length, 'the same file is there twice'),
+});
 const filesBody = z.object({ ids: z.array(z.number().int().positive()).min(1).max(1000) });
 
 /** Changing what is in the library already: removing, renaming, and sorting files by hand. */
@@ -106,12 +132,37 @@ export const manageRoutes: FastifyPluginAsync = async (app) => {
     });
   }
 
+  // Sorting files by hand -----------------------------------------------------
+
+  const places = new Places(store.folders, () => {
+    const mapping = loadDownloadPath(app.settings);
+    return mapping ? [mapping.local] : [];
+  });
+  const manual = new ManualImport(app.db, store.metadata, store.importer, places, app.downloads, app.log);
+
+  app.get('/manage/import/folders', admin, async (request): Promise<ImportFolders> => changing(() => manual.folders(parse(foldersQuery, request.query).path ?? null)));
+  app.post('/manage/import/look', admin, async (request): Promise<ImportLook> => changing(() => manual.look(parse(importSource, request.body))));
+  app.post('/manage/import/match', admin, async (request): Promise<ImportAlbum> => {
+    const { source, albumMbid, paths } = parse(matchBody, request.body);
+    return changing(() => manual.match(albumMbid, paths, source));
+  });
+  app.post('/manage/import', admin, async (request): Promise<ManualImportResult> => {
+    const { source, files } = parse(importBody, request.body);
+    const result = await changing(() => manual.import(source, files));
+    const row = 'downloadId' in source ? app.downloads.get(source.downloadId) : undefined;
+    // The files are in the library by now. Both steps at once, so nothing tries to import it in between.
+    if (row && app.downloads.unblock(row.id)) app.downloads.imported({ ...row, status: 'completed' }, result.upgraded);
+    return result;
+  });
+
   /** Disk trouble in plain words. The library is as it was by the time this answers. */
   async function changing<T>(work: () => Promise<T>): Promise<T> {
     try {
       return await work();
     } catch (error) {
       if (error instanceof Blocked) throw new HttpError(422, error.reasons.join(' '));
+      if (error instanceof MusicBrainzNotFound) throw new HttpError(404, error.message);
+      if (error instanceof MusicBrainzError) throw new HttpError(503, error.message);
       if (error instanceof StepFailed) {
         app.log.warn({ err: error.cause, step: error.step }, 'A change to the music files failed and was undone');
         throw new HttpError(422, plainReason(error));

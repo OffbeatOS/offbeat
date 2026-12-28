@@ -1,11 +1,12 @@
-import type { CreatedUser, RemovalPreview, RenamePlan } from '@offbeat/shared';
+import type { CreatedUser, ImportAlbum, ImportFolders, ImportLook, RemovalPreview, RenamePlan } from '@offbeat/shared';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
-import { downloads, musicArtists } from '../src/db/schema.js';
+import { downloads, musicArtists, musicFiles } from '../src/db/schema.js';
+import { saveDownloadPath } from '../src/music/options.js';
 import { flac, put } from './audio-files.js';
 import { DRUBLIC, FakeMetadata, NOFX, WALL } from './fake-metadata.js';
 import { tmpImageDir } from './helpers.js';
@@ -95,8 +96,9 @@ describe('removing', () => {
   });
 
   it('takes single files out', async () => {
-    const { call, app, music } = await setup();
-    expect((await call('POST', '/manage/files/remove', { ids: [1, 1] })).statusCode).toBe(204);
+    const { call, app, db, music } = await setup();
+    const { id } = db.select().from(musicFiles).all().find((f) => f.path.endsWith('1.flac'))!;
+    expect((await call('POST', '/manage/files/remove', { ids: [id, id] })).statusCode).toBe(204);
     expect(tree(music).filter((f) => f.startsWith('NOFX'))).toEqual(['NOFX/Drublic/2.flac', 'NOFX/Drublic/3.flac']);
     expect(app.library.album(DRUBLIC.mbid)).toMatchObject({ files: 2, total: 3 });
   });
@@ -128,5 +130,36 @@ describe('renaming', () => {
     expect(tree(music)[0]).toBe('NOFX/Punk in Drublic (1994)/01 - Linoleum.flac');
     const again = await call('POST', url, { token: plan.token });
     expect([again.statusCode, again.json().message]).toEqual([422, expect.stringContaining('changed since this preview')]);
+  });
+});
+
+describe('sorting files by hand', () => {
+  it('imports a blocked download file by file, and closes it', async () => {
+    const { call, app, db, finished, download } = await setup();
+    const folder = path.join(finished, 'NOFX-Punk');
+    put(path.join(folder, 'a.flac'), flac(tagsFor(1), { fill: 30 }));
+    const { id } = download('blocked', { path: folder, error: '2 of the 3 tracks are missing' });
+    const source = { downloadId: id };
+    const look = (await call('POST', '/manage/import/look', source)).json<ImportLook>();
+    expect(look).toMatchObject({ moves: true, download: { id, error: '2 of the 3 tracks are missing' }, groups: [{ albumMbid: DRUBLIC.mbid }] });
+    const [file] = look.groups[0]!.files;
+    const album = (await call('POST', '/manage/import/match', { source, albumMbid: DRUBLIC.mbid, paths: [file!.path] })).json<ImportAlbum>();
+    expect(album.matches).toEqual([{ path: file!.path, medium: 1, position: 2 }]);
+    const res = await call('POST', '/manage/import', { source, files: [{ path: file!.path, size: file!.size, modifiedAt: file!.modifiedAt, albumMbid: album.mbid, releaseMbid: album.releaseMbid, track: { medium: 1, position: 2 } }] });
+    expect([res.statusCode, res.json()]).toEqual([200, { files: 1, upgraded: true }]);
+    expect(app.downloads.get(id)!.status).toBe('imported');
+    expect(db.select().from(downloads).all()).toHaveLength(1);
+    expect((await call('POST', '/manage/import/look', source)).statusCode).toBe(422);
+  });
+
+  it('lists only music folders and finished downloads, and only for admins', async () => {
+    const { call, member, app, base, music, finished } = await setup();
+    saveDownloadPath(app.settings, { remote: '/complete', local: finished });
+    const start = (await call('GET', '/manage/import/folders')).json<ImportFolders>();
+    expect(start.places).toEqual([{ path: music, kind: 'library' }, { path: finished, kind: 'downloads' }]);
+    expect((await call('GET', `/manage/import/folders?path=${encodeURIComponent(base)}`)).statusCode).toBe(422);
+    const cookie = await member(['stream', 'delete', 'add-artists', 'add-albums']);
+    expect((await call('GET', '/manage/import/folders', undefined, cookie)).statusCode).toBe(403);
+    expect((await call('POST', '/manage/import/look', { path: music }, cookie)).statusCode).toBe(403);
   });
 });

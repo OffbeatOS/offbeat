@@ -1,3 +1,5 @@
+import type { ReleaseQuality } from './finder.js';
+
 /** `GET /manage/artists/:mbid/removal` and `GET /manage/albums/:mbid/removal`: what removing it would do. Needs the delete permission. */
 export interface RemovalPreview {
   title: string;
@@ -48,4 +50,97 @@ export interface RenameRequest {
 
 export interface RenameResult {
   renamed: number;
+}
+
+/** What to sort by hand: the files of a blocked download, or those in a folder. */
+export type ImportSource = { downloadId: number } | { path: string };
+
+/** `GET /manage/import/folders?path=` (admins): folders to choose from. Only music folders and finished downloads can be looked into. */
+export interface ImportFolders {
+  /** The folder this is about. Null at the start, which lists `places` and `unmatched` instead. */
+  path: string | null;
+  /** Null at the top of a place. */
+  parent: string | null;
+  /** Names of the folders in it. */
+  folders: string[];
+  /** Audio files right in it. */
+  files: number;
+  places: { path: string; kind: 'library' | 'downloads' }[];
+  /** Folders with files that belong to no album. */
+  unmatched: { path: string; files: number }[];
+}
+
+/** `POST /manage/import/look` (admins) with an ImportSource. */
+export interface ImportLook {
+  groups: ImportGroup[];
+  /** Files that are damaged or not really audio. */
+  unreadable: string[];
+  /** Whether importing moves files into the library. False when all of them are in a music folder already. */
+  moves: boolean;
+  download: { id: number; title: string; error: string | null } | null;
+}
+
+/** Files that look like one album. */
+export interface ImportGroup {
+  /** What tags or folder names say. */
+  artist: string | null;
+  album: string | null;
+  /** The album Offbeat thinks it is. */
+  albumMbid: string | null;
+  files: ImportFile[];
+}
+
+export interface ImportFile {
+  path: string;
+  /** Its path below the folder that was looked at. */
+  name: string;
+  size: number;
+  modifiedAt: number;
+  quality: ReleaseQuality;
+  durationMs: number | null;
+  title: string | null;
+  track: number | null;
+  /** The album in the library it is on now. */
+  albumMbid: string | null;
+  /** The track it is on now, as "disc-number". */
+  albumTrack: string | null;
+}
+
+/** `POST /manage/import/match` (admins): an album's track list, and which files fit it. */
+export interface ImportMatchRequest {
+  source: ImportSource;
+  albumMbid: string;
+  paths: string[];
+}
+
+export interface ImportAlbum {
+  mbid: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  releaseMbid: string | null;
+  tracks: { medium: number; position: number; title: string; durationMs: number | null; hasFile: boolean }[];
+  matches: { path: string; medium: number; position: number }[];
+}
+
+/** Where one file belongs. Size and time say which file was meant, in case it changed since. */
+export interface ImportChoice {
+  path: string;
+  size: number;
+  modifiedAt: number;
+  albumMbid: string;
+  releaseMbid: string | null;
+  /** Null for a file of the album that is not on its track list. */
+  track: { medium: number; position: number } | null;
+}
+
+/** `POST /manage/import` (admins): imports these files, all or none. */
+export interface ManualImportRequest {
+  source: ImportSource;
+  files: ImportChoice[];
+}
+
+export interface ManualImportResult {
+  files: number;
+  upgraded: boolean;
 }
