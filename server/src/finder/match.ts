@@ -148,8 +148,28 @@ function without(hay: string[], needle: string[]): string[] | null {
 
 /** Drops a scene group ("...-2001-GRP") so its name is not read as part of the title. */
 function withoutGroup(title: string): string {
-  if (/\s/.test(title.trim())) return title;
+  if (/\s/.test(title.trim())) return title.replace(/(-(?:19|20)\d\d)-[A-Za-z0-9_]+$/, '$1');
   return title.replace(/-[A-Za-z0-9_]+$/, '');
+}
+
+/** A label's number for a release, like WARPCD101. */
+const CATALOG_NUMBER = /^[a-z]{2,}\d{3,}[a-z]?$/;
+const BRACKETS = /\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}/g;
+
+/**
+ * The name without the notes around it: genres before the artist, and what follows the title in
+ * brackets, like who made it. Only for a name that has the album's year, since that tells it from
+ * another album with a longer title.
+ */
+function withoutNotes(title: string, target: AlbumTarget): string {
+  if (target.year === null || !words(title).includes(String(target.year))) return title;
+  const names = titleVariants(target.title).map(keyWords);
+  return title.replace(BRACKETS, (group, at: number) => {
+    const before = title.slice(0, at);
+    const isFirst = !words(before.replace(BRACKETS, ' ')).length;
+    const isAfterTitle = names.some((name) => indexOfRun(words(before).filter((w) => !OPTIONAL.has(w)), name) !== -1);
+    return isFirst || isAfterTitle ? ' ' : group;
+  });
 }
 
 /** Kilobits per second that size implies, or null when the length is unknown. */
@@ -225,7 +245,8 @@ export function judge(target: AlbumTarget, candidate: Candidate): Verdict {
     reasons.push('Shortened title');
   }
 
-  const extra = left.filter((w) => !EDITION.has(w) && !FORMAT.has(w) && !targetWords.has(w) && !/^(19[4-9]\d|20[0-4]\d)$/.test(w));
+  const named = new Set(words(withoutNotes(withoutGroup(candidate.title), target)));
+  const extra = left.filter((w) => named.has(w) && !CATALOG_NUMBER.test(w) && !EDITION.has(w) && !FORMAT.has(w) && !targetWords.has(w) && !/^(19[4-9]\d|20[0-4]\d)$/.test(w));
   if (extra.length) {
     // A short title inside a longer name is usually another album.
     const perWord = Math.max(6, 36 / keyWords(target.title).length);

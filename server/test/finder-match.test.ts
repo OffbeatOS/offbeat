@@ -53,6 +53,15 @@ describe('accepts the album however it is named', () => {
     expect(check(album(), title)).toMatchObject({ accepted: true });
   });
 
+  it.each([
+    'Massive Attack - Blue Lines (1991) (FLAC) {WBRCD1001} [SomeGroup]',
+    'Massive Attack-Blue Lines-(WBRCD1001)-CD-FLAC-1991-GRP',
+    'Massive Attack / Blue Lines [1991, Trip-Hop, FLAC (tracks+.cue), lossless]',
+    '(Trip-Hop, Downtempo) [CD] Massive Attack - Blue Lines - 1991, FLAC (image+.cue), lossless',
+  ])('is sure of it with notes around the name: %s', (title) => {
+    expect(check(album(), title).confidence).toBeGreaterThanOrEqual(80);
+  });
+
   it('matches accents, ampersands, apostrophes, and articles either way', () => {
     expect(check(album({ artist: 'Björk', title: 'Homogénic', year: 1997 }), 'Bjork-Homogenic-1997-FLAC').accepted).toBe(true);
     expect(check(album({ artist: 'Simon & Garfunkel', title: 'Bookends', year: 1968 }), 'Simon and Garfunkel - Bookends').accepted).toBe(true);
@@ -81,6 +90,21 @@ describe('accepts the album however it is named', () => {
     expect(check(target, 'Portishead (1997) FLAC').accepted).toBe(true);
     expect(check(target, 'Portishead - Dummy (1994) FLAC').accepted).toBe(false);
     expect(check(target, 'Portishead FLAC').accepted).toBe(false);
+  });
+});
+
+describe('notes in brackets', () => {
+  const blue = album({ artist: 'Joni Mitchell', title: 'Blue', year: 1971 });
+  it.each([
+    'Joni Mitchell - Blue (1971) & Hejira (1976) [FLAC]',
+    'Joni Mitchell - (1971) Blue Lines [FLAC]',
+    'Joni Mitchell - [1971] Hejira Blue [FLAC]',
+    'Joni Mitchell - Blue (1999) [Hejira] FLAC',
+    'Joni Mitchell - Blue [Hejira] FLAC',
+    'Joni Mitchell - Blue (1971) [Live] FLAC',
+    'Joni Mitchell - Blue (1971) [Tribute] FLAC',
+  ])('never make another album a sure match: %s', (title) => {
+    expect(check(blue, title).confidence).toBeLessThan(80);
   });
 });
 
