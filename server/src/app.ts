@@ -32,6 +32,7 @@ import { DeezerClient } from './integrations/deezer/client.js';
 import { ListenBrainzClient } from './integrations/listenbrainz/client.js';
 import { MUSICBRAINZ_URL, MusicBrainzClient } from './integrations/musicbrainz/client.js';
 import { Library } from './library/library.js';
+import { Lists, type ListsOptions } from './lists/lists.js';
 import { WantedAlbums } from './library/wanted.js';
 import { ArtistInfo } from './library/artist-info.js';
 import { WikipediaClient } from './integrations/wikipedia/client.js';
@@ -67,6 +68,7 @@ declare module 'fastify' {
     importer: Importer;
     acquisition: AlbumSearches;
     wanted: WantedAlbums;
+    lists: Lists;
     calendar: ReleaseCalendar;
     /** Listening and similarity sources. Last.fm is null until an admin connects it. */
     sources: { lastfm: () => LastfmClient | null; listenbrainz: ListenBrainzClient };
@@ -109,6 +111,7 @@ export interface AppOptions {
   acquisition?: AcquisitionOptions;
   importer?: ImporterOptions;
   indexers?: IndexersOptions & NewPostsOptions;
+  lists?: ListsOptions;
   /** Override in tests to stand in for MusicBrainz lookups and the disk. */
   music?: { metadata?: Pick<Metadata, 'ensureAlbum'>; library?: Metadata; files?: Pick<MusicFileStore, 'importDownload'> };
   plays?: PlaysOptions;
@@ -137,6 +140,7 @@ export async function buildApp({
   acquisition = {},
   importer = {},
   indexers = {},
+  lists = {},
   music = {},
   plays = {},
   files = {},
@@ -212,7 +216,30 @@ export async function buildApp({
   if (!searchAlbums) app.catalog.whyNotSearch = (id) => app.acquisition.refusal(id);
   app.decorate('wanted', new WantedAlbums(db, settings, app.acquisition, imageUrls));
   app.decorate('calendar', new ReleaseCalendar(db, settings, app.library, imageUrls));
-  app.metadata.onNewAlbums = (ids) => app.acquisition.newAlbums(ids);
+  app.decorate(
+    'lists',
+    new Lists(
+      db,
+      settings,
+      {
+        library: app.library,
+        catalog: app.catalog,
+        metadata: app.metadata,
+        clients: { ...app.sources, musicbrainz: musicbrainzClient },
+        editor: app.fileStore.editor,
+        rootFolders: () => app.fileStore.folders.list(),
+        searchInTurn: (ids) => (searchAlbums ? searchAlbums(ids) : app.acquisition.searchInTurn(ids)),
+      },
+      app.log,
+      { timeoutMs: upstreamTimeoutMs, ...lists },
+    ),
+  );
+  app.addHook('onReady', async () => app.lists.start());
+  app.addHook('onClose', async () => app.lists.stop());
+  app.metadata.onNewAlbums = (ids) => {
+    app.lists.noteNewAlbums(ids);
+    app.acquisition.newAlbums(ids);
+  };
   app.addHook('onReady', async () => app.acquisition.start());
   app.addHook('onClose', async () => {
     app.acquisition.stop();

@@ -27,12 +27,22 @@ import { type ArtistInfo, within } from '../library/artist-info.js';
 import type { ImageUrls } from '../library/image-urls.js';
 import { type Library, type LibraryAlbum, albumType, artistImageUrl } from '../library/library.js';
 import { mimeTypeFor } from '../library/music-files.js';
-import type { MusicArtist, MusicTrack } from '../music/contracts.js';
-import type { MusicMetadata } from '../music/metadata.js';
+import type { MusicAlbum, MusicArtist, MusicTrack } from '../music/contracts.js';
+import type { MonitorAlbums, MusicMetadata } from '../music/metadata.js';
 import { loadLibraryOptions } from '../music/options.js';
 import { hasProfile } from '../music/profiles.js';
 import type { SettingsStore } from '../settings/store.js';
 import { SHOWN_TYPES, albumStatus, normalize, releaseType, yearOf } from './releases.js';
+
+/** What came of adding something for an import list. */
+export interface ListedAdd {
+  artist: MusicArtist;
+  /** The artist was not in the library before. */
+  isNew: boolean;
+  /** False when there was nothing to add. */
+  added: boolean;
+  wanted: number[];
+}
 
 /** Longest a page waits for photos and biographies. Late ones are cached, so the next visit has them. */
 const SEARCH_EXTRAS_MS = 1500;
@@ -250,19 +260,41 @@ export class Catalog {
     return this.once(`album:${releaseGroupMbid}`, async () => {
       const { album } = await this.metadata.ensureAlbum(releaseGroupMbid, { interactive: true });
       const artist = this.library.artist(album.artistId)!;
-      this.db.transaction((tx) => {
-        tx.update(musicArtists)
-          .set({ monitored: true, monitorNew: false })
-          .where(and(eq(musicArtists.id, album.artistId), eq(musicArtists.monitored, false)))
-          .run();
-        tx.update(musicAlbums).set({ monitored: true }).where(eq(musicAlbums.id, album.id)).run();
-      });
+      this.wantAlbum(album);
       this.record(userId, artist.mbid, album.mbid);
       const added = this.library.album(album.mbid)!;
       const alreadyWanted = album.monitored && artist.monitored;
       if (!alreadyWanted && loadLibraryOptions(this.settings).searchOnAdd) this.searchFor([added]);
       return this.album(album.mbid);
     });
+  }
+
+  /**
+   * Adds an artist for an import list, with the list's own choices. Unless
+   * somebody is waiting for it, everyone else's requests go first. The caller
+   * decides about searching for what is `wanted` now (music_albums ids).
+   */
+  async addListedArtist(mbid: string, { monitor, profileId, interactive }: { monitor: MonitorAlbums; profileId: number | null; interactive: boolean }): Promise<ListedAdd> {
+    const before = new Set(this.library.names().map((a) => a.mbid));
+    const row = await this.metadata.ensureArtist(mbid, monitor, { interactive });
+    // It can go by another id now, or be there because of somebody else's add or a scan.
+    if (before.has(row.mbid)) return { artist: row, isNew: false, added: false, wanted: [] };
+    if (monitor !== 'none' && !row.monitored) this.metadata.monitor(row.id, monitor);
+    this.useProfile(row, profileId);
+    return { artist: row, isNew: true, added: true, wanted: this.wantedOf(this.library.albums(row.id).filter((a) => a.monitored)) };
+  }
+
+  /** The same for one album. The profile is only for an artist that is new here. */
+  async addListedAlbum(releaseGroupMbid: string, { monitor, profileId, interactive }: { monitor: boolean; profileId: number | null; interactive: boolean }): Promise<ListedAdd> {
+    const before = new Set(this.library.names().map((a) => a.mbid));
+    const known = this.library.album(releaseGroupMbid);
+    const { album } = await this.metadata.ensureAlbum(releaseGroupMbid, { interactive });
+    const artist = this.library.artist(album.artistId)!;
+    const isNew = !before.has(artist.mbid);
+    if (isNew) this.useProfile(artist, profileId);
+    if (monitor && !album.monitored) this.wantAlbum(album);
+    const added = monitor ? !album.monitored : !known;
+    return { artist, isNew, added, wanted: monitor && added ? this.wantedOf([this.library.album(album.mbid)!]) : [] };
   }
 
   /**
@@ -358,9 +390,28 @@ export class Catalog {
 
   /** Looks for the albums that are out and not complete yet. */
   private searchFor(albums: LibraryAlbum[]) {
+    const wanted = this.wantedOf(albums);
+    if (wanted.length) this.startSearch(wanted);
+  }
+
+  private wantedOf(albums: LibraryAlbum[]): number[] {
     const today = new Date().toISOString().slice(0, 10);
-    const wanted = albums.filter((a) => albumStatus(a).kind !== 'in-library' && (!a.releaseDate || a.releaseDate <= today));
-    if (wanted.length) this.startSearch(wanted.map((a) => a.id));
+    return albums.filter((a) => albumStatus(a).kind !== 'in-library' && (!a.releaseDate || a.releaseDate <= today)).map((a) => a.id);
+  }
+
+  private wantAlbum(album: Pick<MusicAlbum, 'id' | 'artistId'>) {
+    this.db.transaction((tx) => {
+      tx.update(musicArtists)
+        .set({ monitored: true, monitorNew: false })
+        .where(and(eq(musicArtists.id, album.artistId), eq(musicArtists.monitored, false)))
+        .run();
+      tx.update(musicAlbums).set({ monitored: true }).where(eq(musicAlbums.id, album.id)).run();
+    });
+  }
+
+  /** One that is gone by now leaves the artist with the usual qualities. */
+  private useProfile(artist: MusicArtist, profileId: number | null) {
+    if (profileId !== null && hasProfile(this.db, profileId)) this.set(artist.id, { profileId });
   }
 
   /** An artist's releases, newest first: from the library when they are in it, otherwise from MusicBrainz. */

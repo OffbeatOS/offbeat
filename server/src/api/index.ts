@@ -23,6 +23,7 @@ import { HttpError, apiErrorHandler, errorBody } from './errors.js';
 import { libraryRoutes } from './library.js';
 import { librarySettingsRoutes } from './library-settings.js';
 import { manageRoutes } from './manage.js';
+import { listRoutes } from './lists.js';
 import { listeningRoutes } from './listening.js';
 import { setupRoutes } from './setup.js';
 import { statusRoutes } from './status.js';
@@ -97,6 +98,7 @@ export const api: FastifyPluginAsync<ApiOptions> = async (
   await app.register(wantedRoutes);
   await app.register(calendarRoutes);
   await app.register(profileRoutes);
+  await app.register(listRoutes);
   await app.register(activityRoutes);
   await app.register(discoverRoutes);
   await app.register(userRoutes, { cookie });

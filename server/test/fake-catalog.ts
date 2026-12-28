@@ -9,6 +9,10 @@ export interface FakeCatalog {
   wikipediaUrl: string;
   /** Every request, as `mb/release-group?artist=...` or `deezer/search/artist?q=...`. */
   hits: string[];
+  /** Public MusicBrainz collections by id. One of releases holds the albums whose main edition is in it. */
+  collections: Map<string, { type: 'artist' | 'release_group' | 'release' | 'recording'; mbids: string[] }>;
+  /** Release group series: the albums in them. */
+  series: Map<string, string[]>;
   /** While true, that service answers with an error. */
   down: { musicbrainz: boolean; deezer: boolean; wikipedia: boolean };
   close(): Promise<void>;
@@ -117,6 +121,8 @@ export const editionsOf = (al: CatalogAlbum): CatalogEdition[] => al.editions ??
 export async function startFakeCatalog({ world = WORLD }: { world?: CatalogArtist[] } = {}): Promise<FakeCatalog> {
   const hits: string[] = [];
   const down = { musicbrainz: false, deezer: false, wikipedia: false };
+  const collections: FakeCatalog['collections'] = new Map();
+  const series: FakeCatalog['series'] = new Map();
   const albums = () => world.flatMap((artist) => artist.albums.map((al) => ({ artist, al })));
 
   const artistResource = (artist: CatalogArtist) => ({
@@ -165,6 +171,22 @@ export async function startFakeCatalog({ world = WORLD }: { world?: CatalogArtis
       return items.slice(offset, offset + Number(params.get('limit') ?? 25));
     };
     const query = params.get('query');
+    const collection = collections.get(params.get('collection') ?? '');
+    if (collection) {
+      const artists = page(world.filter((a) => collection.mbids.includes(a.mbid)));
+      const groups = page(albums().filter((x) => collection.mbids.includes(x.al.mbid))).map(groupResource);
+      const count = collection.mbids.length;
+      if (path === 'artist') return json(res, 200, { 'artist-count': count, artists: artists.map(artistResource) });
+      if (path === 'release-group') return json(res, 200, { 'release-group-count': count, 'release-groups': groups });
+      return json(res, 200, { 'release-count': count, releases: groups.map((group) => ({ id: related(group.id, '000e'), 'release-group': group })) });
+    }
+    const about = collections.get(path.match(/^collection\/(.+)$/)?.[1] ?? '');
+    if (about) return json(res, 200, { name: 'A collection', 'entity-type': about.type });
+    const parts = series.get(path.match(/^series\/(.+)$/)?.[1] ?? '');
+    if (parts) {
+      const relations = albums().filter((x) => parts.includes(x.al.mbid)).map((x) => ({ type: 'part of', 'target-type': 'release_group', release_group: groupResource(x) }));
+      return json(res, 200, { name: 'A series', type: 'Release group series', relations });
+    }
     if (path === 'artist' && query) {
       const found = byIds(query, 'arid', world, (a) => a.mbid) ?? world.filter((a) => alike(a.name, words(query)));
       return json(res, 200, { count: found.length, artists: page(found).map((a) => ({ ...artistResource(a), score: 100 })) });
@@ -262,6 +284,8 @@ export async function startFakeCatalog({ world = WORLD }: { world?: CatalogArtis
     wikipediaUrl: `${base}/wikipedia`,
     hits,
     down,
+    collections,
+    series,
     close: () => close(server),
   };
 }

@@ -17,6 +17,12 @@ export interface FakeListening {
   submitted: { token: string; body: { listen_type: string; payload: { listened_at: number; track_metadata: Record<string, unknown> }[] } }[];
   /** What submit-listens answers (200 accepts). */
   submitStatus: { code: number };
+  /** Last.fm's answers for lists, by method. */
+  lastfmLists: Map<string, unknown>;
+  /** ListenBrainz's answers for stats and playlists, by path. */
+  listenbrainzLists: Map<string, unknown>;
+  /** ListenBrainz listeners per artist. */
+  popularity: Map<string, number>;
   requests: string[];
   close: () => Promise<void>;
 }
@@ -29,6 +35,9 @@ export async function startFakeListening(): Promise<FakeListening> {
   const submitted: FakeListening['submitted'] = [];
   const submitStatus = { code: 200 };
   const requests: string[] = [];
+  const lastfmLists = new Map<string, unknown>();
+  const listenbrainzLists = new Map<string, unknown>();
+  const popularity = new Map<string, number>();
 
   const server: Server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://fake');
@@ -43,6 +52,7 @@ export async function startFakeListening(): Promise<FakeListening> {
         return json(403, { message: 'Invalid API key - You must be granted a valid key by last.fm', error: 10 });
       }
       const method = url.searchParams.get('method');
+      if (lastfmLists.has(method ?? '')) return json(200, lastfmLists.get(method!));
       if (method === 'chart.gettopartists') return json(200, { artists: { artist: [] } });
       if (method === 'user.getinfo') {
         const user = lastfmUsers.get((url.searchParams.get('user') ?? '').toLowerCase());
@@ -69,6 +79,15 @@ export async function startFakeListening(): Promise<FakeListening> {
       return json(200, { status: 'ok' });
     }
 
+    const listed = listenbrainzLists.get(url.pathname.replace('/listenbrainz/1/', ''));
+    if (listed) return json(200, listed);
+    if (url.pathname === '/listenbrainz/1/popularity/artist') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const { artist_mbids: mbids } = JSON.parse(raw) as { artist_mbids: string[] };
+      return json(200, mbids.map((mbid) => ({ artist_mbid: mbid, total_user_count: popularity.get(mbid) ?? null, total_listen_count: null })));
+    }
+
     const count = url.pathname.match(/^\/listenbrainz\/1\/user\/([^/]+)\/listen-count$/);
     if (count) {
       const name = decodeURIComponent(count[1]!);
@@ -90,6 +109,9 @@ export async function startFakeListening(): Promise<FakeListening> {
     listenbrainzTokens,
     submitted,
     submitStatus,
+    lastfmLists,
+    listenbrainzLists,
+    popularity,
     requests,
     close: () =>
       new Promise((resolve) => {

@@ -12,6 +12,7 @@ const JOBS: { id: JobName; name: string; when: string }[] = [
   { id: 'new-posts', name: 'Check indexers for new posts', when: 'Every 15 minutes, when automatic searching is on' },
   { id: 'metadata', name: 'Update artists from MusicBrainz', when: 'Every 10 minutes, for artists that are due' },
   { id: 'discovery', name: 'Refresh recommendations', when: 'Every night' },
+  { id: 'lists', name: 'Check import lists', when: 'Every day or week, as each list says' },
   { id: 'release-check', name: 'Look for releases to notify about', when: 'Every 15 minutes' },
 ];
 
