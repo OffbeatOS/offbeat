@@ -32,6 +32,8 @@ const ALL = Object.keys(QUALITY_LABEL) as ReleaseQuality[];
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     :host {
+      // Holds the hidden announcement, which would otherwise make the whole page scroll.
+      position: relative;
       display: flex;
       flex-direction: column;
       gap: 22px;
@@ -67,7 +69,9 @@ const ALL = Object.keys(QUALITY_LABEL) as ReleaseQuality[];
     }
 
     .what .note {
+      font-size: 13px;
       font-weight: 400;
+      color: var(--text-3);
     }
 
     .move {

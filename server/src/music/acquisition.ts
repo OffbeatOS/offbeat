@@ -501,6 +501,6 @@ export class AlbumSearches implements Acquisition {
 function troubleNote(error: unknown): string {
   if (error instanceof IndexerError) return 'Could not search, because the indexers did not answer properly. An admin can check them in Settings, Integrations.';
   if (error instanceof DownloadClientError) return 'A release was found, but the download client did not answer. An admin can check it in Settings, Integrations.';
-  if (error instanceof MusicBrainzError || error instanceof HttpError) return `Could not search. ${error.message}`;
+  if (error instanceof MusicBrainzError || error instanceof HttpError) return `Could not search. ${error.message.replace(/[.!?]?$/, '.')}`;
   return 'The search went wrong. The server logs say more.';
 }
