@@ -1,3 +1,5 @@
+import type { ReleaseFile } from '../downloads/release-file.js';
+
 /** Searching or fetching from an indexer (or Prowlarr) failed. The message is for the person using Offbeat, and never holds an address or key. */
 export class IndexerError extends Error {}
 
@@ -32,9 +34,13 @@ export interface IndexerPost {
   seeders: number | null;
   /** Can hold the user's key: never log it or send it to the browser. */
   downloadUrl: string | null;
+  /** Torrents: a magnet link, or an address that leads to one. As private as `downloadUrl`. */
+  magnetUrl?: string | null;
+  /** Torrents: what the torrent is known by everywhere, in lower case. */
+  infoHash?: string | null;
 }
 
-/** Somewhere to look for music: Prowlarr, or an indexer added in Offbeat. */
+/** Somewhere to look for music: Prowlarr, or an indexer added in Offbeat, for Usenet or torrents. */
 export interface IndexerSource {
   readonly key: string;
   readonly name: string;
@@ -42,7 +48,8 @@ export interface IndexerSource {
   search(query: string): Promise<IndexerPost[]>;
   /** Its newest music posts, in one request. */
   latest(): Promise<IndexerPost[]>;
-  nzb(post: IndexerPost): Promise<Uint8Array<ArrayBuffer>>;
+  /** What a download client needs to get this post. */
+  file(post: IndexerPost): Promise<ReleaseFile>;
 }
 
 /** Offbeat's own indexers can go before or after Prowlarr, which sits at the default. */

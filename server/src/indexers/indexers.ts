@@ -1,8 +1,10 @@
 import Bottleneck from 'bottleneck';
 import type { FastifyBaseLogger } from 'fastify';
-import { NewznabClient } from '../integrations/newznab/client.js';
+import type { ReleaseFile } from '../downloads/release-file.js';
+import { NewznabClient, type NewznabPost } from '../integrations/newznab/client.js';
 import { PROWLARR, ProwlarrSource } from '../integrations/prowlarr/source.js';
 import { prowlarrClientFor } from '../integrations/prowlarr/settings.js';
+import { TorznabClient } from '../integrations/torznab/client.js';
 import type { SettingsStore } from '../settings/store.js';
 import { type Scope, SourceState } from './backoff.js';
 import { type StoredIndexer, loadIndexers, sourceKey } from './settings.js';
@@ -40,7 +42,7 @@ export class Indexers {
     const { timeoutMs } = this.options;
     const own = loadIndexers(this.settings)
       .filter((i) => i.enabled)
-      .map((i) => newznabSource(i, timeoutMs));
+      .map((i) => sourceFor(i, timeoutMs));
     const prowlarr = prowlarrClientFor(this.settings, timeoutMs);
     return [...own, ...(prowlarr ? [new ProwlarrSource(prowlarr)] : [])].sort((a, b) => a.priority - b.priority);
   }
@@ -60,10 +62,10 @@ export class Indexers {
     return Promise.all(this.sources().map((s) => this.answer(s, (source) => source.latest(), false)));
   }
 
-  /** The NZB file of a post, or null when its indexer is no longer connected. */
-  async nzb(post: IndexerPost): Promise<Uint8Array<ArrayBuffer> | null> {
+  /** The file of a post, or null when its indexer is no longer connected. */
+  async file(post: IndexerPost): Promise<ReleaseFile | null> {
     const source = this.sources().find((s) => s.key === post.source);
-    return source ? this.ask(source, 'download', () => source.nzb(post)) : null;
+    return source ? this.ask(source, 'download', () => source.file(post)) : null;
   }
 
   /** Runs a request within an indexer's pace; also for checking one that is not saved yet. */
@@ -108,18 +110,22 @@ export class Indexers {
 /** Not asked at all, since it failed or refused lately. */
 export class IndexerPaused extends IndexerError {}
 
-function newznabSource(indexer: StoredIndexer, timeoutMs?: number): IndexerSource {
-  const client = new NewznabClient({ ...indexer, timeoutMs });
+/** A client that speaks the indexer's API. */
+export const indexerClient = (indexer: Omit<StoredIndexer, 'id'>, timeoutMs?: number): NewznabClient =>
+  indexer.kind === 'torznab' ? new TorznabClient({ ...indexer, timeoutMs }) : new NewznabClient({ ...indexer, timeoutMs });
+
+function sourceFor(indexer: StoredIndexer, timeoutMs?: number): IndexerSource {
+  const client = indexerClient(indexer, timeoutMs);
   const key = sourceKey(indexer.id);
-  const posts = (found: Awaited<ReturnType<NewznabClient['search']>>): IndexerPost[] =>
+  const posts = (found: NewznabPost[]): IndexerPost[] =>
     found.map((post) => ({
+      seeders: null,
       ...post,
       source: key,
       indexerKey: key,
       indexer: indexer.name,
       priority: indexer.priority,
-      protocol: 'usenet',
-      seeders: null,
+      protocol: indexer.kind === 'torznab' ? 'torrent' : 'usenet',
     }));
   return {
     key,
@@ -127,6 +133,6 @@ function newznabSource(indexer: StoredIndexer, timeoutMs?: number): IndexerSourc
     priority: indexer.priority,
     search: async (query) => posts(await client.search(query)),
     latest: async () => posts(await client.latest()),
-    nzb: (post) => client.nzb(post),
+    file: (post) => client.file(post),
   };
 }

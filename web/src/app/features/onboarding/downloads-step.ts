@@ -68,7 +68,7 @@ import { stepStyles } from './step-styles';
     <section>
       <div>
         <h2>Indexers</h2>
-        <p class="about">Instead of Prowlarr, or beside it: add Usenet indexers with a Newznab API here.</p>
+        <p class="about">Instead of Prowlarr, or beside it: add Usenet indexers with a Newznab API, or torrent sites with a Torznab address, here.</p>
       </div>
       <ob-indexer-list (changed)="indexers.set(hasActive($event))" />
     </section>

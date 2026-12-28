@@ -1,14 +1,18 @@
 import type { IndexerTestResult, IndexersView } from '@offbeat/shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
+import { indexerClient } from '../indexers/indexers.js';
 import { type StoredIndexer, loadIndexers, newIndexerId, saveIndexers, sourceKey, toIndexerView } from '../indexers/settings.js';
 import { IndexerError, IndexerLimited } from '../indexers/source.js';
-import { NewznabClient, normalizeNewznabUrl } from '../integrations/newznab/client.js';
+import { normalizeNewznabUrl } from '../integrations/newznab/client.js';
 import { HttpError, parse } from './errors.js';
 
 const MAX_INDEXERS = 50;
 
+const JACKETT_EXAMPLE = 'http://jackett:9117/api/v2.0/indexers/name/results/torznab';
+
 const indexerBody = z.object({
+  kind: z.enum(['newznab', 'torznab']).optional(),
   name: z.string().trim().min(1, 'enter a name').max(60),
   url: z.string().trim().min(1, 'enter the address').max(500),
   apiKey: z.string().trim().min(1).max(200).optional(),
@@ -44,14 +48,15 @@ export const indexerRoutes: FastifyPluginAsync<{ timeoutMs?: number }> = async (
 
   /** What to store, with the saved key when none was typed. That key only ever goes to the address it was saved for. */
   const merged = (body: z.infer<typeof indexerBody>, saved?: StoredIndexer): Omit<StoredIndexer, 'id'> => {
-    const url = normalizeNewznabUrl(body.url);
+    const kind = saved?.kind ?? body.kind ?? 'newznab';
+    const url = kind === 'torznab' ? normalizeNewznabUrl(body.url, JACKETT_EXAMPLE) : normalizeNewznabUrl(body.url);
     const apiKey = body.apiKey ?? (saved?.url === url ? saved.apiKey : undefined);
-    if (!apiKey) throw new HttpError(422, 'Enter the API key for this address');
+    if (!apiKey && kind === 'newznab') throw new HttpError(422, 'Enter the API key for this address');
     const { name, enabled, priority } = body;
-    return { kind: 'newznab', name, url, apiKey, categories: [...new Set(body.categories)], enabled, priority };
+    return { kind, name, url, apiKey: apiKey ?? '', categories: [...new Set(body.categories)], enabled, priority };
   };
 
-  const clientFor = (indexer: Omit<StoredIndexer, 'id'>) => new NewznabClient({ ...indexer, timeoutMs });
+  const clientFor = (indexer: Omit<StoredIndexer, 'id'>) => indexerClient(indexer, timeoutMs);
   const check = (indexer: Omit<StoredIndexer, 'id'>) => app.indexers.paced('check', () => clientFor(indexer).check());
 
   /** A used up limit still proves that the address and key are right. */

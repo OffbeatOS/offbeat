@@ -1,5 +1,6 @@
 import type { FoundRelease } from '@offbeat/shared';
 import Bottleneck from 'bottleneck';
+import type { ReleaseFile } from './release-file.js';
 
 /** A call to a download client that failed, with a message written for the person configuring it. */
 export class DownloadClientError extends Error {
@@ -36,7 +37,7 @@ export interface DownloadClient {
   /** The categories set up there. Needs full access, so it also proves the credentials work. */
   categories(): Promise<string[]>;
   /** Hands over a release, and answers with the id to follow it by. */
-  add(file: Uint8Array<ArrayBuffer>, name: string, category: string): Promise<string>;
+  add(file: ReleaseFile, name: string, category: string): Promise<string>;
   /** The given jobs, wherever they are now. Ones the client no longer has are left out. */
   jobs(ids: string[]): Promise<DownloadJob[]>;
   /** Stops a download that is still going, and deletes what it had so far. */
