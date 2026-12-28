@@ -22,7 +22,7 @@ Self-hosted music: your library, discovery, downloads, and streaming in one smal
 - **Library.** Offbeat scans your music folders and keeps its own library, with details from MusicBrainz, covers from the Cover Art Archive, artist photos from Deezer, and biographies from Wikipedia. No API keys and no other library manager needed.
 - **Search, Artist, and Album pages.** Look up anything on MusicBrainz, see what you already have track by track, and add an artist or a single album in one click.
 - **Sensible adds.** Adding an artist monitors all their albums and future releases; adding one album gets just that album. Offbeat searches right away, and keeps looking for what is missing. All of it can be changed in Settings, Library.
-- **Downloads.** Connect Prowlarr and SABnzbd, and Offbeat searches your indexers, picks the best release you accept, downloads it from Usenet, then names the files and moves them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected.
+- **Downloads.** Connect Prowlarr and SABnzbd or NZBGet, and Offbeat searches your indexers, picks the best release you accept, downloads it from Usenet, then names the files and moves them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected.
 - **Activity.** Searches, downloads, and imports update live, with plain-English reasons when an import is blocked. Retry looks for another release, Import Anyway takes the files as they are, and Cancel stops a download. The bottom bar shows the current download on every page.
 - **Listening.** Play your library in the browser: FLAC and MP3 play as they are, and anything else is converted on the fly. The player stays put as you browse, with a queue you can reorder, a Now Playing view, lock screen and media key controls, and space and the arrow keys to play, pause, and seek. What you play shapes your recommendations, and can be sent to ListenBrainz with your token (Settings, Account). Artists you do not have yet play 30-second previews from Deezer.
 - **Multiple users.** Admins and Members, with permissions for what each Member can do: stream, add artists, add albums, change monitoring, delete. Sign in with a password, through a reverse proxy such as Authelia or Authentik, or automatically on your local network. See [Sign-in options](#sign-in-options).
@@ -42,7 +42,7 @@ Coming next: streaming to Subsonic apps (Feishin, Symfonium, and others), and mo
 ## What you need
 
 - A folder for your music that Offbeat can read and write. It can be empty.
-- To download music (optional): [Prowlarr](https://prowlarr.com) with your indexers, [SABnzbd](https://sabnzbd.org) with a Usenet provider, and access to the folder SABnzbd puts finished downloads in. Torrent indexers show up in Find Releases, but only Usenet releases can be downloaded for now.
+- To download music (optional): [Prowlarr](https://prowlarr.com) with your indexers, [SABnzbd](https://sabnzbd.org) or [NZBGet](https://nzbget.com) with a Usenet provider, and access to the folder it puts finished downloads in. You can connect several. Torrent indexers show up in Find Releases, but only Usenet releases can be downloaded for now.
 - Internet access to MusicBrainz and the other sources of details and artwork.
 
 ## Quick start (Docker)
@@ -78,7 +78,7 @@ services:
       - ./config:/app/config
       # Your music. Offbeat reads it, and imports new downloads into it.
       - /path/to/music:/music
-      # Where SABnzbd puts finished downloads. Leave out if you do not use it.
+      # Where SABnzbd or NZBGet puts finished downloads. Leave out if you do not use it.
       - /path/to/downloads:/downloads
 ```
 
@@ -86,7 +86,7 @@ Then open `http://<host>:3001` and follow the setup:
 
 1. **Account.** Create the admin account.
 2. **Your music.** Enter the folder as Offbeat sees it: `/music` with the examples above. Scanning starts in the background.
-3. **Downloads** (optional). Connect Prowlarr and SABnzbd, with addresses Offbeat can reach from its container (often `http://prowlarr:9696` and `http://sabnzbd:8080` on a shared Docker network), not necessarily the ones in your browser.
+3. **Downloads** (optional). Connect Prowlarr and SABnzbd or NZBGet, with addresses Offbeat can reach from its container (often `http://prowlarr:9696` and `http://sabnzbd:8080` on a shared Docker network), not necessarily the ones in your browser.
 4. **Last.fm** (optional). A free API key for sharper recommendations.
 
 The first scan of a large library is slow, possibly hours, because MusicBrainz allows one request a second. You can use Offbeat meanwhile; artists appear as they are found. Later scans only look at what changed.
@@ -106,11 +106,11 @@ Everything Offbeat stores (database, encryption key, image cache, logs) lives in
 
 ### Your downloads folder
 
-SABnzbd tells Offbeat where it put a finished download, and Offbeat moves the files into your music folder, so it needs that folder too, with write access.
+SABnzbd or NZBGet tells Offbeat where it put a finished download, and Offbeat moves the files into your music folder, so it needs that folder too, with write access.
 
 - Easiest: mount the folder at the same path in both containers, and there is nothing to set.
-- If the paths differ, enter both in Settings, Library, Finished downloads. For example, SABnzbd's `/config/Downloads/complete` may be Offbeat's `/downloads`.
-- Give Offbeat a SABnzbd category (usually `music`) in Settings, Integrations, SABnzbd, and do not let another app import from the same category.
+- If the paths differ, enter both in Settings, Integrations, Download clients, for each client. For example, SABnzbd's `/config/Downloads/complete` may be Offbeat's `/downloads`.
+- Give Offbeat a category of its own there (usually `music`), and do not let another app import from the same category.
 
 ## Upgrading from 0.4
 
