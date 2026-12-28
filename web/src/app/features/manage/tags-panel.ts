@@ -29,7 +29,7 @@ const BATCH = 50;
 
       dl {
         display: grid;
-        grid-template-columns: minmax(90px, 200px) 1fr;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
         gap: 6px 14px;
         margin: 10px 0 4px;
         font-size: 13px;
