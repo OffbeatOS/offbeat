@@ -1,12 +1,16 @@
 import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { type FileHandle, copyFile, link, lstat, mkdir, open, readdir, rename, rm, rmdir, stat, unlink } from 'node:fs/promises';
+import { type FileHandle, copyFile, link, lstat, mkdir, open, readdir, realpath, rename, rm, rmdir, stat, unlink, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import { errorCode } from './paths.js';
 
 /** Files Offbeat is still writing. The ending is not an audio one, so nothing plays or scans them. */
 const TEMP_NAME = /^\.offbeat-[0-9a-f]{16}\.part$/;
-const tempName = () => `.offbeat-${randomBytes(8).toString('hex')}.part`;
+export const tempName = () => `.offbeat-${randomBytes(8).toString('hex')}.part`;
+/** A real file on its way to a name that is still taken. Never cleared like a `.part`: it can be the only copy. */
+export const parkedName = () => `.offbeat-${randomBytes(8).toString('hex')}.moving`;
+/** Files Offbeat has in the works, which are nobody's business to move or count. */
+export const isWorkFile = (name: string) => /^\.offbeat-[0-9a-f]{16}\.(part|moving)$/.test(name);
 /** Disks and shares without hard links answer with one of these. */
 const NO_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK', 'EINVAL', 'EACCES', 'UNKNOWN']);
 
@@ -14,8 +18,8 @@ const NO_LINKS = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK', 
 export class IncompleteCopy extends Error {}
 
 /** Copies to a temporary name in `folder`, flushed to disk and checked. Leaves nothing behind when it fails. */
-export async function copyToTemp(source: string, folder: string, expectedSize?: number): Promise<string> {
-  const temp = path.join(folder, tempName());
+export async function copyToTemp(source: string, folder: string, expectedSize?: number, name = tempName()): Promise<string> {
+  const temp = path.join(folder, name);
   try {
     await copyFile(source, temp, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
     const handle = await open(temp, 'r+').catch((error: unknown) => {
@@ -116,19 +120,25 @@ async function fill(file: FileHandle, buffer: Buffer, position: number): Promise
   return have;
 }
 
-/** Moves a file, to another disk too, never replacing anything. The original goes only once the copy is checked. */
-export async function moveFile(from: string, to: string): Promise<string> {
+/**
+ * Moves a file to exactly this name, on another disk too, never replacing
+ * anything (EEXIST then). The original goes only once the copy is checked.
+ */
+export async function moveExact(from: string, to: string): Promise<void> {
   await mkdir(path.dirname(to), { recursive: true });
   try {
-    return await renameFree(from, to);
+    return await renameNew(from, to);
   } catch (error) {
     if (errorCode(error) !== 'EXDEV') throw error;
   }
+  if (await exists(to)) throw Object.assign(new Error(`${to} is already there`), { code: 'EEXIST' });
   await clearTemps(path.dirname(to));
+  const { atime, mtime } = await lstat(from);
   const temp = await copyToTemp(from, path.dirname(to));
-  let target: string;
   try {
-    target = await renameFree(temp, to);
+    // A moved file keeps its time, so a scan still knows it. Not every disk allows it, and nothing depends on it.
+    await utimes(temp, atime, mtime).catch(() => undefined);
+    await renameNew(temp, to);
   } catch (error) {
     await rm(temp, { force: true }).catch(() => undefined);
     throw error;
@@ -137,10 +147,53 @@ export async function moveFile(from: string, to: string): Promise<string> {
     await unlink(from);
   } catch (error) {
     // Still in its old place, so the copy is not needed.
-    await unlink(target).catch(() => undefined);
+    await unlink(to).catch(() => undefined);
     throw error;
   }
-  return target;
+}
+
+/** One name for a file however it is written, for disks that ignore case or accent forms. */
+export const nameKey = (file: string) => path.resolve(file).normalize('NFC').toLowerCase();
+
+/** The first free name for a file: itself, or with a number. `taken` names count as used, `vacated` ones as free. */
+export async function freeName(file: string, taken: ReadonlySet<string>, vacated: ReadonlySet<string> = new Set()): Promise<string> {
+  for (const name of names(file)) {
+    const key = nameKey(name);
+    if (!taken.has(key) && (vacated.has(key) || !(await exists(name)))) return name;
+  }
+  throw new Error(`No free name for ${file}`);
+}
+
+/** Whether two names lead to one directory entry, as "A.flac" and "a.flac" do on some disks. A hard link is not that. */
+export async function sameEntry(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([realpath(a), realpath(b)]);
+  return x === y;
+}
+
+/** The path as the disk writes it, when it already has these folders in other upper and lower case. */
+export async function asOnDisk(file: string, root: string): Promise<string> {
+  for (let folder = path.dirname(file); nameKey(folder) !== nameKey(root) && folder !== path.dirname(folder); folder = path.dirname(folder)) {
+    let real: string;
+    try {
+      real = path.relative(await realpath(root), await realpath(folder));
+    } catch {
+      continue; // not there yet
+    }
+    const own = path.join(root, real);
+    // Anything but another way to write it is a link, which is judged elsewhere.
+    return nameKey(own) === nameKey(folder) ? path.join(own, path.relative(folder, file)) : file;
+  }
+  return file;
+}
+
+/** Makes sure a folder's new and changed names survive a power cut. Windows and some shares cannot, and do without. */
+export async function syncFolder(folder: string): Promise<void> {
+  try {
+    const handle = await open(folder, 'r');
+    await handle.sync().finally(() => handle.close());
+  } catch {
+    // Best effort.
+  }
 }
 
 export async function exists(file: string): Promise<boolean> {
@@ -161,8 +214,12 @@ export async function makeFolder(folder: string): Promise<string[]> {
   return missing;
 }
 
-/** Removes a folder only when nothing is in it. */
-export const removeIfEmpty = (folder: string) => rmdir(folder).catch(() => undefined);
+/** Removes a folder only when nothing is in it. Answers whether it is gone. */
+export const removeIfEmpty = (folder: string): Promise<boolean> =>
+  rmdir(folder).then(
+    () => true,
+    () => false,
+  );
 
 /** Clears copies a crash left in a folder: only Offbeat's own temporary names. Files change one import at a time, so any that are there are left over. */
 export async function clearTemps(folder: string): Promise<void> {

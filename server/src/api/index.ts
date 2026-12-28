@@ -16,6 +16,7 @@ import { finderRoutes } from './finder.js';
 import { HttpError, apiErrorHandler, errorBody } from './errors.js';
 import { libraryRoutes } from './library.js';
 import { librarySettingsRoutes } from './library-settings.js';
+import { manageRoutes } from './manage.js';
 import { listeningRoutes } from './listening.js';
 import { setupRoutes } from './setup.js';
 import { statusRoutes } from './status.js';
@@ -82,6 +83,7 @@ export const api: FastifyPluginAsync<ApiOptions> = async (
   await app.register(setupRoutes, { cookie });
   await app.register(authRoutes, { cookie, limiter: loginLimiter });
   await app.register(librarySettingsRoutes);
+  await app.register(manageRoutes);
   await app.register(listeningRoutes, { lastfmUrl, timeoutMs: upstreamTimeoutMs });
   await app.register(libraryRoutes);
   await app.register(catalogRoutes);

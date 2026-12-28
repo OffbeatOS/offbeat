@@ -1,35 +1,15 @@
 import { eq } from 'drizzle-orm';
-import type * as Fs from 'node:fs/promises';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { musicAlbums, musicArtists, musicFiles, musicTracks, plays, users } from '../src/db/schema.js';
 import { saveDownloadPath, saveLibraryOptions, loadLibraryOptions } from '../src/music/options.js';
+import { disk, fail, killedAt } from './broken-disk.js';
 import { type TestTags, flac, mp3, put } from './audio-files.js';
 import { DRUBLIC, WALL } from './fake-metadata.js';
 import { library, tempFolder, tree } from './music-helpers.js';
 
-/** Makes a disk operation fail, or act, when a test says so. */
-const disk = vi.hoisted(() => ({ before: null as ((op: string, ...paths: string[]) => void) | null, after: null as ((op: string, ...paths: string[]) => void) | null }));
-vi.mock('node:fs/promises', async (original) => {
-  const real = await original<typeof Fs>();
-  const wrap = (op: 'copyFile' | 'link' | 'rename' | 'unlink' | 'mkdir' | 'access' | 'statfs') => async (...args: unknown[]) => {
-    const paths = args.filter((a) => typeof a === 'string');
-    disk.before?.(op, ...paths);
-    const result = await (real[op] as (...a: unknown[]) => Promise<unknown>)(...args);
-    disk.after?.(op, ...paths);
-    return result;
-  };
-  const mocked = { ...real, ...Object.fromEntries((['copyFile', 'link', 'rename', 'unlink', 'mkdir', 'access', 'statfs'] as const).map((op) => [op, wrap(op)])) };
-  return { ...mocked, default: mocked };
-});
-afterEach(() => {
-  disk.before = null;
-  disk.after = null;
-});
-const fail = (code: string) => {
-  throw Object.assign(new Error(code), { code });
-};
+vi.mock('node:fs/promises', async (original) => (await import('./broken-disk.js')).breakable(await original()));
 
 const TITLES = ['Linoleum', 'Leave It Alone', 'Dig'];
 const TARGETS = ['01 - Linoleum', '02 - Leave It Alone', '03 - Dig'].map((name) => `NOFX/Punk in Drublic (1994)/${name}`);
@@ -243,7 +223,7 @@ describe('upgrading', () => {
       if ((op === 'link' || op === 'rename') && from!.startsWith(lib.music) !== to!.startsWith(lib.music)) fail('EXDEV');
     };
     expect(await importIt(lib, putDownload(lib))).toMatchObject({ status: 'imported', upgraded: true });
-    expect(tree(bin).map((f) => f.split('/').slice(1).join('/'))).toEqual([1, 2, 3].map((n) => `NOFX/Drublic/${n}.mp3`));
+    expect(tree(bin).map((f) => f.split('/').slice(2).join('/'))).toEqual([1, 2, 3].map((n) => `NOFX/Drublic/${n}.mp3`));
     expect(tree(lib.music)).toEqual(TARGETS.map((t) => `${t}.flac`));
   });
 
@@ -287,7 +267,7 @@ describe('upgrading', () => {
     const ids = lib.files().map((f) => f.id);
     let links = 0;
     disk.before = (op) => op === 'link' && ++links === 3 && fail('EIO');
-    await expect(lib.store.recycle(ids)).rejects.toThrow('nothing was replaced');
+    await expect(lib.store.recycle(ids)).rejects.toThrow('The disk reported an error.');
     disk.before = null;
     expect(snapshot(lib)).toEqual(before);
     await lib.store.recycle(ids);
@@ -345,7 +325,7 @@ describe('a failure halfway', () => {
     const result = await failing(() => {
       disk.before = (op, at) => op === 'mkdir' && at!.includes('.offbeat-recycle') && fail('EACCES');
     });
-    expect(result).toMatchObject({ reasons: [expect.stringMatching(/could not be moved to the recycle folder .* nothing was replaced/)] });
+    expect(result).toMatchObject({ reasons: [expect.stringMatching(/could not be moved to the recycle folder .* nothing was changed/)] });
   });
 
   it('the database refuses', async () => {
@@ -381,31 +361,6 @@ describe('a failure halfway', () => {
 });
 
 describe('importing again after Offbeat was stopped halfway', () => {
-  /** Lets an import run until the given disk step, then freezes it for good, as a kill would. */
-  async function killedAt(lib: Library, folder: string, op: string, n: number) {
-    let seen = 0;
-    const { FileStore } = await import('../src/music/files.js');
-    const dying = new FileStore(lib.db, lib.settings, lib.metadata, lib.log as never, { scanEveryMs: null });
-    await new Promise<void>((resolve) => {
-      disk.after = (now) => {
-        if (now !== op || ++seen !== n) return;
-        disk.before = () => {
-          resolve();
-          throw new Error('dead');
-        };
-        resolve();
-      };
-      void frozen(dying, folder);
-    });
-  }
-  /** Undo steps must not run in a killed process, so they are taken out. */
-  function frozen(store: Library['store'], folder: string) {
-    const importer = (store as unknown as { importer: { takeBack: () => Promise<void> } }).importer;
-    importer.takeBack = () => new Promise(() => undefined);
-    return store.importDownload({ path: folder, albumMbid: DRUBLIC.mbid, quality: 'lossless' });
-  }
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
-
   // copyFile: only temporary files. link: old files recycled and new ones placed, but nothing recorded.
   it.each([
     ['copyFile', 1],
@@ -418,10 +373,12 @@ describe('importing again after Offbeat was stopped halfway', () => {
     for (const scan of [false, true]) {
       const lib = await withOldAlbum();
       const folder = putDownload(lib);
-      await killedAt(lib, folder, op, n);
-      await settle();
-      disk.before = null;
-      disk.after = null;
+      const before = snapshot(lib);
+      expect(await killedAt(lib.another(), op, n, (dying) => dying.importDownload({ path: folder, albumMbid: DRUBLIC.mbid, quality: 'lossless' }))).toBe(true);
+      expect(snapshot(lib)).not.toEqual(before);
+      // The next start puts everything back.
+      await lib.another().changes.exclusive(async () => undefined);
+      expect(snapshot(lib)).toEqual(before);
       if (scan) await lib.store.scan();
       expect(await importIt(lib, folder)).toMatchObject({ status: 'imported', files: 3 });
       expect(Object.values(lib.linked())).toEqual(TARGETS.map((t) => `${t}.flac`));

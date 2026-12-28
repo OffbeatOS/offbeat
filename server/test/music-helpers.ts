@@ -41,7 +41,9 @@ export async function library(options: FileStoreOptions = {}) {
   const settings = new SettingsStore(db, new SecretBox(randomBytes(32)));
   const metadata = new FakeMetadata(db, [DRUBLIC, WALL]);
   const log: Record<'debug' | 'info' | 'warn' | 'error', Mock> = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-  const store = new FileStore(db, settings, metadata, log as unknown as FastifyBaseLogger, { scanEveryMs: null, ...options });
+  /** One more store on the same library, as after a restart. */
+  const another = () => new FileStore(db, settings, metadata, log as unknown as FastifyBaseLogger, { scanEveryMs: null, ...options });
+  const store = another();
   const root = await store.folders.add(music);
   const files = () => db.select().from(musicFiles).orderBy(musicFiles.path).all();
   /** Track titles with the file each has, by its path in the music folder. */
@@ -49,5 +51,5 @@ export async function library(options: FileStoreOptions = {}) {
     const paths = new Map(files().map((f) => [f.id, path.relative(music, f.path).replaceAll('\\', '/')]));
     return Object.fromEntries(db.select().from(musicTracks).orderBy(musicTracks.id).all().map((t) => [t.title, t.fileId === null ? null : paths.get(t.fileId)]));
   };
-  return { base, music, downloads, db, settings, metadata, log, store, root, files, linked };
+  return { base, music, downloads, db, settings, metadata, log, store, another, root, files, linked };
 }

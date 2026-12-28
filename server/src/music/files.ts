@@ -4,8 +4,12 @@ import { z } from 'zod';
 import type { Db } from '../db/index.js';
 import type { SettingsStore } from '../settings/store.js';
 import type { Editions } from './albums.js';
+import { Blocked, FileChanges } from './changes.js';
 import type { ImportResult, Metadata, MusicFileStore } from './contracts.js';
 import { type ImportInput, Importer } from './importer.js';
+import { RecycleFolder } from './recycle-folder.js';
+import { Removed } from './removed.js';
+import { Remover } from './removing.js';
 import { type RootFolder, RootFolders } from './root-folders.js';
 import { Scanner } from './scanner.js';
 
@@ -32,8 +36,12 @@ export interface FileStoreOptions {
 /** The files on disk: scanning root folders, importing downloads, and recycling what they replace. */
 export class FileStore implements MusicFileStore {
   readonly folders: RootFolders;
+  /** Every change to files goes through this, one at a time. */
+  readonly changes: FileChanges;
+  readonly recycleFolder: RecycleFolder;
+  readonly remover: Remover;
   private readonly scanner: Scanner;
-  private readonly importer: Importer;
+  readonly importer: Importer;
   private timer: ReturnType<typeof setInterval> | undefined;
   private running: { done: Promise<void>; folders: string } | null = null;
   private stopped = false;
@@ -46,13 +54,19 @@ export class FileStore implements MusicFileStore {
     private readonly options: FileStoreOptions = {},
   ) {
     this.folders = new RootFolders(db, settings);
-    this.scanner = new Scanner(db, settings, metadata, this.folders, log, options.editions);
-    this.importer = new Importer(db, settings, metadata, this.folders, log, options.editions);
+    this.changes = new FileChanges(db, settings, this.folders, log);
+    this.recycleFolder = new RecycleFolder(settings, this.folders);
+    const removed = new Removed(db, settings);
+    this.remover = new Remover(db, this.folders, this.changes, this.recycleFolder, removed);
+    this.scanner = new Scanner(db, settings, metadata, this.folders, this.changes, removed, log, options.editions);
+    this.importer = new Importer(db, settings, metadata, this.folders, this.changes, this.recycleFolder, log, options.editions);
   }
 
   /** Scans on a schedule, and at once when a restart cut a scan short. */
   start(): void {
     this.stopped = false;
+    // Puts back what was cut short when Offbeat last stopped. It tries again before the next change if it cannot now.
+    void this.changes.exclusive(async () => undefined).catch((error: unknown) => this.log.warn({ err: error }, 'Could not put files back yet'));
     if (this.options.scanEveryMs === null) return;
     const check = () => {
       try {
@@ -95,9 +109,9 @@ export class FileStore implements MusicFileStore {
     return this.importer.import(input);
   }
 
-  /** Moves files out of the library into the recycle folder, for removing albums and artists with their files. */
+  /** Moves files out of the library into the recycle folder. */
   recycle(fileIds: number[]): Promise<void> {
-    return this.importer.recycle(fileIds);
+    return this.remover.recycle(fileIds);
   }
 
   private begin({ tryAll }: { tryAll: boolean }): Promise<void> {
@@ -112,6 +126,7 @@ export class FileStore implements MusicFileStore {
     const done = this.scanner
       .run({ tryAll })
       .catch((error: unknown) => {
+        if (error instanceof Blocked) return error.message;
         if (!this.stopped) this.log.error({ err: error }, 'The library scan failed');
         return 'The scan stopped because something went wrong. Check the server logs.';
       })

@@ -1,5 +1,8 @@
 import { QUALITY_NAMES } from './quality.js';
 import type { ReleaseQuality } from '@offbeat/shared';
+import path from 'node:path';
+import type { MusicAlbum, MusicArtist, MusicTrack } from './contracts.js';
+import type { FileFacts } from './tags.js';
 
 export interface NameParts {
   artist: string;
@@ -10,6 +13,29 @@ export interface NameParts {
   track: number | null;
   title: string;
   quality: ReleaseQuality;
+}
+
+/** What goes into the name of a file on an album. A file on none of its tracks is named by what it says itself. */
+export function nameParts(from: {
+  artist: Pick<MusicArtist, 'name'>;
+  album: Pick<MusicAlbum, 'title' | 'releaseDate'>;
+  tracks: MusicTrack[];
+  track: MusicTrack | null;
+  facts: FileFacts;
+  quality: ReleaseQuality;
+  file: string;
+}): NameParts {
+  const { track, facts } = from;
+  const discs = new Set(from.tracks.map((t) => t.medium)).size > 1;
+  return {
+    artist: from.artist.name,
+    album: from.album.title,
+    year: Number(/^\d{4}/.exec(from.album.releaseDate ?? '')?.[0] ?? 0) || null,
+    disc: discs ? (track?.medium ?? facts.disc) : null,
+    track: track?.position ?? facts.track,
+    title: track?.title ?? facts.title ?? path.parse(from.file).name,
+    quality: from.quality,
+  };
 }
 
 const TOKEN = /\{([a-z]+)(?::(0+))?\}/g;

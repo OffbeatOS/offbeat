@@ -1,6 +1,7 @@
 import type { ScanStatus } from '@offbeat/shared';
 import { count, eq, inArray, isNotNull, isNull } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
+import { lstatSync } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Db } from '../db/index.js';
@@ -8,12 +9,14 @@ import { musicAlbums, musicArtists, musicFiles, musicTracks, plays, rootFolders 
 import { MusicBrainzNotFound } from '../integrations/musicbrainz/client.js';
 import type { SettingsStore } from '../settings/store.js';
 import { type Editions, fit, fitEdition, linkFiles, tracksOf } from './albums.js';
+import type { FileChanges } from './changes.js';
 import type { Metadata, MusicFile } from './contracts.js';
 import { type TaggedFile, groupAlbums, hintFor } from './groups.js';
 import { linkPlays } from './link-plays.js';
 import { exists } from './moves.js';
 import { loadDownloadPath, loadLibraryOptions } from './options.js';
 import { errorCode, isInside, reasonFor } from './paths.js';
+import type { Removed } from './removed.js';
 import { type RootFolder, type RootFolders, removeUnusedArtist } from './root-folders.js';
 import { type AudioInfo, factsOf, isAudio, parseStoredTags, readAudio } from './tags.js';
 import { key, similarity } from './text.js';
@@ -53,6 +56,8 @@ export class Scanner {
     private readonly settings: SettingsStore,
     private readonly metadata: Metadata,
     private readonly folders: RootFolders,
+    private readonly changes: FileChanges,
+    private readonly removed: Removed,
     private readonly log: FastifyBaseLogger,
     private readonly editions?: Editions,
   ) {}
@@ -67,6 +72,8 @@ export class Scanner {
     this.progress.scanned = 0;
     this.progress.total = null;
     const problems: string[] = [];
+    // Files that were on their way somewhere when Offbeat stopped go back first, or they would be forgotten.
+    await this.changes.exclusive(async () => undefined);
 
     const walked: { folder: RootFolder; found: Walked }[] = [];
     for (const folder of this.folders.list()) {
@@ -108,6 +115,18 @@ export class Scanner {
   // Files ---------------------------------------------------------------------
 
   private async scanFolder(folder: RootFolder, found: Walked): Promise<string | null> {
+    // While files are being moved, a file that is not where it was is not gone.
+    const compared = await this.changes.exclusive(() => this.compare(folder, found));
+    if (typeof compared === 'string') return compared;
+    if (!compared) return null;
+    this.progress.scanned += found.files.length - compared.length;
+    const failed = await this.read(folder, compared);
+    const unread = failed + found.problems.length;
+    return unread ? `${unread} ${unread === 1 ? 'item' : 'items'} in ${folder.path} could not be read. Check the folder permissions for PUID and PGID.` : null;
+  }
+
+  /** Forgets files that are gone and follows ones that moved. Answers with the ones to read, or with what is wrong. */
+  private async compare(folder: RootFolder, found: Walked): Promise<FoundFile[] | string | null> {
     const known = new Map(
       this.db
         .select()
@@ -138,14 +157,10 @@ export class Scanner {
     this.forget(gone.filter((row) => !moved.has(row.id)));
 
     const movedTo = new Set(moved.values());
-    const changed = found.files.filter((file) => {
+    return found.files.filter((file) => {
       const row = known.get(file.path);
       return !movedTo.has(file.path) && (!row || row.size !== file.size || row.modifiedAt !== file.modifiedAt);
     });
-    this.progress.scanned += found.files.length - changed.length;
-    const failed = await this.read(folder, changed);
-    const unread = failed + found.problems.length;
-    return unread ? `${unread} ${unread === 1 ? 'item' : 'items'} in ${folder.path} could not be read. Check the folder permissions for PUID and PGID.` : null;
   }
 
   /** Whether files this scan saw are still there, so a disk that just vanished is not taken for a clear-out. */
@@ -225,6 +240,8 @@ export class Scanner {
       // The folder may have been removed in Settings while its files were being read.
       if (!tx.select({ id: rootFolders.id }).from(rootFolders).where(eq(rootFolders.id, folder.id)).get()) return;
       for (const { file, info } of batch) {
+        // Moved or replaced while it was being read: what was read is about a file that is not here now.
+        if (!isStill(file)) continue;
         const { tags, ...sound } = info;
         const row = { size: file.size, modifiedAt: file.modifiedAt, ...sound, tags: JSON.stringify(tags) };
         const before = tx.select().from(musicFiles).where(eq(musicFiles.path, file.path)).get();
@@ -276,16 +293,21 @@ export class Scanner {
 
   private async matchGroup(group: Unmatched[], root: string, library: Map<string, string | null>): Promise<boolean> {
     const hint = hintFor(group, root);
-    if (hint.releaseGroupMbid && (await this.tryAlbum(group, hint.releaseGroupMbid, hint, true))) return true;
+    if (hint.releaseGroupMbid) {
+      if (this.removed.hasAlbum(hint.releaseGroupMbid)) return false;
+      if (await this.tryAlbum(group, hint.releaseGroupMbid, hint, true)) return true;
+    }
     if (!hint.artist || !hint.album) return false;
 
     const here = library.get(`${key(hint.artist)}/${key(hint.album)}`);
+    if (here && this.removed.hasAlbum(here)) return false;
     if (here && (await this.tryAlbum(group, here, hint, false))) return true;
 
     const { artist, album, year, trackCount } = hint;
     const guesses = (await this.metadata.identify({ artist, album, year, trackCount })).filter((guess) => guess.score >= SURE && guess.releaseGroupMbid !== here);
     for (const guess of guesses.slice(0, MAX_GUESSES)) {
       if (this.stopped) return true;
+      if (this.removed.hasAlbum(guess.releaseGroupMbid)) return false;
       if (await this.tryAlbum(group, guess.releaseGroupMbid, hint, false)) return true;
     }
     return false;
@@ -307,6 +329,11 @@ export class Scanner {
     }
     if (this.stopped) return true;
     const { album } = found;
+    if (!before.has(album.artistId) && this.removed.wasArtist(this.db.select({ mbid: musicArtists.mbid }).from(musicArtists).where(eq(musicArtists.id, album.artistId)).get()?.mbid)) {
+      // Another album by an artist someone took out. Only adding them again brings them back.
+      removeUnusedArtist(this.db, album.artistId);
+      return false;
+    }
     const files = group.map((file) => factsOf(file.tags, file.path));
     let tracks = found.tracks;
     // An album that has files already keeps the edition they are.
@@ -363,5 +390,15 @@ export class Scanner {
     const albums = new Map<number, number[]>();
     for (const { id, albumId } of loose) if (albumId !== null) albums.set(albumId, [...(albums.get(albumId) ?? []), id]);
     for (const [albumId, ids] of albums) linkFiles(this.db, this.settings, albumId, ids);
+  }
+}
+
+/** Whether a file is still the one that was found. At once, so nothing can move it before the answer is used. */
+function isStill(file: FoundFile): boolean {
+  try {
+    const now = lstatSync(file.path);
+    return now.size === file.size && Math.trunc(now.mtimeMs) === file.modifiedAt;
+  } catch {
+    return false;
   }
 }

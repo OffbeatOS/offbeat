@@ -7,7 +7,7 @@ export const RECYCLE_FOLDER = '.offbeat-recycle';
 const SYSTEM_FOLDERS = new Set(
   [RECYCLE_FOLDER, '@eadir', '#recycle', '@recycle', '$recycle.bin', '.recycle', '.trash', '.trashes', '.appledouble', '.snapshots', '.snapshot', '.zfs', '.stversions', '.stfolder', 'lost+found', 'system volume information'],
 );
-const isSystemFolder = (name: string) => SYSTEM_FOLDERS.has(name.toLowerCase()) || /^\.trash-\d+$/i.test(name);
+export const isSystemName = (name: string) => SYSTEM_FOLDERS.has(name.toLowerCase()) || /^\.trash-\d+$/i.test(name);
 const MAX_DEPTH = 24;
 
 export interface FoundFile {
@@ -54,7 +54,7 @@ export async function walk(
       out.files.push(...found.filter((file) => file !== null));
     }
     for (const entry of entries) {
-      if (!entry.isDirectory() || isSystemFolder(entry.name)) continue;
+      if (!entry.isDirectory() || isSystemName(entry.name)) continue;
       const child = path.join(folder, entry.name);
       if (skip.some((s) => isSame(s, child))) continue;
       out.folders.push(child);
