@@ -35,6 +35,14 @@ describe('scanning', () => {
     expect(db.select().from(musicAlbums).get()).toMatchObject({ monitored: false });
   });
 
+  it('misses no file in a big folder', async () => {
+    const { music, store, files } = await library();
+    for (let i = 0; i < 700; i++) put(path.join(music, `Album ${i % 70}`, `${i}.flac`), flac({ title: `Song ${i}` }));
+    await store.scan();
+    expect(files()).toHaveLength(700);
+    expect(store.scanStatus()).toMatchObject({ state: 'done', scanned: 700, total: 700, unmatched: 700 });
+  });
+
   it('never writes to the disk', async () => {
     const { music, store } = await library();
     putDrublic(music);

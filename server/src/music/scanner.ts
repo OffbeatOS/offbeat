@@ -202,7 +202,9 @@ export class Scanner {
       for (const file of queue) {
         if (this.stopped) return;
         try {
-          batch.push({ file, info: await readAudio(file.path) });
+          // Read first: `batch` may be saved and replaced by another worker during the wait.
+          const info = await readAudio(file.path);
+          batch.push({ file, info });
         } catch (error) {
           if (errorCode(error) !== 'ENOENT') {
             failed++;
