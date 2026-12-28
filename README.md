@@ -51,7 +51,7 @@ Coming next: streaming to Subsonic apps (Feishin, Symfonium, and others), and mo
 
 ## Quick start (Docker)
 
-Images are published for `linux/amd64` and `linux/arm64` as `ghcr.io/offbeatos/offbeat`. Pin a version (`0.4`) rather than `latest` while Offbeat is pre-1.0.
+Images are published for `linux/amd64` and `linux/arm64` as `ghcr.io/offbeatos/offbeat`. This page describes `0.5.0-beta.1`, a test version; `latest` is still 0.4.1, which needs Lidarr. Pin a version rather than `latest` while Offbeat is pre-1.0.
 
 With `docker run`:
 
@@ -62,7 +62,7 @@ docker run -d --name offbeat --restart unless-stopped \
   -v "$(pwd)/config:/app/config" \
   -v /path/to/music:/music \
   -v /path/to/downloads:/downloads \
-  ghcr.io/offbeatos/offbeat:0.4
+  ghcr.io/offbeatos/offbeat:0.5.0-beta.1
 ```
 
 Or with Compose (the same file is in [docker-compose.yml](docker-compose.yml)):
@@ -70,7 +70,7 @@ Or with Compose (the same file is in [docker-compose.yml](docker-compose.yml)):
 ```yaml
 services:
   offbeat:
-    image: ghcr.io/offbeatos/offbeat:0.4
+    image: ghcr.io/offbeatos/offbeat:0.5.0-beta.1
     restart: unless-stopped
     ports:
       - "3001:3001"
@@ -94,7 +94,7 @@ wget -O /boot/config/plugins/dockerMan/templates-user/my-offbeat.xml \
   https://raw.githubusercontent.com/OffbeatOS/offbeat/main/unraid/offbeat.xml
 ```
 
-Then go to Docker, Add Container, and pick offbeat under Template. Fill in your music share, and your downloads folder if you have a download client. The template uses `latest`; put a version in Repository to stay on it. Containers on Unraid's default bridge network cannot find each other by name, so connect Prowlarr and SABnzbd by your server's IP address.
+Then go to Docker, Add Container, and pick offbeat under Template. Fill in your music share, and your downloads folder if you have a download client. The template uses `0.5.0-beta.1`, the current test version; change it in Repository to update. Containers on Unraid's default bridge network cannot find each other by name, so connect Prowlarr and SABnzbd by your server's IP address.
 
 Then open `http://<host>:3001` and follow the setup:
 

@@ -2,7 +2,7 @@
 # it can reach them by service name (for example http://prowlarr:9696).
 services:
   offbeat:
-    image: ghcr.io/offbeatos/offbeat:0.4  # pin while pre-1.0
+    image: ghcr.io/offbeatos/offbeat:0.5.0-beta.1  # pin while pre-1.0
     container_name: offbeat
     restart: unless-stopped
     ports:
