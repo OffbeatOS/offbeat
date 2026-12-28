@@ -49,7 +49,7 @@ const MAX_COMPLETED = 20;
 
 /**
  * What the library is busy with: adds, searches, downloads, and imports. The single poller for
- * the download client. Browsers subscribe (over SSE) instead of polling; the poll rate follows
+ * the download clients. Browsers subscribe (over SSE) instead of polling; the poll rate follows
  * how busy things are and whether anyone is watching. Also runs background album adds, so a
  * slow add never blocks a request.
  */
@@ -176,7 +176,7 @@ export class Activity {
     }
     const row = kind === 'download' ? this.downloads.get(Number(key)) : undefined;
     if (row?.status !== 'failed' && row?.status !== 'blocked') throw new NotFound();
-    if (!this.searches.ready()) throw new HttpError(409, 'Connect an indexer and SABnzbd in Settings, Integrations first');
+    if (!this.searches.ready()) throw new HttpError(409, 'Connect an indexer and a download client in Settings, Integrations first');
     // One picked by hand can be for an album that is not in the library yet.
     const album =
       this.db.select({ id: musicAlbums.id }).from(musicAlbums).where(eq(musicAlbums.mbid, row.albumMbid)).get() ??
@@ -188,9 +188,9 @@ export class Activity {
   }
 
   /** Cancel: stops a download, or clears a failed or blocked one. */
-  async cancel(id: string): Promise<void> {
+  async cancel(id: string, options: { deleteFiles?: boolean } = {}): Promise<void> {
     const [kind, key] = splitId(id);
-    if (kind !== 'download' || !(await this.downloads.remove(Number(key)))) throw new NotFound();
+    if (kind !== 'download' || !(await this.downloads.remove(Number(key), options))) throw new NotFound();
     await this.wake();
   }
 
@@ -245,8 +245,8 @@ export class Activity {
       // Its trouble ends up in `downloads.error`, and never hides the rest.
       const outcome = await Promise.race([this.downloads.refresh().then(() => 'done' as const), timedOut]);
       if (outcome === 'timeout') {
-        this.log.warn({ ms: limit }, 'Asking SABnzbd got stuck; abandoned it');
-        this.publish('SABnzbd is taking too long to answer. Showing the last known activity.');
+        this.log.warn({ ms: limit }, 'Asking the download clients got stuck; abandoned it');
+        this.publish('A download client is taking too long to answer. Showing the last known activity.');
         return;
       }
       // Imports take as long as they take; changes are published as they happen.

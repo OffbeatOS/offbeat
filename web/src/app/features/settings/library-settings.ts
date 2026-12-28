@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from 
 import type { LibrarySettingsView } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { LibraryAdding } from './library-adding';
-import { LibraryDownloadPath } from './library-download-path';
 import { LibraryFolders } from './library-folders';
 import { LibraryNaming } from './library-naming';
 import { LibraryQuality } from './library-quality';
@@ -11,12 +10,12 @@ import { SettingsSection } from './settings-section';
 
 /**
  * Settings, Library (admins): the music folders, scanning, and how music is
- * added, chosen, named, and imported. Each part saves by itself, so saving one
+ * added, chosen, and named. Each part saves by itself, so saving one
  * leaves edits in the others alone.
  */
 @Component({
   selector: 'ob-library-settings',
-  imports: [LibraryAdding, LibraryDownloadPath, LibraryFolders, LibraryNaming, LibraryQuality, LibraryScanPanel, SettingsSection],
+  imports: [LibraryAdding, LibraryFolders, LibraryNaming, LibraryQuality, LibraryScanPanel, SettingsSection],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     .part {
@@ -37,7 +36,6 @@ import { SettingsSection } from './settings-section';
         <ob-library-adding class="part" [options]="v.options" (changed)="view.set($event)" />
         <ob-library-quality class="part" [options]="v.options" (changed)="view.set($event)" />
         <ob-library-naming class="part" [view]="v" (changed)="view.set($event)" />
-        <ob-library-download-path class="part" [path]="v.downloadPath" (changed)="view.set($event)" />
       } @else if (error()) {
         <p class="error" role="alert">{{ error() }}</p>
       }

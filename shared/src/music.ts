@@ -51,11 +51,6 @@ export interface ScanStatus {
 export interface LibrarySettingsView {
   options: LibraryOptions;
   rootFolders: RootFolderView[];
-  /**
-   * When SABnzbd sees its finished downloads at another path than Offbeat does:
-   * `remote` is SABnzbd's path, `local` is Offbeat's.
-   */
-  downloadPath: { remote: string; local: string } | null;
   scan: ScanStatus;
   /** An example of `options.naming`. */
   namingExample: string;
@@ -64,7 +59,6 @@ export interface LibrarySettingsView {
 /** `PUT /settings/library`. Only what is given changes; answers with LibrarySettingsView. */
 export interface LibrarySettingsRequest {
   options?: Partial<LibraryOptions>;
-  downloadPath?: { remote: string; local: string } | null;
 }
 
 /** `POST /settings/library/folders`. Checked before it is saved; then it is scanned. Answers with LibrarySettingsView. */

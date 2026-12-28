@@ -1,4 +1,4 @@
-import type { LibraryOptions, ReleaseQuality } from '@offbeat/shared';
+import type { LibraryOptions, PathMap, ReleaseQuality } from '@offbeat/shared';
 import { eq, inArray } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { constants } from 'node:fs';
@@ -16,7 +16,7 @@ import { linkPlays } from './link-plays.js';
 import { type Pair, matchTracks } from './match.js';
 import { IncompleteCopy, clearTemps, copyToTemp, exists, findCopy, makeFolder, moveFile, removeIfEmpty, renameFree, sameContent } from './moves.js';
 import { renderName } from './naming.js';
-import { loadDownloadPath, loadLibraryOptions } from './options.js';
+import { loadLibraryOptions } from './options.js';
 import { errorCode, isInside, isSame, mapPath, overlaps, reasonFor } from './paths.js';
 import { QUALITY_NAMES, asQuality, qualityRank } from './quality.js';
 import { type RootFolder, type RootFolders, freeBytes, isSystemFolder, resolved } from './root-folders.js';
@@ -107,6 +107,8 @@ type Undo = (() => Promise<unknown>)[];
 
 export interface ImportInput {
   path: string;
+  /** Where the download client's folder is for Offbeat, when the two see it at different paths. */
+  pathMap?: PathMap | null;
   albumMbid: string;
   quality: ReleaseQuality;
   force?: boolean;
@@ -169,10 +171,10 @@ export class Importer {
     return next;
   }
 
-  private async run({ path: remote, albumMbid, quality, force = false }: ImportInput): Promise<ImportResult> {
-    const before = await this.finishEarlier(remote, albumMbid);
+  private async run({ path: remote, pathMap = null, albumMbid, quality, force = false }: ImportInput): Promise<ImportResult> {
+    const before = await this.finishEarlier(remote, albumMbid, pathMap);
     if (before) return before;
-    const source = await this.find(remote);
+    const source = await this.find(remote, pathMap);
     const incoming = await this.readDownload(source);
     let found: { album: MusicAlbum; tracks: MusicTrack[] };
     try {
@@ -227,16 +229,15 @@ export class Importer {
   }
 
   /** The answer for a download that is in the library already, after finishing what was left to do. Null for a new one. */
-  private async finishEarlier(remote: string, albumMbid: string): Promise<ImportResult | null> {
+  private async finishEarlier(remote: string, albumMbid: string, mapping: PathMap | null): Promise<ImportResult | null> {
     const done = (this.settings.get(DONE_KEY, doneSchema) ?? []).find((d) => d.path === remote && d.albumMbid === albumMbid);
     if (!done) return null;
     // Replaced or removed since: whatever this is, it is not that import.
     const files = this.db.select({ id: musicFiles.id }).from(musicFiles).where(inArray(musicFiles.id, done.fileIds)).all();
     if (files.length < done.fileIds.length) return null;
-    const mapping = loadDownloadPath(this.settings);
     const local = mapping ? mapPath(remote, mapping) : path.resolve(remote);
     if (local !== null && (await exists(local))) {
-      const source = await this.find(remote);
+      const source = await this.find(remote, mapping);
       const left = source.isFile ? [await foundFile(source.path)] : (await walk(source.path, { wanted: isAudio })).files;
       const known = new Set(done.source.map(fingerprint));
       if (!left.every((file) => known.has(fingerprint(file)))) return null;
@@ -248,12 +249,11 @@ export class Importer {
   // The download --------------------------------------------------------------
 
   /** Where Offbeat sees the download, once it is known to be a safe place to read and clean up. */
-  private async find(remote: string): Promise<Source> {
-    const mapping = loadDownloadPath(this.settings);
-    if (!remote.trim()) throw new Blocked(['SABnzbd did not say where the finished download is.']);
+  private async find(remote: string, mapping: PathMap | null): Promise<Source> {
+    if (!remote.trim()) throw new Blocked(['The download client did not say where the finished download is.']);
     const local = mapping ? mapPath(remote, mapping) : path.resolve(remote);
     if (local === null) {
-      throw new Blocked([`SABnzbd put this download in ${remote}, which is not inside ${mapping!.remote}. Check the download folder in Settings, Library.`]);
+      throw new Blocked([`The download client put this download in ${remote}, which is not inside ${mapping!.remote}. Check the finished downloads folder in Settings, Integrations.`]);
     }
     let real: string;
     let isFile: boolean;
@@ -263,7 +263,7 @@ export class Importer {
     } catch (error) {
       if (errorCode(error) === 'ENOENT') {
         throw new Blocked([
-          `Offbeat cannot find ${local}, where SABnzbd finished the download. If SABnzbd sees that folder at another path than Offbeat, set the download folder in Settings, Library.`,
+          `Offbeat cannot find ${local}, where the download client finished the download. If it sees that folder at another path than Offbeat, set both paths for it in Settings, Integrations.`,
         ]);
       }
       throw new Blocked([`${local}: ${reasonFor(error)}`]);

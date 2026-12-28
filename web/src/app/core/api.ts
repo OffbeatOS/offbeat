@@ -47,8 +47,8 @@ export class Api {
   }
 
   /** DELETE with a JSON body, since the API requires JSON on every write. */
-  delete<T>(path: string): Promise<T> {
-    return this.send(this.http.delete<T>(`api/v1/${path}`, { body: {} }));
+  delete<T>(path: string, body: unknown = {}): Promise<T> {
+    return this.send(this.http.delete<T>(`api/v1/${path}`, { body }));
   }
 
   private send<T>(request: Observable<T>): Promise<T> {

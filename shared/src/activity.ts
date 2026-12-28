@@ -45,6 +45,8 @@ export interface ActivityItem {
   canCancel: boolean;
   /** Whether an admin can import it anyway (`POST /activity/:id/import`). */
   canImport: boolean;
+  /** Set when its downloaded files are still there, and can go along when it is dismissed. */
+  canDeleteFiles?: boolean;
 }
 
 /** An album that was imported into the library. */

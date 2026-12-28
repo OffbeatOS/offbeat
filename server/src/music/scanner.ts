@@ -12,7 +12,8 @@ import type { Metadata, MusicFile } from './contracts.js';
 import { type TaggedFile, groupAlbums, hintFor } from './groups.js';
 import { linkPlays } from './link-plays.js';
 import { exists } from './moves.js';
-import { loadDownloadPath, loadLibraryOptions } from './options.js';
+import { downloadFolders } from '../downloads/clients.js';
+import { loadLibraryOptions } from './options.js';
 import { errorCode, isInside, reasonFor } from './paths.js';
 import { type RootFolder, type RootFolders, removeUnusedArtist } from './root-folders.js';
 import { type AudioInfo, factsOf, isAudio, parseStoredTags, readAudio } from './tags.js';
@@ -102,7 +103,7 @@ export class Scanner {
 
   /** Folders that can sit inside a root folder without being part of the library. */
   private notLibrary(): string[] {
-    return [loadLibraryOptions(this.settings).recycleFolder, loadDownloadPath(this.settings)?.local].filter((p) => p !== null && p !== undefined);
+    return [loadLibraryOptions(this.settings).recycleFolder, ...downloadFolders(this.settings)].filter((p) => p !== null);
   }
 
   // Files ---------------------------------------------------------------------

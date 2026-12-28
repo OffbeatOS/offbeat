@@ -43,7 +43,7 @@ Backing up Offbeat means backing up this folder.
 
 ## Settings live in the UI
 
-Environment variables cover deployment only. Everything else (music folders, library options, indexers, Prowlarr, and SABnzbd, discovery tuning) is configured through onboarding and Settings, and stored in SQLite. Out of the box, adding an artist monitors all their albums and future releases, adding one album monitors just that album, and Offbeat searches right away. Sections that hold credentials are encrypted as a whole with AES-256-GCM using `secret.key`.
+Environment variables cover deployment only. Everything else (music folders, library options, indexers, Prowlarr, download clients, discovery tuning) is configured through onboarding and Settings, and stored in SQLite. Out of the box, adding an artist monitors all their albums and future releases, adding one album monitors just that album, and Offbeat searches right away. Sections that hold credentials are encrypted as a whole with AES-256-GCM using `secret.key`.
 
 | Variable | Purpose |
 | --- | --- |
@@ -69,7 +69,7 @@ offbeat/
       crypto/          secret box for stored credentials
       db/              Drizzle schema (migrations in server/drizzle/)
       discovery/       recommendations
-      downloads/       sending releases to SABnzbd and following them
+      downloads/       download clients: sending releases to them and following them
       finder/          searching for an album and matching releases
       indexers/        where to search, backing off, and the check for new posts
       integrations/    one client per upstream service
@@ -103,7 +103,7 @@ The shell has three regions: sidebar, main content, and a bottom bar (88px). The
 - Sessions are random tokens in HTTP-only, `SameSite=Lax` cookies scoped to `BASE_URL`, stored server side only as SHA-256 hashes. `Secure` is set when the request arrived over HTTPS through a trusted proxy.
 - State-changing requests must be `application/json`, which cross-site forms cannot send.
 - Failed logins are throttled per client address (proxy aware when `TRUST_PROXY` is set). Unknown usernames take as long as wrong passwords.
-- API keys (Prowlarr, indexers, SABnzbd, Last.fm) never reach the browser; Settings shows only their last four characters. Artwork is proxied: remote addresses are HMAC-signed and limited to an allowlist of hosts, re-checked on every redirect.
+- API keys (Prowlarr, indexers, SABnzbd, Last.fm) and NZBGet's password never reach the browser; Settings shows only the last four characters of keys, and nothing of the password. Artwork is proxied: remote addresses are HMAC-signed and limited to an allowlist of hosts, re-checked on every redirect.
 - Upstream failures are returned as readable 422 or 503 errors, never 401, so they cannot look like an expired session.
 
 ## Integrations
@@ -126,7 +126,10 @@ The MusicBrainz ID (MBID) is the join key across every service. Pages are routed
 
 **Prowlarr (optional).** One search across the user's indexers (`GET /api/v1/search`, Audio category), with the key in the `X-Api-Key` header. An admin connects it in Settings, Integrations; the key is stored encrypted, and is only reused for the address it was saved with. Release addresses can hold indexer keys, so the browser gets only names, sizes, and a hash as the id.
 
-**SABnzbd (optional).** Downloads the releases Offbeat or an admin picks, filed under one category. Every call is a POST to `/api` with the key in the body, so it stays out of access logs; the key is stored encrypted, and only reused for the address it was saved with. Its queue calls every job in a running queue "Downloading", so a job at zero is shown as queued.
+**Download clients (optional).** They download the releases Offbeat or an admin picks, filed under one category. Several can be connected, each with a name, a priority, and its own path mapping; see Downloading. Logins are stored encrypted, and only reused for the address they were saved with.
+
+- *SABnzbd.* Every call is a POST to `/api` with the key in the body, so it stays out of access logs. Its queue calls every job in a running queue "Downloading", so a job at zero is shown as queued.
+- *NZBGet* (18 and newer). JSON-RPC, with the login in a header. Its job numbers start again when its queue is reset, so each job carries an id of Offbeat's own in a post-processing parameter, and is found by that.
 
 **Navidrome (later).** Subsonic API for publishing flow libraries and smart playlists.
 
@@ -151,7 +154,7 @@ Offbeat is its own library manager. Database rows are the truth; the parts read 
 
 ### Importing
 
-- When SABnzbd finishes a download, Offbeat finds its folder (through the path mapping in Settings when SABnzbd sees it at another path), matches the files to the album's tracks, names them by the template, and moves them into the artist's folder.
+- When a download client finishes a download, Offbeat finds its folder (through that client's path mapping when it sees it at another path), matches the files to the album's tracks, names them by the template, and moves them into the artist's folder.
 - When the match is not good enough, nothing is changed: the download is blocked, with reasons in plain words. An admin can import it anyway from Activity.
 - Files are named only on import. The template takes `{artist}`, `{album}`, `{year}`, `{disc}`, `{track}`, `{track:00}`, `{title}`, and `{quality}`, with `/` between folders.
 - A file is never overwritten or deleted without the old one moving to the recycle folder first (`.offbeat-recycle` in the root folder unless one is chosen).
@@ -159,17 +162,17 @@ Offbeat is its own library manager. Database rows are the truth; the parts read 
 ### Acquisition
 
 - Searches the indexers for wanted albums: when something is added (unless turned off), on Search Missing, and on a schedule for monitored albums that are missing and for new releases.
-- It picks the best release that matches the album and has an accepted quality, in the order set in Settings, Library, and sends it to SABnzbd.
+- It picks the best release that matches the album and has an accepted quality, in the order set in Settings, Library, and sends it to a download client.
 - **Upgrades.** An album below the upgrade limit is searched for something better, and an import then replaces its files.
 - **Failures.** A failed release goes on a blocklist so it is never picked again, and an automatic download is followed by another search.
 - Every grab, import, upgrade, and failure is a row in `music_history`, which Activity and notifications read.
 
 ## Activity
 
-One server-side poller follows downloads and pushes a snapshot to every open tab over Server-Sent Events (`GET /api/v1/events`). Browsers never poll SABnzbd, and ten open tabs cost the same as one.
+One server-side poller follows downloads and pushes a snapshot to every open tab over Server-Sent Events (`GET /api/v1/events`). Browsers never poll the download clients, and ten open tabs cost the same as one.
 
 - **States.** Adding, searching, queued, downloading, unpacking, importing, paused, import blocked, failed. Import blocked and failed go under Needs Attention with a plain-English reason, and the details behind a toggle.
-- **Actions.** Retry looks for another release. Import Anyway (admins) imports a blocked download despite a poor match. Cancel and Dismiss need the delete permission.
+- **Actions.** Retry looks for another release. Import Anyway (admins) imports a blocked download despite a poor match. Cancel and Dismiss need the delete permission. Dismissing a blocked download leaves its files alone, unless the box to delete them is ticked: then they go from the downloads folder to the recycle folder, and the job leaves its client's history (`downloads/discard.ts`). That is refused when the folder may hold more than this download.
 - **Adds are non-blocking.** `POST /albums/:mbid` answers 202 at once; the add runs in the background and reports back as an `add-result` event. A failed add shows under Needs Attention with Retry.
 - **Attribution.** Items added through Offbeat say who asked for them (from `requests`).
 - When an item leaves Activity, pages showing that album ask for its status again.
@@ -196,11 +199,12 @@ Every 15 minutes (`server/src/indexers/new-posts.ts`), while Offbeat searches au
 
 ## Downloading
 
-`POST /albums/:mbid/download` (`server/src/downloads`) sends one of those releases to SABnzbd. Automatic searches send theirs the same way.
+`POST /albums/:mbid/download` (`server/src/downloads`) sends one of those releases to a download client. Automatic searches send theirs the same way.
 
-- **Picking.** The browser sends only the release's id. The addresses from a search stay in memory for an hour; after that, search again. Offbeat fetches the NZB from the indexer or through Prowlarr and uploads it, so SABnzbd never needs to reach either. An indexer's refusal (a daily limit, for example) is passed on in its own words.
-- **Following.** Each download is a row in `downloads`, so following survives a restart. The Activity poller asks SABnzbd about the active ones. A job missing three polls in a row was removed there. One download per album at a time.
-- **Life of a download.** Active, then completed when SABnzbd is done, then imported, or blocked with reasons. A failed one is handled as described under Acquisition.
+- **Picking.** The browser sends only the release's id. The addresses from a search stay in memory for an hour; after that, search again. Offbeat fetches the NZB from the indexer or through Prowlarr and uploads it, so the download client never needs to reach either. An indexer's refusal (a daily limit, for example) is passed on in its own words.
+- **Clients.** `DownloadClient` (`downloads/client.ts`) is what each kind implements; the list of them is one encrypted setting. The enabled ones are tried by priority: when one is down or refuses a release, the next gets it. One that stops answering halfway may have taken the release, so that ends the attempt instead of downloading twice. A client that is off gets nothing new, but is still followed. A SABnzbd saved by an older version keeps the id `sabnzbd`, and its paths.
+- **Following.** Each download is a row in `downloads` that says which client has it, so following survives a restart. The Activity poller asks each client about its active ones. A job missing three polls in a row was removed there. One download per album at a time.
+- **Life of a download.** Active, then completed when its client is done, then imported, or blocked with reasons. Imported and failed ones are cleared from the client's history; NZBGet then also deletes what is left of a failed one. A failed one is handled as described under Acquisition.
 
 ## Music files
 
@@ -255,7 +259,7 @@ Current tables (see `server/src/db/schema.ts`):
 - `music_tracks` (album, recording MBID, title, medium, position, duration, file)
 - `music_files` (path, size, modification time, artist, album, quality, codec and format details, tags): `album_id` is null when a file matched no album
 - `music_history` (event, album and artist, download, detail, time): grabs, imports, upgrades, and failures
-- `downloads`: every download sent to SABnzbd, and where it stands
+- `downloads`: every download sent to a download client, which client, and where it stands
 - `release_blocklist`: releases that failed, never picked automatically again
 - `musicbrainz_cache` (request path, body, fetched_at)
 - `deliveries` (channel, event, title, message, status, attempts, error, created_at, updated_at): recent notification sends
@@ -283,7 +287,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /blocklist` (blocked artists and tags, and hidden artists), `POST /blocklist`, `DELETE /blocklist/:id`
 - `GET /tags/:tag` (a tag page), `GET /tags/:tag/albums` (its Top Albums)
 - `GET /account`, `PUT /account/listening` (each user's Last.fm and ListenBrainz usernames, checked with each service), `PUT /account/password`
-- `GET`, `PUT`, and `DELETE /settings/prowlarr` and `/settings/sabnzbd`, `GET /albums/:mbid/releases`, `POST /albums/:mbid/download` (admins only)
+- `GET`, `PUT`, and `DELETE /settings/prowlarr`, `GET` and `POST /settings/download-clients`, `PUT` and `DELETE /settings/download-clients/:id`, `GET /albums/:mbid/releases`, `POST /albums/:mbid/download` (admins only)
 - `GET` and `POST /settings/indexers`, `PUT` and `DELETE /settings/indexers/:id`, `POST /settings/indexers/test` (admins only)
 - `GET /artists/:mbid/preview?name=` and `GET /previews/:deezerTrackId/audio` (Stream permission)
 - `POST /plays` (Stream permission), `GET /plays` (the signed-in user's own)
@@ -295,7 +299,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /search?q=`
 - `GET /artists/:mbid`, `POST /artists/:mbid` (add), `PATCH /artists/:mbid` (monitoring)
 - `GET /albums/:mbid`, `POST /albums/:mbid` (add), `PATCH /albums/:mbid` (monitoring), `POST /albums/:mbid/search`
-- `GET /activity`, `POST /activity/:id/retry`, `DELETE /activity/:id` (cancel a download), `POST /activity/:id/import` (import a blocked download anyway, admins only)
+- `GET /activity`, `POST /activity/:id/retry`, `DELETE /activity/:id` (cancel or dismiss a download, with `deleteFiles` to take a blocked one's files along), `POST /activity/:id/import` (import a blocked download anyway, admins only)
 - `GET /events` (Server-Sent Events: `activity` snapshots and `add-result`)
 - `GET /images/artist/:id`, `GET /images/album/:mbid`, `GET /images/remote` (signed)
 
@@ -305,7 +309,7 @@ Planned later: `/flows` and `/playlists`. An OpenAPI spec generated from the Zod
 
 - Every route is under `/api/v1` from day one.
 - `BASE_URL` works from day one; retrofitting a subpath into an SPA is painful.
-- The Prowlarr and SABnzbd addresses Offbeat uses are the ones reachable from its container (often `http://prowlarr:9696`), not the browser URLs. The forms say so.
+- The Prowlarr and download client addresses Offbeat uses are the ones reachable from its container (often `http://prowlarr:9696`), not the browser URLs. The forms say so.
 - Every upstream request has one deadline that covers the whole exchange, body included (`server/src/integrations/http.ts`). `AbortSignal.timeout()` alone can be garbage collected mid-body and never fire.
 - Background loops start themselves (Activity polling starts in the app's `onReady` hook) and a stuck iteration is abandoned, never left to stop the loop.
 - Render from cache first, refresh in the background. Pages should never wait on upstream APIs they do not need.
