@@ -47,6 +47,10 @@ export interface ListedAdd {
 /** Longest a page waits for photos and biographies. Late ones are cached, so the next visit has them. */
 const SEARCH_EXTRAS_MS = 1500;
 const ARTIST_EXTRAS_MS = 3000;
+/** The same for a first answer, which is there to be quick. */
+const QUICK_EXTRAS_MS = 400;
+/** Artists from searches that are remembered, for when their page is opened. */
+const MAX_SEEN = 1000;
 /** Artist matches MusicBrainz is less sure of than this share only a word with the search. */
 const MIN_ARTIST_SCORE = 50;
 /** An album with this many editions is well known enough to beat an obscure artist of the same name. */
@@ -63,6 +67,9 @@ export class Catalog {
 
   /** Set by the app: why searching for an album now would do nothing, or null. */
   whyNotSearch: (albumId: number) => string | null = () => null;
+
+  /** Artists that searches found, so their page has something to show at once. */
+  private readonly seen = new Map<string, MbArtistMatch>();
 
   /** One add at a time per MBID, so double clicks never add or search twice. */
   private readonly adding = new Map<string, Promise<unknown>>();
@@ -82,19 +89,44 @@ export class Catalog {
 
   // Search -------------------------------------------------------------------
 
-  async search(query: string): Promise<SearchResponse> {
+  /**
+   * The artists of a search, which is the first of the three things `search`
+   * asks MusicBrainz, a second apart. Asked at the same time as `search`, it
+   * costs no request of its own.
+   */
+  async quickSearch(query: string, signal?: AbortSignal): Promise<SearchResponse> {
+    const { artists, isExact } = this.rankArtists(await this.musicbrainz.until(signal).searchArtists(query), query);
+    const summaries = await Promise.all(artists.slice(0, 13).map((a) => this.artistSummary(a, QUICK_EXTRAS_MS)));
+    const top: SearchTop | null = artists[0] && isExact(artists[0]) ? { kind: 'artist', artist: summaries[0]!, albumCount: null, albumsInLibrary: null } : null;
+    return { query, top, albums: [], artists: summaries.slice(top ? 1 : 0).slice(0, 12), partial: true };
+  }
+
+  private rankArtists(found: MbArtistMatch[], query: string) {
+    const wanted = normalize(query);
+    const isExact = (artist: MbArtistMatch) => normalize(artist.name) === wanted;
+    const artists = found
+      .filter((a) => isExact(a) || a.score >= MIN_ARTIST_SCORE)
+      // Exact name matches first, otherwise MusicBrainz's relevance order.
+      .sort((a, b) => Number(isExact(b)) - Number(isExact(a)));
+    for (const artist of artists) {
+      this.seen.delete(artist.mbid);
+      this.seen.set(artist.mbid, artist);
+    }
+    for (const mbid of [...this.seen.keys()].slice(0, Math.max(0, this.seen.size - MAX_SEEN))) this.seen.delete(mbid);
+    return { artists, isExact };
+  }
+
+  async search(query: string, signal?: AbortSignal): Promise<SearchResponse> {
+    const musicbrainz = this.musicbrainz.until(signal);
     // Show what did come back, and fail only when neither search worked.
-    const [artistSearch, albumSearch] = await Promise.allSettled([this.musicbrainz.searchArtists(query), this.musicbrainz.searchReleaseGroups(query)]);
+    const [artistSearch, albumSearch] = await Promise.allSettled([musicbrainz.searchArtists(query), musicbrainz.searchReleaseGroups(query)]);
+    signal?.throwIfAborted();
     if (artistSearch.status === 'rejected' && albumSearch.status === 'rejected') throw artistSearch.reason;
     for (const failed of [artistSearch, albumSearch]) {
       if (failed.status === 'rejected') this.log.warn({ err: failed.reason, query }, 'Search lookup failed; showing partial results');
     }
     const wanted = normalize(query);
-    const isExact = (artist: MbArtistMatch) => normalize(artist.name) === wanted;
-    const artists = (artistSearch.status === 'fulfilled' ? artistSearch.value : [])
-      .filter((a) => isExact(a) || a.score >= MIN_ARTIST_SCORE)
-      // Exact name matches first, otherwise MusicBrainz's relevance order.
-      .sort((a, b) => Number(isExact(b)) - Number(isExact(a)));
+    const { artists, isExact } = this.rankArtists(artistSearch.status === 'fulfilled' ? artistSearch.value : [], query);
     const groups = rankGroups(albumSearch.status === 'fulfilled' ? albumSearch.value : [], wanted);
 
     const best = artists[0];
@@ -106,7 +138,7 @@ export class Catalog {
     let topAlbums: { shown: ReleaseSummary[] } | null = null;
     if (best && !albumFirst) {
       topMbid = best.mbid;
-      const discography = await this.discography(best.mbid, best.name).catch((error: unknown) => {
+      const discography = await this.discography(best.mbid, best.name, musicbrainz).catch((error: unknown) => {
         this.log.warn({ err: error }, 'Discography unavailable for search');
         return [] as ReleaseSummary[];
       });
@@ -114,6 +146,10 @@ export class Catalog {
     }
 
     const summaries = await Promise.all(artists.slice(0, 13).map((a) => this.artistSummary(a)));
+    // Most likely the next page to be opened.
+    if (topMbid && !this.library.byMbid(topMbid)) {
+      void this.artistFrom(this.musicbrainz.background, topMbid).catch((error: unknown) => this.log.debug({ err: error }, 'Could not load an artist ahead'));
+    }
     let top: SearchTop | null = null;
     let albums: ReleaseSummary[] = [];
     if (topAlbums) {
@@ -144,10 +180,37 @@ export class Catalog {
         releases: shownReleases(this.libraryDiscography(row)),
       };
     }
-    const [details, groups] = await Promise.all([this.musicbrainz.artist(mbid), this.musicbrainz.releaseGroups(mbid)]);
+    return this.artistFrom(this.musicbrainz, mbid);
+  }
+
+  /** What is known of an artist without their releases: from the search that found them, or else MusicBrainz's first answer. */
+  async quickArtist(mbid: string): Promise<ArtistDetail> {
+    if (this.library.byMbid(mbid)) return this.artist(mbid);
+    const known = async () => {
+      const { name, disambiguation, genres } = await this.musicbrainz.artist(mbid);
+      return { mbid, name, disambiguation, tags: genres };
+    };
+    const artist = this.seen.get(mbid) ?? (await known());
+    return {
+      ...(await this.artistSummary(artist, QUICK_EXTRAS_MS)),
+      overview: null,
+      overviewSource: null,
+      bannerUrl: null,
+      monitored: null,
+      profileId: null,
+      releases: [],
+      partial: true,
+    };
+  }
+
+  private async artistFrom(musicbrainz: MusicBrainzClient, mbid: string): Promise<ArtistDetail> {
+    const artist = musicbrainz.artist(mbid);
+    // Asked for while the releases are on their way.
+    const reading = artist.then((a) => this.info.biography(a.mbid, a.links)).catch(() => null);
+    const [details, groups] = await Promise.all([artist, musicbrainz.releaseGroups(mbid)]);
     const [photo, biography] = await Promise.all([
       within(ARTIST_EXTRAS_MS, this.info.photo(details.mbid, details.name, groups.map((g) => g.title))),
-      within(ARTIST_EXTRAS_MS, this.info.biography(details.mbid, details.links)),
+      within(ARTIST_EXTRAS_MS, reading),
     ]);
     return {
       mbid: details.mbid,
@@ -415,10 +478,10 @@ export class Catalog {
   }
 
   /** An artist's releases, newest first: from the library when they are in it, otherwise from MusicBrainz. */
-  private async discography(artistMbid: string, artistName: string): Promise<ReleaseSummary[]> {
+  private async discography(artistMbid: string, artistName: string, musicbrainz = this.musicbrainz): Promise<ReleaseSummary[]> {
     const row = this.library.byMbid(artistMbid);
     if (row) return this.libraryDiscography(row);
-    return newestFirst(this.fromGroups(await this.musicbrainz.releaseGroups(artistMbid), { mbid: artistMbid, name: artistName }));
+    return newestFirst(this.fromGroups(await musicbrainz.releaseGroups(artistMbid), { mbid: artistMbid, name: artistName }));
   }
 
   private libraryDiscography(artist: MusicArtist): ReleaseSummary[] {
@@ -465,10 +528,10 @@ export class Catalog {
     return status.kind === 'available' && this.isAdding(releaseGroupMbid) ? { kind: 'adding' } : status;
   }
 
-  private async artistSummary(artist: MbArtistMatch): Promise<ArtistSummary> {
+  private async artistSummary(artist: Pick<MbArtistMatch, 'mbid' | 'name' | 'disambiguation' | 'tags'>, waitMs = SEARCH_EXTRAS_MS): Promise<ArtistSummary> {
     const row = this.library.byMbid(artist.mbid);
     if (row) return this.librarySummary(row);
-    const photo = await within(SEARCH_EXTRAS_MS, this.info.photo(artist.mbid, artist.name));
+    const photo = await within(waitMs, this.info.photo(artist.mbid, artist.name));
     return {
       mbid: artist.mbid,
       name: artist.name,

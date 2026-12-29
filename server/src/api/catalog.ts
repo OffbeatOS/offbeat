@@ -8,7 +8,9 @@ import { HttpError, parse } from './errors.js';
 /** Album cover URLs as `ImageUrls.releaseGroupCover` writes them. */
 const COVER_URL = /api\/v1\/images\/album\/([0-9a-f-]{36})/g;
 export const mbidParams = z.object({ mbid: z.string().regex(MBID, 'not a MusicBrainz id') });
-const searchQuery = z.object({ q: z.string().trim().min(2, 'type at least 2 characters').max(100) });
+/** `quick=true` answers with what is known first. A page asks for both at once. */
+const quickQuery = z.object({ quick: z.enum(['true', 'false']).default('false').transform((v) => v === 'true') });
+const searchQuery = quickQuery.extend({ q: z.string().trim().min(2, 'type at least 2 characters').max(100) });
 const addAlbumBody = z.object({
   artistMbid: z.string().regex(MBID, 'not a MusicBrainz id'),
   // Confirms monitoring an unmonitored artist again even though other albums would resume.
@@ -46,13 +48,18 @@ export const catalogRoutes: FastifyPluginAsync = async (app) => {
     return response;
   }
 
-  app.get('/search', async (request): Promise<SearchResponse> => {
-    const { q } = parse(searchQuery, request.query);
-    return warmCovers(await upstream(() => app.catalog.search(q)));
+  app.get('/search', async (request, reply): Promise<SearchResponse> => {
+    const { q, quick } = parse(searchQuery, request.query);
+    // Somebody who types on has no use for what they typed first, and MusicBrainz answers one question a second.
+    const gone = new AbortController();
+    reply.raw.once('close', () => gone.abort());
+    if (quick) return upstream(() => app.catalog.quickSearch(q, gone.signal));
+    return warmCovers(await upstream(() => app.catalog.search(q, gone.signal)));
   });
 
   app.get('/artists/:mbid', async (request): Promise<ArtistDetail> => {
     const { mbid } = parse(mbidParams, request.params);
+    if (parse(quickQuery, request.query).quick) return upstream(() => app.catalog.quickArtist(mbid.toLowerCase()));
     return warmCovers(await upstream(() => app.catalog.artist(mbid.toLowerCase())));
   });
 

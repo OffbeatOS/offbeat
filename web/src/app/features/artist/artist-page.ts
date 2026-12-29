@@ -86,9 +86,18 @@ export class ArtistPage {
     this.loadError.set(null);
     this.filter.set('All');
     this.bannerFailed.set(false);
+    const isCurrent = () => mbid === this.mbid();
+    // What is known already, until the rest is here. A failure is for the other request to tell.
+    void this.api
+      .get<ArtistDetail>(`artists/${mbid}?quick=true`)
+      .then((first) => isCurrent() && !this.artist() && !this.loadError() && this.artist.set(first))
+      .catch(() => undefined);
     try {
-      this.artist.set(await this.api.get<ArtistDetail>(`artists/${mbid}`));
+      const artist = await this.api.get<ArtistDetail>(`artists/${mbid}`);
+      if (isCurrent()) this.artist.set(artist);
     } catch (error) {
+      if (!isCurrent()) return;
+      this.artist.set(null);
       this.loadError.set(
         error instanceof ApiError ? { status: error.status, message: error.message } : { status: 0, message: 'Something went wrong' },
       );

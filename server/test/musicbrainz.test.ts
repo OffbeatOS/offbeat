@@ -43,6 +43,38 @@ describe('MusicBrainz client', () => {
     expect(order).toHaveLength(7);
   });
 
+  it('does not ask what nobody waits for any more, unless somebody else does', async () => {
+    let answer: (() => void) | undefined;
+    const asked = stub(async (_path, call) => {
+      if (call === 1) await new Promise<void>((resolve) => (answer = resolve));
+      return Response.json(artist('x'));
+    });
+    const musicbrainz = client();
+    const gone = new AbortController();
+    const first = musicbrainz.artist('first');
+    const left = musicbrainz.until(gone.signal).artist('left');
+    const shared = [musicbrainz.until(gone.signal).artist('shared'), musicbrainz.artist('shared')];
+    const last = musicbrainz.background.artist('last');
+    const failed = expect(left).rejects.toThrow('Nobody is waiting');
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    gone.abort();
+    answer!();
+    await Promise.all([first, failed, last, ...shared]);
+    expect(asked.map((p) => p.match(/^artist\/(\w+)/)![1])).toEqual(['first', 'shared', 'last']);
+    // Somebody who asks after that gets an answer.
+    await musicbrainz.artist('left');
+    expect(asked).toHaveLength(4);
+  });
+
+  it('keeps asking a busy MusicBrainz while somebody waits', async () => {
+    const busy = stub((_path, call) => (call < 6 ? new Response(null, { status: 503 }) : Response.json(artist('Found'))));
+    expect((await client().artist(MBID)).name).toBe('Found');
+    expect(busy).toHaveLength(6);
+    const later = stub(() => new Response(null, { status: 503 }));
+    await expect(client().background.artist(MBID)).rejects.toThrow('busy');
+    expect(later).toHaveLength(3);
+  });
+
   it('asks again when MusicBrainz is busy, but not for what does not exist', async () => {
     const busy = stub((_path, call) => (call < 3 ? new Response(null, { status: 503 }) : Response.json(artist('Found'))));
     expect((await client().artist(MBID)).name).toBe('Found');

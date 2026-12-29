@@ -10,7 +10,7 @@
     [value]="query()"
     (input)="onInput($event)"
   />
-  @if (state().kind === 'loading') {
+  @if (state().kind === 'loading' || state().kind === 'partial') {
     <span class="searching" role="status">Searching</span>
   }
 </label>
@@ -56,7 +56,7 @@
                     }
                   } @else {
                     @if (can('add-artists')) {
-                      <button class="pill" type="button" [disabled]="addingArtist()" (click)="addTopArtist()">
+                      <button class="pill" type="button" [disabled]="addingArtist() || r.partial" (click)="addTopArtist()">
                         <ob-icon name="plus" [size]="15" [strokeWidth]="2.4" />{{ addingArtist() ? 'Adding' : 'Add Artist' }}
                       </button>
                     }

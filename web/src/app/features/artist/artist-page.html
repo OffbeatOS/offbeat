@@ -30,7 +30,7 @@
             }
           </button>
         } @else if (can('add-artists')) {
-          <button class="primary" type="button" [disabled]="busy()" (click)="addArtist()">
+          <button class="primary" type="button" [disabled]="busy() || a.partial" (click)="addArtist()">
             <ob-icon name="plus" [size]="16" [strokeWidth]="2.4" />{{ busy() ? 'Adding' : 'Add Artist' }}
           </button>
         }
@@ -67,7 +67,13 @@
           </div>
         }
       </div>
-      @if (releases().length) {
+      @if (a.partial) {
+        <div class="grid skeleton" aria-busy="true" aria-label="Loading releases">
+          @for (i of [1, 2, 3, 4, 5, 6]; track i) {
+            <span class="ghost"></span>
+          }
+        </div>
+      } @else if (releases().length) {
         <div class="grid">
           @for (release of releases(); track release.mbid) {
             <ob-album-card [release]="release" (added)="onAlbumAdded()" />

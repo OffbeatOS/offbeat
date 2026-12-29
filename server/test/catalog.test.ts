@@ -133,6 +133,27 @@ describe('search', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json().message).toMatch(/MusicBrainz/);
   });
+
+  it('has a quick answer with the artists, and loads the top one ahead', async () => {
+    const { app, call } = await setup();
+    const quick = (await call('GET', '/search?q=boards%20of%20canada&quick=true')).json<SearchResponse>();
+    expect(quick).toMatchObject({ partial: true, albums: [], top: { kind: 'artist', artist: { mbid: BOC.mbid, name: BOC.name } } });
+    const page = (await call('GET', `/artists/${BOC.mbid}?quick=true`)).json<ArtistDetail>();
+    expect(page).toMatchObject({ partial: true, name: BOC.name, releases: [] });
+
+    const ahead = vi.spyOn(app.musicbrainz, 'artist');
+    const all = (await call('GET', '/search?q=boards%20of%20canada')).json<SearchResponse>();
+    expect(all.partial).toBeUndefined();
+    expect(all.albums.length).toBeGreaterThan(0);
+    expect(ahead).toHaveBeenCalledWith(BOC.mbid);
+  });
+
+  it('has a quick answer for an artist no search found', async () => {
+    const { call } = await setup();
+    const page = (await call('GET', `/artists/${BOC.mbid}?quick=true`)).json<ArtistDetail>();
+    expect(page).toMatchObject({ partial: true, name: BOC.name });
+    expect((await call('GET', `/artists/${BOC.mbid}`)).json<ArtistDetail>().releases.length).toBeGreaterThan(0);
+  });
 });
 
 describe('adding an artist', () => {
