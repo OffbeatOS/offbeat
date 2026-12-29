@@ -1,6 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import type { ActivityItem } from '@offbeat/shared';
+import type { ActivityHistory, ActivityItem, HistoryEvent, HistoryItem } from '@offbeat/shared';
 import { ApiError } from '../../core/api';
 import { ActivityStore } from '../../core/activity-store';
 import { STATE_LABEL, percent, stateTone } from '../../shared/catalog/activity-labels';
@@ -10,10 +10,22 @@ import { timeAgo } from '../../shared/format';
 import { Icon } from '../../shared/icon/icon';
 import { Session } from '../../core/session';
 
-type Filter = 'all' | 'progress' | 'failed' | 'completed';
+type Filter = 'all' | 'progress' | 'failed' | 'history';
+
+/** How much further back Show More goes, and the most the server gives. */
+const HISTORY_STEP = 50;
+const HISTORY_MOST = 500;
+
+const EVENT_LABEL: Record<HistoryEvent, string> = {
+  imported: 'Imported to library',
+  upgraded: 'Upgraded in library',
+  'not-found': 'Nothing downloaded',
+  failed: 'Download failed',
+  cancelled: 'Cancelled',
+};
 
 /**
- * Activity mockup: what needs attention, what is moving, and what finished.
+ * Activity mockup: what needs attention, what is moving, and what happened.
  * Live over the shared event stream, so it updates without refreshing.
  */
 @Component({
@@ -34,7 +46,7 @@ export class ActivityPage {
     { id: 'all', label: 'All' },
     { id: 'progress', label: 'In Progress' },
     { id: 'failed', label: 'Failed' },
-    { id: 'completed', label: 'Completed' },
+    { id: 'history', label: 'History' },
   ];
   protected readonly filter = signal<Filter>('all');
   protected readonly busy = signal<string | null>(null);
@@ -54,18 +66,59 @@ export class ActivityPage {
     return {
       attention: filter === 'all' || filter === 'failed',
       progress: filter === 'all' || filter === 'progress',
-      completed: filter === 'all' || filter === 'completed',
+      history: filter === 'all' || filter === 'history',
     };
   });
   protected readonly empty = computed(() => {
-    const { attention, inProgress, completed } = this.snapshot();
+    const { attention, inProgress, history } = this.snapshot();
     const show = this.show();
     return (
       (!show.attention || attention.length === 0) &&
       (!show.progress || inProgress.length === 0) &&
-      (!show.completed || completed.length === 0)
+      (!show.history || history.length === 0)
     );
   });
+
+  /** Set once somebody asked for more history than the snapshot has. */
+  private readonly further = signal<ActivityHistory | null>(null);
+  protected readonly loadingMore = signal(false);
+  protected readonly moreError = signal('');
+  protected readonly history = computed(() => this.further()?.items ?? this.snapshot().history);
+  /** The snapshot does not say whether there is more, so a full one offers to look. */
+  protected readonly canShowMore = computed(() => {
+    const further = this.further();
+    return further ? further.more && further.items.length < HISTORY_MOST : this.snapshot().history.length >= 30;
+  });
+  private readonly latest = computed(() => this.snapshot().history[0]?.id);
+
+  constructor() {
+    // Something new happened: what was loaded by hand is read again, just as far back.
+    effect(() => {
+      this.latest();
+      const shown = untracked(this.further)?.items.length;
+      if (shown) void this.loadHistory(shown);
+    });
+  }
+
+  protected async showMore() {
+    this.loadingMore.set(true);
+    await this.loadHistory(Math.min(HISTORY_MOST, this.history().length + HISTORY_STEP));
+    this.loadingMore.set(false);
+  }
+
+  private async loadHistory(limit: number) {
+    try {
+      this.further.set(await this.store.history(limit));
+      this.moreError.set('');
+    } catch (error) {
+      this.moreError.set(error instanceof ApiError ? error.message : 'Could not load more');
+    }
+  }
+
+  protected readonly eventLabel = EVENT_LABEL;
+  protected isIn(item: HistoryItem): boolean {
+    return item.event === 'imported' || item.event === 'upgraded';
+  }
 
   protected readonly label = STATE_LABEL;
   protected readonly tone = stateTone;

@@ -67,7 +67,7 @@ describe('downloading a torrent', () => {
     Object.assign(torrent(), { progress: 1, state: 'moving' });
     expect((await poll()).inProgress).toMatchObject([{ state: 'downloading', detail: 'Checking or moving the files in qBittorrent', canCancel: false }]);
     const folder = done();
-    expect((await poll()).completed).toHaveLength(1);
+    expect((await poll()).history).toHaveLength(1);
     expect(fake.imports).toMatchObject([{ path: `${folder.replaceAll('\\', '/')}/${RELEASE}`, shared: true }]);
     expect(row()).toMatchObject({ status: 'imported', clearedAt: null });
     expect(qbit.state.removed).toEqual([]);

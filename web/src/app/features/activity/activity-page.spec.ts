@@ -47,8 +47,9 @@ const SNAPSHOT: ActivitySnapshot = {
     }),
   ],
   inProgress: [item({}), item({ id: 'search:9', state: 'searching', albumTitle: "Tomorrow's Harvest", progress: null, detail: 'Checking indexers', canCancel: false })],
-  completed: [
-    { id: 'history:1', albumMbid: null, albumTitle: 'Untrue', artistMbid: null, artistName: 'Burial', coverUrl: null, date: new Date().toISOString(), source: 'requested by sam' },
+  history: [
+    { id: 'history:2', event: 'not-found', detail: 'Found only in MP3 320, which you do not accept.', albumMbid: '11111111-0000-4000-8000-000000000003', albumTitle: 'Truant', artistMbid: null, artistName: 'Burial', coverUrl: null, date: new Date().toISOString(), source: 'Wanted' },
+    { id: 'history:1', event: 'imported', detail: null, albumMbid: null, albumTitle: 'Untrue', artistMbid: null, artistName: 'Burial', coverUrl: null, date: new Date().toISOString(), source: 'requested by sam' },
   ],
   updatedAt: new Date().toISOString(),
   error: null,
@@ -79,7 +80,7 @@ describe('ActivityPage', () => {
 
   it('shows what needs attention, what is moving, and what finished', async () => {
     const el = await render(ActivityPage);
-    expect([...el.querySelectorAll('h2')].map((h) => h.textContent?.trim())).toEqual(['Needs Attention', 'In Progress', 'Completed']);
+    expect([...el.querySelectorAll('h2')].map((h) => h.textContent?.trim())).toEqual(['Needs Attention', 'In Progress', 'History']);
 
     const card = el.querySelector('.card')!;
     expect(card.querySelector('.state')?.textContent).toContain('Import blocked');
@@ -90,7 +91,31 @@ describe('ActivityPage', () => {
     const rows = [...el.querySelectorAll('.rows')[0]!.querySelectorAll('.row')];
     expect(rows.map((r) => r.querySelector('.state')?.textContent?.trim())).toEqual(['Downloading', 'Searching']);
     expect(rows[0]?.querySelector('.sub')?.textContent).toBe('Burial, requested by sam');
-    expect(el.querySelector('.imported')?.textContent).toContain('Imported to library');
+    const events = [...el.querySelectorAll('.outcome')].map((o) => o.textContent!.replace(/\s+/g, ' ').trim());
+    expect(events).toEqual(['Nothing downloaded Found only in MP3 320, which you do not accept.', 'Imported to library']);
+    const find = [...el.querySelectorAll<HTMLAnchorElement>('.row a.outline')];
+    expect(find.map((a) => a.getAttribute('href'))).toEqual(['/album/11111111-0000-4000-8000-000000000003?find=true']);
+    expect(el.querySelector('.more')).toBeNull();
+  });
+
+  it('goes further back when asked, and reads that again when something new happens', async () => {
+    const many = (n: number, from = 0) => Array.from({ length: n }, (_, i) => ({ ...SNAPSHOT.history[1]!, id: `history:${1000 - from - i}` }));
+    const el = await render(ActivityPage, { ...SNAPSHOT, history: many(30) });
+    const http = TestBed.inject(HttpTestingController);
+    const settle = async () => {
+      await new Promise((resolve) => setTimeout(resolve));
+      TestBed.tick();
+    };
+    el.querySelector<HTMLButtonElement>('.more')!.click();
+    http.expectOne('api/v1/activity/history?limit=80').flush({ items: many(45), more: false });
+    await settle();
+    expect(el.querySelectorAll('.outcome')).toHaveLength(45);
+    expect(el.querySelector('.more')).toBeNull();
+    TestBed.inject(ActivityStore).snapshot.set({ ...SNAPSHOT, history: many(30, -1) });
+    TestBed.tick();
+    http.expectOne('api/v1/activity/history?limit=45').flush({ items: many(45, -1), more: true });
+    await settle();
+    expect(el.querySelector('.more')).not.toBeNull();
   });
 
   it('imports a blocked download anyway, and shows why when that fails', async () => {
@@ -119,6 +144,7 @@ describe('ActivityPage', () => {
     TestBed.resetTestingModule();
     const member = await render(ActivityPage, SNAPSHOT, { ...MEMBER, permissions: ['add-albums'] });
     expect(labels(member)).toEqual(['Retry']);
+    expect(member.querySelector('.row a.outline')).toBeNull();
   });
 
   it('offers a Member without permissions neither Retry nor Cancel', async () => {

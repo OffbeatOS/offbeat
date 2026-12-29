@@ -1,5 +1,6 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { OverlayContainer } from '@angular/cdk/overlay';
 import { TestBed } from '@angular/core/testing';
 import type { AlbumReleases, FoundRelease } from '@offbeat/shared';
 import { provideRouter } from '@angular/router';
@@ -30,19 +31,41 @@ async function render() {
     fixture.detectChanges();
   };
   await settle();
-  const el = fixture.nativeElement as HTMLElement;
+  // Windows are not inside the page that opens them.
+  const el = TestBed.inject(OverlayContainer).getContainerElement();
+  const dialog = () => document.querySelector<HTMLElement>('[role=dialog]');
+  const open = async () => {
+    fixture.componentInstance.open();
+    await settle();
+  };
   const press = async (label: string) => {
     [...el.querySelectorAll('button')].find((b) => b.textContent?.includes(label))!.click();
     await settle();
   };
-  return { fixture, el, settle, press, http: TestBed.inject(HttpTestingController) };
+  return { fixture, el, dialog, open, settle, press, http: TestBed.inject(HttpTestingController) };
 }
 
 describe('AlbumReleasesPanel', () => {
-  it('searches only when asked, and keeps what did not match behind a toggle with the reason', async () => {
-    const { el, settle, press, http } = await render();
+  it('opens over the page, closes with Escape, and does not search again when it is opened again', async () => {
+    const { dialog, open, settle, press, http } = await render();
+    expect(dialog()).toBeNull();
+    await open();
+    expect(dialog()?.textContent).toContain('Find Releases');
+    http.expectOne('api/v1/albums/one/releases').flush({ queries: [], canDownload: true, downloadable: [], releases: [] } satisfies AlbumReleases);
+    await settle();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(dialog()).toBeNull();
+    await open();
+    expect(dialog()?.textContent).toContain('Find Releases');
     http.expectNone('api/v1/albums/one/releases');
-    await press('Find Releases');
+    await press('Search Again');
+    http.expectOne('api/v1/albums/one/releases');
+  });
+
+  it('searches only when asked, and keeps what did not match behind a toggle with the reason', async () => {
+    const { el, open, settle, press, http } = await render();
+    http.expectNone('api/v1/albums/one/releases');
+    await open();
     const body: AlbumReleases = {
       queries: ['burial untrue'],
       canDownload: false,
@@ -59,8 +82,8 @@ describe('AlbumReleasesPanel', () => {
   });
 
   it('downloads the chosen release, and shows a refusal on its row', async () => {
-    const { el, settle, press, http } = await render();
-    await press('Find Releases');
+    const { el, open, settle, press, http } = await render();
+    await open();
     http.expectOne('api/v1/albums/one/releases').flush({
       queries: [],
       canDownload: true,
@@ -84,8 +107,8 @@ describe('AlbumReleasesPanel', () => {
   });
 
   it('shows where a score comes from, and what keeps a release from being picked', async () => {
-    const { el, settle, press, http } = await render();
-    await press('Find Releases');
+    const { el, open, settle, http } = await render();
+    await open();
     http.expectOne('api/v1/albums/one/releases').flush({
       queries: [],
       canDownload: true,
@@ -107,8 +130,8 @@ describe('AlbumReleasesPanel', () => {
   });
 
   it('says why a search failed, and forgets the last album when the page changes', async () => {
-    const { el, fixture, settle, press, http } = await render();
-    await press('Find Releases');
+    const { el, fixture, open, settle, http } = await render();
+    await open();
     http
       .expectOne('api/v1/albums/one/releases')
       .flush({ error: 'Conflict', message: 'Connect Prowlarr in Settings, Integrations first' }, { status: 409, statusText: 'Conflict' });

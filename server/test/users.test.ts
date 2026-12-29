@@ -68,6 +68,7 @@ const MBID = '00000000-0000-4000-8000-000000000001';
  */
 const ANY_SIGNED_IN = new Set([
   'GET /activity',
+  'GET /activity/history',
   'GET /events',
   'GET /search',
   'GET /artists/:mbid',

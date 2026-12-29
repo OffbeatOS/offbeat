@@ -74,6 +74,9 @@
             </button>
           }
         }
+        @if (isAdmin()) {
+          <button class="secondary" type="button" title="See what your indexers have, and choose one yourself" (click)="findReleases()">Find Releases</button>
+        }
       </div>
       @if (confirmAdd(); as message) {
         <div class="confirm" role="alert">
@@ -150,7 +153,7 @@
   }
 
   @if (isAdmin()) {
-    <ob-album-releases [mbid]="a.mbid" />
+    <ob-album-releases [mbid]="a.mbid" [name]="a.title + ', ' + a.artistName" />
   }
 
   @if (a.more.length) {

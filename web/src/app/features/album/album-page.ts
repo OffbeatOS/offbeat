@@ -1,6 +1,6 @@
 import { CdkMenu, CdkMenuItem, CdkMenuTrigger } from '@angular/cdk/menu';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
 import type { AddAlbumRequest, AddResult, AlbumDetail, Track, UpdateAlbumRequest } from '@offbeat/shared';
 import { ActivityStore } from '../../core/activity-store';
 import { Api, ApiError } from '../../core/api';
@@ -44,6 +44,11 @@ export class AlbumPage {
   private readonly session = inject(Session);
   protected readonly isAdmin = computed(() => this.session.user()?.role === 'admin');
   readonly mbid = input.required<string>();
+  /** `?find=true`: straight to choosing a release (from Activity). */
+  readonly find = input<string>();
+  private readonly router = inject(Router);
+  private readonly releases = viewChild(AlbumReleasesPanel);
+
   protected readonly player = inject(Player);
 
   protected readonly album = signal<AlbumDetail | null>(null);
@@ -177,6 +182,13 @@ export class AlbumPage {
       }
       this.wasActive = active;
     });
+    effect(() => {
+      const panel = this.releases();
+      if (!panel || this.find() !== 'true') return;
+      untracked(() => panel.open());
+      // Once: going back or reloading should not open it again.
+      void this.router.navigate([], { queryParams: { find: null }, queryParamsHandling: 'merge', replaceUrl: true });
+    });
     // A background add finished: reload to show the album as the library now has it.
     effect(() => {
       const album = this.album();
@@ -234,6 +246,11 @@ export class AlbumPage {
       if (error instanceof ApiError && error.status === 409) this.confirmAdd.set(error.message);
       else this.actionError.set(error instanceof ApiError ? error.message : 'Could not add this album');
     }
+  }
+
+  /** Lets an admin choose a release, instead of Search Missing choosing one. */
+  protected findReleases() {
+    this.releases()?.open();
   }
 
   protected toggleMonitored() {

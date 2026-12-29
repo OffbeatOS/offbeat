@@ -75,7 +75,7 @@ describe('a torrent, the whole way', () => {
     const before = look();
     const after = await poll();
     expect(after.attention).toEqual([]);
-    expect(after.completed).toMatchObject([{ albumTitle: 'Geogaddi' }]);
+    expect(after.history).toMatchObject([{ albumTitle: 'Geogaddi' }]);
     expect(db.select().from(downloads).get()).toMatchObject({ status: 'imported', protocol: 'torrent', jobId: torrent.hash, clearedAt: null });
 
     // Still there, still in the client, and not one byte or name of it changed.

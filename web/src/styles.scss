@@ -200,6 +200,11 @@ p {
   }
 }
 
+// Behind a window (ob-modal), which lives outside the page's own styles.
+.ob-modal-backdrop {
+  background: rgba(0, 0, 0, 0.65);
+}
+
 // An album card with a play button over its art (ob-play-release): the button sits
 // beside the card's link, since a button cannot go inside a link.
 .has-play {

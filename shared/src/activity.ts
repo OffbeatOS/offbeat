@@ -51,15 +51,27 @@ export interface ActivityItem {
   canDeleteFiles?: boolean;
 }
 
-/** An album that was imported into the library. */
-export interface CompletedItem {
+/**
+ * How something ended.
+ * - `imported`, `upgraded`: its files are in the library
+ * - `not-found`: a search downloaded nothing
+ * - `failed`: the download failed
+ * - `cancelled`: somebody stopped or dismissed it, or it was removed in the download client
+ */
+export type HistoryEvent = 'imported' | 'upgraded' | 'not-found' | 'failed' | 'cancelled';
+
+/** Something that happened, and stays listed. */
+export interface HistoryItem {
   id: string;
+  event: HistoryEvent;
+  /** More about it in plain words, such as why a search downloaded nothing. */
+  detail: string | null;
   albumMbid: string | null;
   albumTitle: string;
   artistMbid: string | null;
   artistName: string;
   coverUrl: string | null;
-  /** ISO timestamp of the import. */
+  /** ISO timestamp. */
   date: string;
   source: string;
 }
@@ -68,11 +80,19 @@ export interface CompletedItem {
 export interface ActivitySnapshot {
   attention: ActivityItem[];
   inProgress: ActivityItem[];
-  completed: CompletedItem[];
+  /** The latest of what happened, newest first. `GET /activity/history` has more. */
+  history: HistoryItem[];
   /** ISO timestamp of the last successful poll. */
   updatedAt: string | null;
   /** Set when the indexers or the download client could not be reached last time. */
   error: string | null;
+}
+
+/** `GET /activity/history`, newest first. */
+export interface ActivityHistory {
+  items: HistoryItem[];
+  /** Whether there is more than was asked for. */
+  more: boolean;
 }
 
 /** Sent over `GET /events` as the `add-result` event when a background album add finishes. */

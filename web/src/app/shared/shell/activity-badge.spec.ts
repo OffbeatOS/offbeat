@@ -26,7 +26,7 @@ describe('download activity on the navigation', () => {
     TestBed.inject(ActivityStore).snapshot.set({
       attention: [],
       inProgress: Array.from({ length: count }, (_, i) => downloading(i)),
-      completed: [],
+      history: [],
       updatedAt: null,
       error: null,
     });

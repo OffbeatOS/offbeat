@@ -1,4 +1,4 @@
-import type { ActivitySnapshot } from '@offbeat/shared';
+import type { ActivityHistory, ActivitySnapshot } from '@offbeat/shared';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forMembers } from '../src/api/activity.js';
@@ -6,7 +6,7 @@ import { formatTimeLeft } from '../src/activity/mapping.js';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
 import { downloads, musicHistory, requests, sessions } from '../src/db/schema.js';
-import { BOC, GEOGADDI, acquisitionApp } from './acquisition-setup.js';
+import { BOC, GEOGADDI, acquisitionApp, offer } from './acquisition-setup.js';
 import { seedAlbum } from './fake-music.js';
 import { tmpImageDir } from './helpers.js';
 
@@ -34,12 +34,13 @@ async function setup(activity: NonNullable<Parameters<typeof acquisitionApp>[1]>
 describe('what members see of Activity', () => {
   it('leaves out folders of the server and addresses of other services', () => {
     const item = { id: 'download:1', reason: 'Offbeat cannot find /downloads/x, where it was finished.', messages: ['/downloads/x: no access', 'C:\\music is full', 'AC/DC has 3 tracks too few'] };
-    const { error, attention } = forMembers({
+    const { error, attention, history } = forMembers({
       attention: [item, { ...item, reason: 'Downloaded, but 3 tracks are missing.' }],
-      inProgress: [], completed: [], updatedAt: null, error: 'Could not connect to SABnzbd at 10.0.0.5:8080',
+      inProgress: [], history: [{ id: 'history:1', detail: 'No access to /downloads/x' }, { id: 'history:2', detail: 'Nothing found.' }], updatedAt: null, error: 'Could not connect to SABnzbd at 10.0.0.5:8080',
     } as unknown as ActivitySnapshot);
     expect(error).not.toContain('10.0.0.5');
     expect(attention.map((i) => i.reason)).toEqual(['Something went wrong. An admin can see more here.', 'Downloaded, but 3 tracks are missing.']);
+    expect(history.map((h) => h.detail)).toEqual([null, 'Nothing found.']);
     expect(attention[0]!.messages).toEqual(['AC/DC has 3 tracks too few']);
   });
 });
@@ -60,18 +61,54 @@ describe('activity snapshot', () => {
     expect(formatTimeLeft('00:00:20')).toBe('less than a minute left');
   });
 
-  it('lists recent imports as completed, newest first', async () => {
-    const { db, poll } = await setup();
+  it('lists what happened, newest first, however far back somebody looks', async () => {
+    const { db, poll, call } = await setup();
     const add = (event: 'imported' | 'upgraded' | 'grabbed' | 'failed', albumTitle: string, at: string) =>
       db.insert(musicHistory).values({ event, albumMbid: GEOGADDI, albumTitle, artistMbid: BOC.mbid, artistName: BOC.name, at: new Date(at) }).run();
     add('imported', 'Older', '2026-09-26T05:44:35Z');
     add('upgraded', 'Newer', '2026-09-27T05:44:35Z');
     add('grabbed', 'No', '2026-09-28T05:44:35Z');
-    add('failed', 'No', '2026-09-28T05:44:35Z');
-    expect((await poll()).completed).toMatchObject([
-      { albumTitle: 'Newer', date: '2026-09-27T05:44:35.000Z', source: 'Found by Offbeat' },
-      { albumTitle: 'Older' },
+    add('failed', 'Failed', '2026-09-28T05:44:35Z');
+    expect((await poll()).history).toMatchObject([
+      { albumTitle: 'Failed', event: 'failed' },
+      { albumTitle: 'Newer', event: 'upgraded', date: '2026-09-27T05:44:35.000Z', source: 'Found by Offbeat' },
+      { albumTitle: 'Older', event: 'imported' },
     ]);
+    const page = async (limit: number) => (await call('GET', `/activity/history?limit=${limit}`)).json<ActivityHistory>();
+    expect(await page(2)).toMatchObject({ items: [{ albumTitle: 'Failed' }, { albumTitle: 'Newer' }], more: true });
+    expect(await page(3)).toMatchObject({ more: false });
+    expect((await call('GET', '/activity/history?limit=0')).statusCode).toBe(400);
+  });
+});
+
+describe('the history', () => {
+  it('keeps a search that found nothing, once for each time in a row', async () => {
+    const { app, db, poll, prowlarr } = await setup();
+    const { id } = seedAlbum(db, GEOGADDI);
+    const search = async (found: string[]) => {
+      prowlarr.state.results = () => found.map((title) => offer(title));
+      app.acquisition.search([id]);
+      await app.acquisition.idle();
+      return (await poll()).history;
+    };
+    expect(await search([])).toMatchObject([{ event: 'not-found', albumTitle: 'Geogaddi', albumMbid: GEOGADDI, artistName: BOC.name, detail: 'Nothing found.', source: 'Wanted' }]);
+    expect(await search(['Boards of Canada - Geogaddi (2002) MP3 128kbps'])).toMatchObject([{ event: 'not-found', detail: 'Found only in Lossy, which you do not accept.' }]);
+    await search(['Boards of Canada - Geogaddi (2002) FLAC']);
+    const active = app.activity.current().inProgress[0]!;
+    await app.activity.cancel(active.id);
+    expect((await poll()).history.map((h) => h.event)).toEqual(['cancelled', 'not-found']);
+    expect((await search([])).map((h) => h.event)).toEqual(['not-found', 'cancelled', 'not-found']);
+  });
+
+  it('lists a failure once it no longer needs attention', async () => {
+    const { app, start, fail, poll } = await setup();
+    await start();
+    fail();
+    const { attention, history } = await poll();
+    expect(attention).toHaveLength(1);
+    expect(history).toEqual([]);
+    await app.activity.cancel(attention[0]!.id);
+    expect(await poll()).toMatchObject({ attention: [], history: [{ event: 'failed', detail: 'Aborted, cannot be completed' }] });
   });
 });
 

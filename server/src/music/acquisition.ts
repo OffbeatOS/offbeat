@@ -1,10 +1,10 @@
 import type { FoundRelease, SearchBacklog } from '@offbeat/shared';
-import { and, count, eq, gt, inArray, max } from 'drizzle-orm';
+import { and, count, desc, eq, gt, inArray, max } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import { HttpError } from '../api/errors.js';
 import type { Db } from '../db/index.js';
-import { downloads as downloadRows, musicAlbums, musicArtists, releaseBlocklist } from '../db/schema.js';
+import { downloads as downloadRows, musicAlbums, musicArtists, musicHistory, releaseBlocklist } from '../db/schema.js';
 import type { Download, Downloads } from '../downloads/downloads.js';
 import type { Finder } from '../finder/finder.js';
 import { loadReleaseOptions } from '../finder/options.js';
@@ -531,8 +531,35 @@ export class AlbumSearches implements Acquisition {
     this.db.update(musicAlbums).set({ searchedAt: at }).where(eq(musicAlbums.id, id)).run();
   }
 
+  /** What a search came to: on the album, and in the history when it downloaded nothing. */
   private note(id: number, searchNote: string | null) {
     this.db.update(musicAlbums).set({ searchNote }).where(eq(musicAlbums.id, id)).run();
+    if (searchNote) this.remember(id, searchNote);
+  }
+
+  /**
+   * The schedule can look for the same album for months, so a search that finds nothing takes
+   * the place of the one before it, unless something else happened to the album in between.
+   */
+  private remember(id: number, detail: string) {
+    const album = this.db
+      .select({ albumMbid: musicAlbums.mbid, albumTitle: musicAlbums.title, artistMbid: musicArtists.mbid, artistName: musicArtists.name })
+      .from(musicAlbums)
+      .innerJoin(musicArtists, eq(musicAlbums.artistId, musicArtists.id))
+      .where(eq(musicAlbums.id, id))
+      .get();
+    if (!album) return;
+    this.db.transaction((tx) => {
+      const last = tx
+        .select({ id: musicHistory.id, event: musicHistory.event })
+        .from(musicHistory)
+        .where(eq(musicHistory.albumMbid, album.albumMbid))
+        .orderBy(desc(musicHistory.id))
+        .limit(1)
+        .get();
+      if (last?.event === 'not-found') tx.delete(musicHistory).where(eq(musicHistory.id, last.id)).run();
+      tx.insert(musicHistory).values({ ...album, event: 'not-found', detail }).run();
+    });
   }
 
   private pause(ms: number): Promise<void> {
