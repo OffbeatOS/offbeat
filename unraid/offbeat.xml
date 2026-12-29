@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>offbeat</Name>
-  <Repository>ghcr.io/offbeatos/offbeat:0.5.0-beta.2</Repository>
+  <Repository>ghcr.io/offbeatos/offbeat:0.5.0-beta.3</Repository>
   <Registry>https://github.com/OffbeatOS/offbeat/pkgs/container/offbeat</Registry>
   <Network>bridge</Network>
   <Shell>sh</Shell>
