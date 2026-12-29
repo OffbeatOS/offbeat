@@ -34,7 +34,7 @@ describe('downloading a release', () => {
     Object.assign(job, { status: 'Completed', storage: tmpdir() });
     const done = await poll();
     expect(done.inProgress).toEqual([]);
-    expect(done.completed).toMatchObject([{ albumTitle: 'Geogaddi', source: 'requested by sam' }]);
+    expect(done.history).toMatchObject([{ albumTitle: 'Geogaddi', source: 'requested by sam' }]);
     // The album was not in the library; importing added it.
     expect(fake.imports).toEqual([{ path: tmpdir(), title: 'Boards of Canada - Geogaddi (2002) FLAC', albumMbid: GEOGADDI, quality: 'lossless', force: false, pathMap: null }]);
     expect(db.select().from(musicAlbums).get()).toMatchObject({ mbid: GEOGADDI, monitored: false });
@@ -145,7 +145,7 @@ describe('importing', () => {
     const after = await poll();
     expect(fake.imports[1]).toMatchObject({ force: true });
     expect(after.attention).toEqual([]);
-    expect(after.completed).toHaveLength(1);
+    expect(after.history).toHaveLength(1);
     expect(db.select().from(musicHistory).all().map((h) => h.event)).toEqual(['grabbed', 'upgraded']);
     expect((await call('POST', `/activity/${blocked.id}/import`)).statusCode).toBe(404);
   });

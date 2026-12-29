@@ -1,10 +1,10 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import type { ActivityItem, ActivitySnapshot, AddResult, RemoveActivityRequest } from '@offbeat/shared';
+import type { ActivityHistory, ActivityItem, ActivitySnapshot, AddResult, RemoveActivityRequest } from '@offbeat/shared';
 import { Api } from './api';
 import { Session } from './session';
 
-const EMPTY: ActivitySnapshot = { attention: [], inProgress: [], completed: [], updatedAt: null, error: null };
+const EMPTY: ActivitySnapshot = { attention: [], inProgress: [], history: [], updatedAt: null, error: null };
 const RECONNECT_MS = 5000;
 
 /**
@@ -71,6 +71,11 @@ export class ActivityStore {
   /** Stops a download, or dismisses one that needed attention. `deleteFiles` takes what it downloaded along. */
   async cancel(id: string, body: RemoveActivityRequest = {}): Promise<void> {
     await this.api.delete(`activity/${encodeURIComponent(id)}`, body);
+  }
+
+  /** What happened, further back than the snapshot goes. */
+  history(limit: number): Promise<ActivityHistory> {
+    return this.api.get<ActivityHistory>(`activity/history?limit=${limit}`);
   }
 
   private open() {

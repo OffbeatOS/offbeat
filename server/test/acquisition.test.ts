@@ -177,7 +177,7 @@ describe('the schedule', () => {
     app.acquisition.search([album.id]);
     await app.acquisition.idle();
     finish();
-    expect((await poll()).completed).toHaveLength(1); // and two tracks are still missing
+    expect((await poll()).history).toHaveLength(1); // and two tracks are still missing
     app.acquisition.search([album.id]);
     await app.acquisition.idle();
     expect(db.select().from(downloads).all()).toHaveLength(1);

@@ -371,7 +371,7 @@ export const musicHistory = sqliteTable(
   'music_history',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
-    event: text('event', { enum: ['grabbed', 'imported', 'upgraded', 'failed'] }).notNull(),
+    event: text('event', { enum: ['grabbed', 'imported', 'upgraded', 'failed', 'not-found', 'cancelled'] }).notNull(),
     albumMbid: text('album_mbid').notNull(),
     albumTitle: text('album_title').notNull(),
     artistMbid: text('artist_mbid').notNull(),

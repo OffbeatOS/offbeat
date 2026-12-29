@@ -325,14 +325,37 @@ section {
   font-weight: 600;
 }
 
-.imported {
-  flex-grow: 1;
+.outcome {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+
+  .reason-why {
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-3);
+    overflow-wrap: anywhere;
+  }
+}
+
+.event {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
   font-weight: 500;
   color: var(--text-2);
+
+  &.failed {
+    color: var(--status-failed);
+  }
+}
+
+.more {
+  align-self: center;
+  margin-top: 14px;
 }
 
 .when {
@@ -417,6 +440,27 @@ section {
 
   .spacer {
     display: none;
+  }
+
+  // The album beside its cover, and what happened below, with the time at the end.
+  .row:has(.outcome) {
+    .who {
+      flex: 1;
+      width: auto;
+    }
+
+    .when {
+      order: 1;
+    }
+
+    .outcome {
+      order: 2;
+      flex: 1 1 60%;
+    }
+
+    .outline {
+      order: 3;
+    }
   }
 }
 

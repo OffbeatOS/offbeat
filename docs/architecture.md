@@ -191,7 +191,7 @@ Removing, renaming, importing by hand, and recycling all go through `music/chang
 - **Never silent.** A search that downloads nothing leaves the reason on the album (`music_albums.search_note`, written by `music/search-note.ts`), judged by the releases that came closest: "Found only in MP3 320, which you do not accept." The album page and Wanted show it. Asking for a search that would do nothing (not out yet, already downloading, nothing connected) answers 409 with the reason.
 - **Upgrades.** An album below the upgrade limit is searched for something better, and an import then replaces its files.
 - **Failures.** A failed release goes on a blocklist so it is never picked again, and an automatic download is followed by another search.
-- Every grab, import, upgrade, and failure is a row in `music_history`, which Activity and notifications read.
+- Every grab, import, upgrade, failure, and cancelled download, and every search that downloads nothing, is a row in `music_history`, which Activity reads. The schedule can look for one album for months, so a search that finds nothing replaces the row of the one before it, unless something else happened to that album in between.
 
 ## Activity
 
@@ -199,6 +199,7 @@ One server-side poller follows downloads and pushes a snapshot to every open tab
 
 - **States.** Adding, searching, queued, downloading, unpacking, importing, paused, import blocked, failed. Import blocked and failed go under Needs Attention with a plain-English reason, and the details behind a toggle.
 - **Actions.** Retry looks for another release. Import Anyway (admins) imports a blocked download despite a poor match. Cancel and Dismiss need the delete permission. Dismissing a blocked download leaves its files alone, unless the box to delete them is ticked: then they go from the downloads folder to the recycle folder, and the job leaves its client's history (`downloads/discard.ts`). That is refused when the folder may hold more than this download.
+- **History.** What happened stays listed, newest first, with the reason when nothing was downloaded. A failed download moves there once it no longer needs attention. The snapshot carries the latest 30; `GET /activity/history?limit=` goes further back. Admins get Find Releases on a search that found nothing.
 - **Adds are non-blocking.** `POST /albums/:mbid` answers 202 at once; the add runs in the background and reports back as an `add-result` event. A failed add shows under Needs Attention with Retry.
 - **Attribution.** Items added through Offbeat say who asked for them (from `requests`).
 - When an item leaves Activity, pages showing that album ask for its status again.
@@ -206,7 +207,7 @@ One server-side poller follows downloads and pushes a snapshot to every open tab
 
 ## Finding releases
 
-`GET /albums/:mbid/releases` (`server/src/finder`) looks for an album across Prowlarr and the indexers added in Offbeat, all at once. Automatic searches use the same search and matching; looking from the album page downloads nothing.
+`GET /albums/:mbid/releases` (`server/src/finder`) looks for an album across Prowlarr and the indexers added in Offbeat, all at once. Automatic searches use the same search and matching; looking from the album page (Find Releases, admins) opens a window (`shared/modal`) with every release, and downloads nothing until one is chosen.
 
 - **Searches.** Up to five spellings, plain ones first: without accents and punctuation, without parentheses or a subtitle, as written, then under the artist's other names (MusicBrainz aliases). It stops at the first sure match, since every search spends indexer quota. A self-titled album is searched by year.
 - **Matching** (`match.ts`, pure functions). The release name must hold the artist and the title as whole phrases, and every word left over must be explained by a year, an edition, or a format, so "Blue Motel Room" is not "Blue". Live, remix, karaoke, and single releases are rejected unless the title says so. Size is checked against the album's length only when MusicBrainz knows it: missing details never reject anything.
@@ -305,7 +306,7 @@ Current tables (see `server/src/db/schema.ts`):
 - `music_albums` (artist, release group MBID, title, types, release date, the edition in use, monitoring, last automatic search)
 - `music_tracks` (album, recording MBID, title, medium, position, duration, file)
 - `music_files` (path, size, modification time, artist, album, quality, codec and format details, tags): `album_id` is null when a file matched no album
-- `music_history` (event, album and artist, download, detail, time): grabs, imports, upgrades, and failures
+- `music_history` (event, album and artist, download, detail, time): grabs, imports, upgrades, failures, cancelled downloads, and searches that found nothing
 - `downloads`: every download sent to a download client, which client, and where it stands
 - `release_blocklist`: releases that failed, never picked automatically again
 - `musicbrainz_cache` (request path, body, fetched_at)
@@ -356,7 +357,7 @@ All routes live under `/api/v1`. Implemented:
 - `GET /logs?level=&q=` and `GET /logs/file` (admins). `server/src/logs.ts` is where the logger writes: standard output, `logs/offbeat.log` in the config folder (5 MB, and the one before), and the last 2000 entries in memory. Successful requests only go to standard output, and what looks like a key or password is taken out of the rest.
 - `GET /about` (the version for everyone; database, disks, ffmpeg, and scheduled jobs for admins). Jobs note their last run and result in the `jobs` table through `library/jobs.ts`, without addresses
 - `GET /calendar`; `GET`, `POST`, and `DELETE /calendar/feed` (each user's own feed address); `GET /calendar/feed/:token.ics` (public: the secret in the address is the key. It is stored encrypted, compared in constant time, never logged by Offbeat, and stops working when the user's password changes. A reverse proxy that asks for a sign-in keeps calendar apps out unless this path is let through, and may write the address to its own log)
-- `GET /activity`, `POST /activity/:id/retry`, `DELETE /activity/:id` (cancel or dismiss a download, with `deleteFiles` to take a blocked one's files along), `POST /activity/:id/import` (import a blocked download anyway, admins only)
+- `GET /activity`, `GET /activity/history?limit=`, `POST /activity/:id/retry`, `DELETE /activity/:id` (cancel or dismiss a download, with `deleteFiles` to take a blocked one's files along), `POST /activity/:id/import` (import a blocked download anyway, admins only)
 - `GET /events` (Server-Sent Events: `activity` snapshots and `add-result`)
 - `GET /images/artist/:id`, `GET /images/album/:mbid`, `GET /images/remote` (signed)
 

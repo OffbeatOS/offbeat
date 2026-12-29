@@ -72,7 +72,7 @@ async function render(detail: AlbumDetail, { configured = false } = {}) {
 describe('AlbumPage states', () => {
   it('not in the library: Add Album, no status line or status column', async () => {
     const page = await render(album({ artistInLibrary: false }));
-    expect(page.buttons()).toEqual(['Add Album']);
+    expect(page.buttons()).toEqual(['Add Album', 'Find Releases']);
     expect(page.status()).toBeNull();
     expect(page.statusColumn()).toBe(false);
     expect(page.meta()).toBe('2007, 2 tracks, Future Garage');
@@ -92,7 +92,7 @@ describe('AlbumPage states', () => {
       }),
     );
     expect(page.status()).toBe('Partial: 1 of 2 tracks in library');
-    expect(page.buttons()).toEqual(['Monitored', 'Search Missing']);
+    expect(page.buttons()).toEqual(['Monitored', 'Search Missing', 'Find Releases']);
     expect(page.statusColumn()).toBe(true);
     expect(page.missingTitles()).toEqual(['Archangel']);
   });
@@ -113,13 +113,13 @@ describe('AlbumPage states', () => {
   it('wanted: monitored with no files', async () => {
     const page = await render(album({ monitored: true, trackFileCount: 0, trackCount: 2, status: { kind: 'requested' } }));
     expect(page.status()).toBe('Wanted');
-    expect(page.buttons()).toEqual(['Monitored', 'Search Missing']);
+    expect(page.buttons()).toEqual(['Monitored', 'Search Missing', 'Find Releases']);
   });
 
   it('complete: no status line, just Monitored', async () => {
     const page = await render(album({ monitored: true, trackFileCount: 2, trackCount: 2, status: { kind: 'in-library' } }));
     expect(page.status()).toBeNull();
-    expect(page.buttons()).toEqual(['Monitored']);
+    expect(page.buttons()).toEqual(['Monitored', 'Find Releases']);
   });
 
   it('in the library but unmonitored with nothing on disk: offers Add Album', async () => {
@@ -131,7 +131,7 @@ describe('AlbumPage states', () => {
         tracks: [{ position: '1', title: 'Untitled', durationMs: null, hasFile: false, trackFileId: null, mimeType: null }],
       }),
     );
-    expect(page.buttons()).toEqual(['Add Album']);
+    expect(page.buttons()).toEqual(['Add Album', 'Find Releases']);
     expect(page.statusColumn()).toBe(false);
     expect(page.missingTitles()).toEqual([]);
   });
@@ -156,18 +156,18 @@ describe('AlbumPage after a search', () => {
     const http = TestBed.inject(HttpTestingController);
     const store = TestBed.inject(ActivityStore);
     const item = { id: 'search:1', state: 'searching', albumMbid: MBID, detail: '', progress: null } as unknown as ActivityItem;
-    const snapshot = (inProgress: ActivityItem[]) => ({ attention: [], inProgress, completed: [], updatedAt: 'now', error: null });
+    const snapshot = (inProgress: ActivityItem[]) => ({ attention: [], inProgress, history: [], updatedAt: 'now', error: null });
     [...page.el.querySelectorAll<HTMLButtonElement>('.actions button')].find((b) => b.textContent?.includes('Search Missing'))!.click();
     http.expectOne(`api/v1/albums/${MBID}/search`).flush({ queued: true });
     store.snapshot.set(snapshot([item]));
     await page.settle();
-    expect(page.buttons()).toEqual(['Monitored', 'Search started']);
+    expect(page.buttons()).toEqual(['Monitored', 'Search started', 'Find Releases']);
     store.snapshot.set(snapshot([]));
     await page.settle();
     http.expectOne(`api/v1/albums/${MBID}`).flush(wanted({ searchedAt: new Date().toISOString(), searchNote: 'Nothing found.' }));
     await page.settle();
     expect(page.el.querySelector('.search-note')?.textContent).toContain('Nothing found.');
-    expect(page.buttons()).toEqual(['Monitored', 'Search Missing']);
+    expect(page.buttons()).toEqual(['Monitored', 'Search Missing', 'Find Releases']);
   });
 
   it('says at once why a search would do nothing', async () => {
@@ -200,7 +200,7 @@ describe('AlbumPage after a download', () => {
       canCancel: false,
       canImport: false,
     };
-    const snapshot = (inProgress: ActivityItem[]) => ({ attention: [], inProgress, completed: [], updatedAt: 'now', error: null });
+    const snapshot = (inProgress: ActivityItem[]) => ({ attention: [], inProgress, history: [], updatedAt: 'now', error: null });
     configure();
     const store = TestBed.inject(ActivityStore);
     store.snapshot.set(snapshot([importing]));
@@ -216,6 +216,6 @@ describe('AlbumPage after a download', () => {
       .flush(album({ monitored: true, trackFileCount: 2, trackCount: 2, status: { kind: 'in-library' } }));
     await page.settle();
     expect(page.status()).toBeNull();
-    expect(page.buttons()).toEqual(['Monitored']);
+    expect(page.buttons()).toEqual(['Monitored', 'Find Releases']);
   });
 });

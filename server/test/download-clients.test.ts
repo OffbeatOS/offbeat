@@ -251,7 +251,7 @@ describe('NZBGet', () => {
     // Another job in the history, from before NZBGet's numbers started again.
     nzbget.state.history.push({ ...item, Parameters: [], Status: 'FAILURE/PAR' });
     nzbget.finish({ DestDir: '/somewhere/else', FinalDir: folder });
-    expect((await poll()).completed).toHaveLength(1);
+    expect((await poll()).history).toHaveLength(1);
     expect(fake.imports).toMatchObject([{ path: folder }]);
     await expect.poll(() => nzbget.state.calls).toContain('HistoryFinalDelete');
   });

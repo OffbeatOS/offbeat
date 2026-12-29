@@ -27,8 +27,8 @@
     @case ('progress') {
       <ob-empty-state icon="activity" heading="Nothing in progress" message="Searches and downloads show up here while they run." />
     }
-    @case ('completed') {
-      <ob-empty-state icon="library" heading="Nothing imported recently" message="Albums show up here once they are imported." />
+    @case ('history') {
+      <ob-empty-state icon="activity" heading="Nothing has happened yet" message="Imports, failed downloads, and searches that found nothing are kept here." />
     }
     @default {
       <ob-empty-state icon="activity" heading="Nothing happening" message="Requests, downloads, and imports will be listed here." />
@@ -161,11 +161,11 @@
     </section>
   }
 
-  @if (show().completed && snapshot().completed.length) {
+  @if (show().history && history().length) {
     <section>
-      <h2>Completed</h2>
+      <h2>History</h2>
       <div class="rows">
-        @for (item of snapshot().completed; track item.id) {
+        @for (item of history(); track item.id) {
           <div class="row">
             <ob-cover class="art" [src]="item.coverUrl" radius="6px" />
             <div class="who">
@@ -176,11 +176,37 @@
               }
               <span class="sub">{{ sub(item) }}</span>
             </div>
-            <span class="imported"><ob-icon name="check" [size]="15" [strokeWidth]="2.6" />Imported to library</span>
+            <div class="outcome">
+              <span class="event" [class.failed]="item.event === 'failed'">
+                @if (isIn(item)) {
+                  <ob-icon name="check" [size]="15" [strokeWidth]="2.6" />
+                }
+                {{ eventLabel[item.event] }}
+              </span>
+              @if (item.detail) {
+                <span class="reason-why">{{ item.detail }}</span>
+              }
+            </div>
+            @if (item.event === 'not-found' && item.albumMbid && isAdmin()) {
+              <a
+                class="outline"
+                [routerLink]="['/album', item.albumMbid]"
+                [queryParams]="{ find: true }"
+                [attr.aria-label]="'Find releases of ' + item.albumTitle"
+              >
+                Find Releases
+              </a>
+            }
             <span class="when">{{ timeAgo(item.date) }}</span>
           </div>
         }
       </div>
+      @if (moreError()) {
+        <p class="error" role="alert">{{ moreError() }}</p>
+      }
+      @if (canShowMore()) {
+        <button class="outline more" type="button" [disabled]="loadingMore()" (click)="showMore()">{{ loadingMore() ? 'Loading' : 'Show More' }}</button>
+      }
     </section>
   }
 }

@@ -366,11 +366,14 @@ export class Downloads {
     if (row?.status === 'failed' || row?.status === 'blocked') {
       if (deleteFiles) await this.clearOut(row);
       if (row.status === 'blocked') this.blocklist(row, 'It could not be imported');
-      return this.move(row, row.status, { status: 'dismissed' });
+      // A failure is in the history already.
+      return this.move(row, row.status, { status: 'dismissed' }, () => {
+        if (row.status === 'blocked') this.record(row, 'cancelled', 'It was downloaded, but not imported.');
+      });
     }
     if (row?.status !== 'active') return false;
     await this.clientOf(row).client.cancel(row.jobId);
-    this.finish(row, { status: 'removed' });
+    this.finish(row, { status: 'removed' }, () => this.record(row, 'cancelled', null));
     if (row.protocol === 'torrent') this.markCleared(row);
     return true;
   }
@@ -401,7 +404,7 @@ export class Downloads {
   /** Stops following what a client had, because Offbeat is about to forget the client. */
   clientForgotten(clientId: string) {
     const rows = this.db.select().from(downloads).where(and(eq(downloads.clientId, clientId), eq(downloads.status, 'active'))).all();
-    for (const row of rows) this.finish(row, { status: 'removed' });
+    for (const row of rows) this.finish(row, { status: 'removed' }, () => this.record(row, 'cancelled', 'Its download client was removed from Offbeat.'));
     this.notes.dropClient(clientId);
   }
 
@@ -638,7 +641,7 @@ export class Downloads {
     return moved;
   }
 
-  private record(row: Download, event: 'imported' | 'upgraded' | 'failed', detail: string | null) {
+  private record(row: Download, event: 'imported' | 'upgraded' | 'failed' | 'cancelled', detail: string | null) {
     this.db
       .insert(musicHistory)
       .values({ event, albumMbid: row.albumMbid, albumTitle: row.albumTitle, artistMbid: row.artistMbid, artistName: row.artistName, downloadId: row.id, detail })

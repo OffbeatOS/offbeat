@@ -1,34 +1,25 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import type { AlbumReleases, FoundRelease } from '@offbeat/shared';
 import { Api, ApiError } from '../../core/api';
 import { QUALITY_LABEL } from '../../shared/catalog/quality';
 import { formatBytes, signed } from '../../shared/format';
+import { Modal } from '../../shared/modal/modal';
 
-/** Admins: what the indexers have for this album, and why each does or does not match. */
+/** Admins: a window with what the indexers have for this album, and why each does or does not match. */
 @Component({
   selector: 'ob-album-releases',
-  imports: [RouterLink],
+  imports: [RouterLink, Modal],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: `
     :host {
+      display: contents;
+    }
+
+    .content {
       display: flex;
       flex-direction: column;
       gap: 14px;
-      max-width: 900px;
-    }
-
-    .head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 16px;
-    }
-
-    h2 {
-      font-size: 20px;
-      font-weight: 700;
-      letter-spacing: -0.01em;
     }
 
     .note {
@@ -100,73 +91,78 @@ import { formatBytes, signed } from '../../shared/format';
     }
   `,
   template: `
-    <div class="head">
-      <h2>Releases</h2>
-      <button class="btn btn-outline btn-sm" type="button" [disabled]="busy()" (click)="find()">
-        {{ busy() ? 'Searching indexers' : result() ? 'Search Again' : 'Find Releases' }}
-      </button>
-    </div>
-    @if (error()) {
-      <p class="error" role="alert">{{ error() }}</p>
-    } @else if (result(); as r) {
-      <p class="note" role="status">
-        {{ summary() }}
-        @if (sent()) {
-          Sent to your download client. Follow it in <a routerLink="/activity">Activity</a>.
-        } @else if (!r.canDownload && r.releases.length) {
-          To download from here, connect a download client in <a routerLink="/settings/integrations/download-clients">Settings</a>.
-        } @else if (missingClient(); as kind) {
-          To download the {{ kind }}, connect a client for them in <a routerLink="/settings/integrations/download-clients">Settings</a>.
+    <ob-modal heading="Find Releases" [sub]="name()">
+      @if (!busy()) {
+        <button modal-actions class="btn btn-outline btn-sm" type="button" (click)="find()">Search Again</button>
+      }
+      <div class="content">
+        @if (busy()) {
+          <p class="note" role="status">Searching your indexers. This can take a while.</p>
         }
-      </p>
-      @if (r.problems?.length) {
-        <p class="note">Not searched everywhere. {{ r.problems!.join(' ') }}</p>
-      }
-      @if (shown().length) {
-        <ul>
-          @for (release of shown(); track release.id) {
-            <li [class.rejected]="!release.accepted">
-              <div class="about">
-                <span class="name">{{ release.title }}</span>
-                <span class="facts">{{ facts(release) }}</span>
-                @if (release.reasons.length) {
-                  <span class="why">{{ release.reasons.join('. ') }}</span>
-                }
-                @if (scoring(release); as line) {
-                  <span class="why">{{ line }}</span>
-                }
-                @if (failed()?.id === release.id) {
-                  <span class="error" role="alert">{{ failed()!.message }}</span>
-                }
-              </div>
-              @if (r.downloadable.includes(release.protocol)) {
-                <button
-                  class="btn btn-outline btn-sm"
-                  type="button"
-                  [disabled]="!!sending() || sent() === release.id"
-                  [attr.aria-label]="'Download ' + release.title"
-                  (click)="download(release)"
-                >
-                  {{ sending() === release.id ? 'Sending' : sent() === release.id ? 'Sent' : 'Download' }}
-                </button>
-              }
-            </li>
+        @if (error()) {
+          <p class="error" role="alert">{{ error() }}</p>
+        } @else if (result(); as r) {
+          <p class="note" role="status">
+            {{ summary() }}
+            @if (sent()) {
+              Sent to your download client. Follow it in <a routerLink="/activity">Activity</a>.
+            } @else if (!r.canDownload && r.releases.length) {
+              To download from here, connect a download client in <a routerLink="/settings/integrations/download-clients">Settings</a>.
+            } @else if (missingClient(); as kind) {
+              To download the {{ kind }}, connect a client for them in <a routerLink="/settings/integrations/download-clients">Settings</a>.
+            }
+          </p>
+          @if (r.problems?.length) {
+            <p class="note">Not searched everywhere. {{ r.problems!.join(' ') }}</p>
           }
-        </ul>
-      }
-      @if (rejected().length) {
-        <button class="btn btn-ghost btn-sm toggle" type="button" [attr.aria-expanded]="showRejected()" (click)="showRejected.set(!showRejected())">
-          {{ showRejected() ? 'Hide' : 'Show' }} {{ rejected().length }} that did not match
-        </button>
-      }
-    } @else if (!busy()) {
-      <p class="note">See what your indexers have for this album. Nothing downloads until you choose a release.</p>
-    }
+          @if (shown().length) {
+            <ul>
+              @for (release of shown(); track release.id) {
+                <li [class.rejected]="!release.accepted">
+                  <div class="about">
+                    <span class="name">{{ release.title }}</span>
+                    <span class="facts">{{ facts(release) }}</span>
+                    @if (release.reasons.length) {
+                      <span class="why">{{ release.reasons.join('. ') }}</span>
+                    }
+                    @if (scoring(release); as line) {
+                      <span class="why">{{ line }}</span>
+                    }
+                    @if (failed()?.id === release.id) {
+                      <span class="error" role="alert">{{ failed()!.message }}</span>
+                    }
+                  </div>
+                  @if (r.downloadable.includes(release.protocol)) {
+                    <button
+                      class="btn btn-outline btn-sm"
+                      type="button"
+                      [disabled]="!!sending() || sent() === release.id"
+                      [attr.aria-label]="'Download ' + release.title"
+                      (click)="download(release)"
+                    >
+                      {{ sending() === release.id ? 'Sending' : sent() === release.id ? 'Sent' : 'Download' }}
+                    </button>
+                  }
+                </li>
+              }
+            </ul>
+          }
+          @if (rejected().length) {
+            <button class="btn btn-ghost btn-sm toggle" type="button" [attr.aria-expanded]="showRejected()" (click)="showRejected.set(!showRejected())">
+              {{ showRejected() ? 'Hide' : 'Show' }} {{ rejected().length }} that did not match
+            </button>
+          }
+        }
+      </div>
+    </ob-modal>
   `,
 })
 export class AlbumReleasesPanel {
   private readonly api = inject(Api);
+  private readonly modal = viewChild.required(Modal);
   readonly mbid = input.required<string>();
+  /** The album and artist, to say what this is about. */
+  readonly name = input('');
 
   protected readonly busy = signal(false);
   protected readonly error = signal('');
@@ -241,6 +237,12 @@ export class AlbumReleasesPanel {
     } finally {
       this.sending.set(null);
     }
+  }
+
+  /** Opens the window, and searches unless it has already. Nothing downloads until a release is chosen. */
+  open() {
+    this.modal().open();
+    if (!this.result()) void this.find();
   }
 
   protected async find() {

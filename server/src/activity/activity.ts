@@ -1,5 +1,5 @@
-import type { ActivityItem, ActivitySnapshot, AddResult, CompletedItem } from '@offbeat/shared';
-import { desc, eq, inArray } from 'drizzle-orm';
+import type { ActivityHistory, ActivityItem, ActivitySnapshot, AddResult, HistoryItem } from '@offbeat/shared';
+import { and, desc, eq, inArray, isNull, ne, or } from 'drizzle-orm';
 import type { FastifyBaseLogger } from 'fastify';
 import { HttpError } from '../api/errors.js';
 import type { Catalog } from '../catalog/catalog.js';
@@ -45,7 +45,8 @@ export interface ActivityOptions {
 }
 
 const FAILED_ADD_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_COMPLETED = 20;
+/** How much of the history every change carries. */
+const LATEST_HISTORY = 30;
 
 /**
  * What the library is busy with: adds, searches, downloads, and imports. The single poller for
@@ -57,7 +58,7 @@ export class Activity {
   private readonly listeners = new Set<Listener>();
   private readonly pending = new Map<string, PendingAdd>();
   private readonly failedAdds = new Map<string, FailedAdd>();
-  private snapshot: ActivitySnapshot = { attention: [], inProgress: [], completed: [], updatedAt: null, error: null };
+  private snapshot: ActivitySnapshot = { attention: [], inProgress: [], history: [], updatedAt: null, error: null };
   private lastKey = '';
   /** Poll at the active interval until then, even while nothing seems to move. */
   private burstUntil = 0;
@@ -294,7 +295,7 @@ export class Activity {
     return {
       attention: [...own.attention, ...adds.filter((i) => i.state === 'failed')],
       inProgress: [...own.inProgress, ...adds.filter((i) => i.state !== 'failed'), ...searching],
-      completed: this.completed(),
+      history: this.history(LATEST_HISTORY).items,
       updatedAt: new Date().toISOString(),
       error,
     };
@@ -349,26 +350,41 @@ export class Activity {
     });
   }
 
-  private completed(): CompletedItem[] {
+  /** What happened, newest first. A failure that still needs attention is listed there, not here. */
+  history(limit: number): ActivityHistory {
     const rows = this.db
       .select({ history: musicHistory, download: downloadRows })
       .from(musicHistory)
       .leftJoin(downloadRows, eq(musicHistory.downloadId, downloadRows.id))
-      .where(inArray(musicHistory.event, ['imported', 'upgraded']))
+      .where(
+        and(
+          ne(musicHistory.event, 'grabbed'),
+          or(ne(musicHistory.event, 'failed'), isNull(downloadRows.status), ne(downloadRows.status, 'failed')),
+        ),
+      )
       .orderBy(desc(musicHistory.at), desc(musicHistory.id))
-      .limit(MAX_COMPLETED)
+      .limit(limit + 1)
       .all();
-    const sources = this.downloads.sources(rows.flatMap((r) => (r.download ? [r.download] : [])));
-    return rows.map(({ history: h, download }) => ({
-      id: `history:${h.id}`,
-      albumMbid: h.albumMbid,
-      albumTitle: h.albumTitle,
-      artistMbid: h.artistMbid,
-      artistName: h.artistName,
-      coverUrl: this.images.releaseGroupCover(h.albumMbid),
-      date: h.at.toISOString(),
-      source: (download && sources.get(download.id)) ?? 'Found by Offbeat',
-    }));
+    const shown = rows.slice(0, limit);
+    const sources = this.downloads.sources(shown.flatMap((r) => (r.download ? [r.download] : [])));
+    const requested = this.downloads.requested(shown.filter((r) => !r.download).map((r) => r.history.albumMbid));
+    const items = shown.map(({ history: h, download }): HistoryItem => {
+      const event = h.event as HistoryItem['event'];
+      return {
+        id: `history:${h.id}`,
+        event,
+        // Of an import, that is only the name of the release.
+        detail: event === 'imported' || event === 'upgraded' ? null : h.detail,
+        albumMbid: h.albumMbid,
+        albumTitle: h.albumTitle,
+        artistMbid: h.artistMbid,
+        artistName: h.artistName,
+        coverUrl: this.images.releaseGroupCover(h.albumMbid),
+        date: h.at.toISOString(),
+        source: (download && sources.get(download.id)) ?? requested.get(h.albumMbid) ?? (event === 'not-found' ? 'Wanted' : 'Found by Offbeat'),
+      };
+    });
+    return { items, more: rows.length > limit };
   }
 
   private item(id: string, album: Omit<PendingAdd, 'userId'>, source: string): ActivityItem {

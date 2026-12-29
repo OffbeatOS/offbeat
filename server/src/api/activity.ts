@@ -1,4 +1,4 @@
-import type { ActivitySnapshot } from '@offbeat/shared';
+import type { ActivityHistory, ActivitySnapshot, HistoryItem } from '@offbeat/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import type { ServerResponse } from 'node:http';
@@ -13,6 +13,7 @@ import { HttpError, parse } from './errors.js';
 const itemParams = z.object({ id: z.string().regex(/^(add|search|download):[A-Za-z0-9-]{1,64}$/, 'not an activity id') });
 /** `deleteFiles`: what a blocked download downloaded goes too. Never assumed. */
 const removeBody = z.object({ deleteFiles: z.boolean().default(false) });
+const historyQuery = z.object({ limit: z.coerce.number().int().min(1).max(500).default(30) });
 const HEARTBEAT_MS = 25_000;
 
 /**
@@ -31,6 +32,12 @@ export const activityRoutes: FastifyPluginAsync<{ cookieName: string }> = async 
   app.get('/activity', async (request): Promise<ActivitySnapshot> => {
     if (!app.activity.current().updatedAt) await app.activity.refresh();
     return request.user!.role === 'admin' ? app.activity.current() : forMembers(app.activity.current());
+  });
+
+  app.get('/activity/history', async (request): Promise<ActivityHistory> => {
+    const { limit } = parse(historyQuery, request.query);
+    const history = app.activity.history(limit);
+    return request.user!.role === 'admin' ? history : { ...history, items: history.items.map(historyForMembers) };
   });
 
   app.get('/events', (request, reply) => {
@@ -102,8 +109,11 @@ export function forMembers(snapshot: ActivitySnapshot): ActivitySnapshot {
       reason: item.reason && INTERNAL.test(item.reason) ? 'Something went wrong. An admin can see more here.' : item.reason,
       messages: item.messages.filter((text) => !INTERNAL.test(text)),
     })),
+    history: snapshot.history.map(historyForMembers),
   };
 }
+
+const historyForMembers = (item: HistoryItem): HistoryItem => ({ ...item, detail: item.detail && INTERNAL.test(item.detail) ? null : item.detail });
 
 async function guard(run: () => Promise<void>) {
   try {

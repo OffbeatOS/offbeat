@@ -40,7 +40,7 @@ const importing: ActivityItem = {
 const snapshot = (inProgress: ActivityItem[]): ActivitySnapshot => ({
   attention: [],
   inProgress,
-  completed: [],
+  history: [],
   updatedAt: new Date().toISOString(),
   error: null,
 });
