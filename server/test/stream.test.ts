@@ -160,8 +160,10 @@ describe('GET /stream/:trackFileId', () => {
     const going = Array.from({ length: 6 }, () => get(admin, '/stream/7?transcode=mp3'));
     await vi.waitFor(() => expect(children).toHaveLength(6));
     expect((await get(admin, '/stream/7?transcode=mp3')).statusCode).toBe(429);
+    // A stream counts as ended when its process has closed, which is a little after its answer is in.
+    const closed = children.map((child) => new Promise((resolve) => child.once('close', resolve)));
     for (const child of children.slice()) child.kill();
-    await Promise.allSettled(going);
+    await Promise.all([...closed, Promise.allSettled(going)]);
     const again = get(admin, '/stream/7?transcode=mp3');
     await vi.waitFor(() => expect(children).toHaveLength(7));
     children[6]!.kill();
