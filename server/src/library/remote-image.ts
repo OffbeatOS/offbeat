@@ -4,7 +4,12 @@ import { ResponseTooLarge, fetchBuffered } from '../integrations/http.js';
  * Public artwork hosts Offbeat may fetch from on the browser's behalf. Anything
  * else is refused, so the image proxy cannot be used to reach arbitrary URLs.
  */
-const ALLOWED_HOSTS = ['coverartarchive.org', 'archive.org', 'cdn-images.dzcdn.net', 'cdns-images.dzcdn.net', 'e-cdns-images.dzcdn.net'];
+const ARCHIVE_HOSTS = ['coverartarchive.org', 'archive.org'];
+const ALLOWED_HOSTS = [...ARCHIVE_HOSTS, 'cdn-images.dzcdn.net', 'cdns-images.dzcdn.net', 'e-cdns-images.dzcdn.net'];
+const isOn = (hosts: string[], host: string) => hosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+
+/** Deezer's terms allow no copies of its images, so only the archive's may be saved. */
+export const mayBeKept = (url: string): boolean => isOn(ARCHIVE_HOSTS, new URL(url).hostname.toLowerCase());
 
 export function isAllowedImageUrl(raw: string): boolean {
   let url: URL;
@@ -16,8 +21,7 @@ export function isAllowedImageUrl(raw: string): boolean {
   if (url.protocol !== 'https:' || url.username || url.password || (url.port && url.port !== '443')) {
     return false;
   }
-  const host = url.hostname.toLowerCase();
-  return ALLOWED_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
+  return isOn(ALLOWED_HOSTS, url.hostname.toLowerCase());
 }
 
 export interface FetchedImage {

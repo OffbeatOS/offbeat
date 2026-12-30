@@ -113,6 +113,13 @@
       "when": 1798423497833,
       "tag": "0015_torrents",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "6",
+      "when": 1798596707351,
+      "tag": "0016_forget_deezer",
+      "breakpoints": true
     }
   ]
 }

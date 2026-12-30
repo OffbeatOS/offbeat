@@ -71,6 +71,11 @@ const LOW_BYTES = 5 * 1024 ** 3;
       color: var(--text-3);
     }
 
+    p.quiet {
+      max-width: 720px;
+      line-height: 1.5;
+    }
+
     .problem {
       font-size: 13px;
       color: var(--status-failed);
@@ -161,6 +166,10 @@ const LOW_BYTES = 5 * 1024 ** 3;
             </ul>
           </section>
         }
+        <p class="quiet">
+          Offbeat comes with no music and no indexers. Only download and share music you have the right to: what you connect and download is
+          your responsibility.
+        </p>
         <div class="links">
           <a href="https://github.com/OffbeatOS/offbeat" target="_blank" rel="noopener noreferrer">Source code</a>
           <a href="https://github.com/OffbeatOS/offbeat/releases" target="_blank" rel="noopener noreferrer">What changed</a>

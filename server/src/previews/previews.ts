@@ -1,9 +1,7 @@
 import type { ArtistPreview, PreviewTrack } from '@offbeat/shared';
-import type { FastifyBaseLogger } from 'fastify';
-import type { Db } from '../db/index.js';
 import { normalizeName } from '../discovery/engine.js';
-import { SourceCache } from '../discovery/source-cache.js';
 import { type DeezerClient, DeezerError } from '../integrations/deezer/client.js';
+import { DeezerMemory } from '../integrations/deezer/memory.js';
 import type { MusicBrainzClient } from '../integrations/musicbrainz/client.js';
 import type { ImageUrls } from '../library/image-urls.js';
 
@@ -46,27 +44,23 @@ type CachedTrack = Omit<PreviewTrack, 'audioUrl' | 'coverUrl'> & { cover: string
  * Short previews for artists not in the library, from Deezer. An artist is
  * matched by exact name, and only when one of their Deezer albums is one of
  * their MusicBrainz release groups, so a different band with the same name
- * never plays. Matches (and "no match") are cached; audio never is.
+ * never plays. Matches (and "no match") are remembered while Offbeat runs; nothing is saved.
  */
 export class Previews {
-  private readonly cache: SourceCache;
+  private readonly memory = new DeezerMemory();
   private readonly audioUrls = new Map<number, { at: number; url: string }>();
 
   constructor(
-    db: Db,
     private readonly deezer: DeezerClient,
     private readonly musicbrainz: MusicBrainzClient,
     private readonly images: ImageUrls,
-    log: FastifyBaseLogger,
-  ) {
-    this.cache = new SourceCache(db, log);
-  }
+  ) {}
 
   /** The artist's top tracks as previews, or null when Deezer has no confirmed match. */
   async forArtist(mbid: string, name: string): Promise<ArtistPreview | null> {
-    const deezerId = await this.cache.get<number | null>(`dz:artist:${mbid}`, MATCH_FOR_MS, () => this.match(mbid, name));
+    const deezerId = await this.memory.get<number | null>(`artist:${mbid}`, MATCH_FOR_MS, () => this.match(mbid, name));
     if (!deezerId) return null;
-    const tracks = await this.cache.get<CachedTrack[]>(`dz:top:${deezerId}`, TOP_FOR_MS, () => this.pick(deezerId));
+    const tracks = await this.memory.get<CachedTrack[]>(`top:${deezerId}`, TOP_FOR_MS, () => this.pick(deezerId));
     if (!tracks.length) return null;
     return {
       artistMbid: mbid,

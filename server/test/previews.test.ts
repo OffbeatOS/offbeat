@@ -2,7 +2,6 @@ import type { ArtistPreview, CreatedUser } from '@offbeat/shared';
 import { randomBytes } from 'node:crypto';
 import { type IncomingMessage, type Server, type ServerResponse, createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { FastifyBaseLogger } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { openDatabase } from '../src/db/index.js';
@@ -12,7 +11,6 @@ import { ImageUrls } from '../src/library/image-urls.js';
 import { Previews, isDeezerPreviewUrl, titleKey } from '../src/previews/previews.js';
 import { tmpImageDir } from './helpers.js';
 
-const silentLog = { debug() {}, info() {}, warn() {} } as unknown as FastifyBaseLogger;
 const PENNYWISE = '06b8c50e-1dbc-45fb-8c63-52e8e1b04bd8';
 const servers: Server[] = [];
 afterEach(async () => {
@@ -93,7 +91,7 @@ describe('titleKey and preview addresses', () => {
 describe('Previews', () => {
   async function setup() {
     const deezer = await fakeDeezer();
-    const previews = new Previews(openDatabase(':memory:'), new DeezerClient(deezer.url), musicbrainz, new ImageUrls(randomBytes(32)), silentLog);
+    const previews = new Previews(new DeezerClient(deezer.url), musicbrainz, new ImageUrls(randomBytes(32)));
     return { previews, deezer };
   }
 

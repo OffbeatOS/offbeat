@@ -104,7 +104,7 @@ Offbeat does the whole job itself: add, search, download, import, rename, and up
 
 ## Open decisions
 
-- **Preview source (decided in phase 4).** Deezer: it matched more artists than iTunes (66 of 67 recommended and 18 of 19 lesser-known, against 64 and 16), and its terms fit a non-commercial open source project; iTunes only allows previews that promote sales on Apple's store.
+- **Preview source (decided in phase 4).** Deezer: it matched more artists than iTunes (66 of 67 recommended and 18 of 19 lesser-known, against 64 and 16), and its terms allow non-commercial use, but no copies, so nothing from it is saved; iTunes only allows previews that promote sales on Apple's store.
 
 ## Later
 

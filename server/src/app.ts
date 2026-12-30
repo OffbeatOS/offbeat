@@ -181,7 +181,7 @@ export async function buildApp({
     }),
   });
   const deezer = new DeezerClient(sources.deezerUrl);
-  app.decorate('otherCovers', new OtherCovers(db, deezer, app.log));
+  app.decorate('otherCovers', new OtherCovers(db, deezer));
   const artwork = new ArtworkCache(imageCacheDir, app.log, imageCacheBytes, (mbid) => app.otherCovers.find(mbid));
   app.decorate('artwork', artwork);
   const imageUrls = new ImageUrls(secretKey);
@@ -299,7 +299,7 @@ export async function buildApp({
 
   // Plays in Offbeat: History, Discover seeds, and ListenBrainz for users who add their token.
   // Previews of artists not in the library, from Deezer, matched against MusicBrainz.
-  app.decorate('previews', new Previews(db, deezer, musicbrainzClient, imageUrls, app.log));
+  app.decorate('previews', new Previews(deezer, musicbrainzClient, imageUrls));
 
   app.decorate('plays', new Plays(db, settings, imageUrls, app.sources.listenbrainz, app.log, plays));
   app.addHook('onReady', async () => app.plays.start());

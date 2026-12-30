@@ -1,7 +1,8 @@
 import type { LibraryResponse, ScanStatus } from '@offbeat/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import { randomBytes } from 'node:crypto';
-import { readdirSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { eq } from 'drizzle-orm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
@@ -127,7 +128,7 @@ describe('library', () => {
 });
 
 describe('artist photos', () => {
-  it('come through Offbeat, cached on disk, with a new address when the photo changes', async () => {
+  it('come through Offbeat, with a new address when the photo changes, and are kept nowhere', async () => {
     const { db, call, imageCacheDir } = await setup();
     const { artist } = addToLibrary(db);
     const setPhoto = (imageUrl: string) => db.update(musicArtists).set({ imageUrl }).where(eq(musicArtists.id, artist.id)).run();
@@ -140,16 +141,17 @@ describe('artist photos', () => {
     const first = await call('GET', `/${url.replace('api/v1/', '')}`);
     expect(first.statusCode).toBe(200);
     expect(first.headers['content-type']).toBe('image/jpeg');
-    expect(first.headers['cache-control']).toBe('private, max-age=31536000, immutable');
+    expect(first.headers['cache-control']).toBe('no-store');
     expect(first.headers['x-content-type-options']).toBe('nosniff');
     await call('GET', `/${url.replace('api/v1/', '')}`);
-    expect(asked).toEqual([PHOTO]); // the second came from disk
+    expect(asked).toEqual([PHOTO, PHOTO]);
 
     setPhoto(PHOTO.replace('/1/', '/2/'));
     const changed = await photoUrl();
     expect(changed).not.toBe(url);
     await call('GET', `/${changed.replace('api/v1/', '')}`);
-    expect(readdirSync(imageCacheDir).filter((f) => f.startsWith(`artist-${artist.id}-`))).toHaveLength(1);
+    expect(asked.at(-1)).toBe(PHOTO.replace('/1/', '/2/'));
+    expect(readdirSync(imageCacheDir).filter((f) => f.includes('artist'))).toEqual([]);
   });
 
   it('are 404 for artists without one, and need a session', async () => {
@@ -165,11 +167,11 @@ describe('artist photos', () => {
     stubImages();
     const cache = new ArtworkCache(dir, silentLog, 1000); // room for two 400 byte images
     for (const id of [1, 2, 1, 3]) {
-      await cache.artist({ id, imageUrl: PHOTO });
+      await cache.artist({ id, imageUrl: 'https://archive.org/photo.jpg' });
       await new Promise((r) => setTimeout(r, 5));
     }
     // 1 was used again, so 2 was the oldest.
-    expect(readdirSync(dir).map((f) => f.split('-')[1]).sort()).toEqual(['1', '3']);
+    expect(readdirSync(dir).filter((f) => f.startsWith('artist-')).map((f) => f.split('-')[1]).sort()).toEqual(['1', '3']);
     expect(await cache.size()).toBeLessThanOrEqual(1000);
   });
 });
@@ -266,6 +268,34 @@ describe('album covers', () => {
     expect((await new ArtworkCache(tmpImageDir(), silentLog, undefined, async () => DEEZER).album(MBID))?.body.toString()).toBe('other');
   });
 
+  it('are never saved when they come from Deezer, and the archive is not asked each time', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => (asked.push(url), url === DEEZER ? picture('other') : new Response(null, { status: 404 })));
+    const dir = tmpImageDir();
+    const cache = new ArtworkCache(dir, silentLog, undefined, async () => DEEZER);
+    for (let i = 0; i < 2; i++) expect(await cache.album(MBID)).toMatchObject({ passing: true });
+    expect(await cache.remote(DEEZER)).toMatchObject({ passing: true });
+    expect(await cache.artist({ id: 1, imageUrl: DEEZER })).toMatchObject({ passing: true });
+    expect(asked.filter((url) => url !== DEEZER)).toHaveLength(1);
+    cache.warmAlbums(['00000000-0000-4000-8000-000000000001']);
+    await vi.waitFor(() => expect(asked.filter((url) => url !== DEEZER)).toHaveLength(2));
+    expect(asked.filter((url) => url === DEEZER)).toHaveLength(4);
+    expect(await cache.size()).toBe(0);
+    expect(readdirSync(dir)).toEqual(['.kept-sources-only']);
+  });
+
+  it('that an earlier version saved are removed once, since they may be from Deezer', async () => {
+    const dir = tmpImageDir();
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `album-${MBID}.jpg`), 'old');
+    stubCoverArtArchive('hit');
+    expect((await new ArtworkCache(dir, silentLog).album(MBID))?.body.toString()).toBe('caa cover');
+    // Kept from then on, also after a restart.
+    const asked = stubCoverArtArchive('miss');
+    expect((await new ArtworkCache(dir, silentLog).album(MBID))?.body.toString()).toBe('caa cover');
+    expect(asked).toEqual([]);
+  });
+
   it('are asked for again soon after a source was in trouble', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
@@ -286,7 +316,7 @@ describe('album covers', () => {
     const album = (title: string, name: string, cover: string) => ({ id: 1, title, artist: { name }, cover_medium: cover });
     const covers = new OtherCovers(openDatabase(':memory:'), { searchAlbums: async (artist, title) => (asked.push(`${artist} ${title}`), [
       album('Evil Empire', 'Somebody Else', 'wrong'), album('Evil Empire (Live)', 'Rage Against the Machine', 'live'), album('Evil Empire', 'Rage Against The Machine', 'right'),
-    ]) }, silentLog);
+    ]) });
     expect(await covers.find(MBID)).toBeNull();
     covers.learn({ releases: [{ mbid: MBID, title: 'Evil Empire', artistName: 'Rage Against the Machine' }] });
     expect(await covers.find(MBID)).toBe('right');
