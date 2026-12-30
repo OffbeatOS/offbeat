@@ -10,7 +10,7 @@
 [![Downloads](https://img.shields.io/badge/dynamic/json?url=https://ghcr-badge.elias.eu.org/api/OffbeatOS/offbeat/offbeat&query=downloadCount&label=downloads&logo=docker&logoColor=white&color=2496ed)](https://github.com/OffbeatOS/offbeat/pkgs/container/offbeat)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Self-hosted music: your library, discovery, downloads, and streaming in one small app. Point Offbeat at your music folder, find new artists based on what you already have, add them in one click, follow downloads as they land, and play everything in the browser.
+Self-hosted music: your library, discovery, downloads, and streaming in one small app. Point Offbeat at your music folder, find new artists based on what you already have, add them in one click, follow downloads as they land, and play everything in the browser. For music you own or have the right to, see [Use it lawfully](#use-it-lawfully).
 
 > **Status: early.** Library, requests, discovery, streaming, and multiple users work today (see below). Versions before 1.0 may include breaking changes between releases, so read the release notes before upgrading. See the [roadmap](ROADMAP.md) for what is done and what is coming.
 
@@ -18,11 +18,11 @@ Self-hosted music: your library, discovery, downloads, and streaming in one smal
 
 ## What works
 
-- **Discover.** Recommendations from your library and listening history, each with the reason it was picked ("Because you like NOFX"), in Safer, Balanced, or Deeper mode. Albums to start with, tag pages to explore, one-click adds, thumbs up and down, and a blocklist. Works with no API key through ListenBrainz; connect Last.fm for sharper picks.
-- **Library.** Offbeat scans your music folders and keeps its own library, with details from MusicBrainz, covers from the Cover Art Archive and Deezer, artist photos from Deezer, and biographies from Wikipedia. No API keys and no other library manager needed.
+- **Discover.** Recommendations from your library and listening history, each with the reason it was picked ("Because you like Paper Lanterns"), in Safer, Balanced, or Deeper mode. Albums to start with, tag pages to explore, one-click adds, thumbs up and down, and a blocklist. Works with no API key through ListenBrainz; connect Last.fm for sharper picks.
+- **Library.** Offbeat scans your music folders and keeps its own library, with details from MusicBrainz, covers from the Cover Art Archive (or Deezer when that has none), artist photos from Deezer, and biographies from Wikipedia. No API keys and no other library manager needed.
 - **Search, Artist, and Album pages.** Look up anything on MusicBrainz, see what you already have track by track, and add an artist or a single album in one click.
 - **Sensible adds.** Adding an artist monitors all their albums and future releases; adding one album gets just that album. Offbeat searches right away, and keeps looking for what is missing. All of it can be changed in Settings, Library.
-- **Downloads.** Add your Usenet indexers and torrent sites (Newznab and Torznab) or connect Prowlarr, connect a download client (SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge), and Offbeat searches for what you want, watches the indexers for new posts, picks the best release you accept, downloads it, then names the files and puts them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected. In Settings, Releases you can give releases points for words in their name, their indexer, or their size, or rule them out.
+- **Downloads.** Add your Usenet and torrent indexers (Newznab and Torznab) or connect Prowlarr, connect a download client (SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge), and Offbeat searches for what you want, watches the indexers for new posts, picks the best release you accept, downloads it, then names the files and puts them into your library. It can replace what you have with a better quality later; replaced files go to a recycle folder. Prefer to choose yourself? Find Releases on an album's page shows everything the indexers have, with the reason anything was rejected. In Settings, Releases you can give releases points for words in their name, their indexer, or their size, or rule them out.
 - **Wanted.** Every monitored album that is missing or could be better, when it was last searched, and why nothing was downloaded ("Found only in Lossy, which you do not accept"). Search one, some, or all; Offbeat takes them one at a time so your indexers' daily limits last, and says how long that takes.
 - **Calendar.** What your monitored artists release next, and what just came out, with an address you can follow in Google Calendar, Apple Calendar, and others.
 - **Lists.** Let Offbeat add music from somewhere else: your top artists, albums, or loved tracks on Last.fm, your ListenBrainz listening or a playlist, a MusicBrainz collection or series, or a plain list of names. Each list adds a few at a time, or only suggests and lets you decide, and never brings back what you removed. See what a list would add before you save it (Settings, Lists).
@@ -35,7 +35,18 @@ Self-hosted music: your library, discovery, downloads, and streaming in one smal
 
 Coming next: streaming to Subsonic apps (Feishin, Symfonium, and others), and more download clients. Flows and playlists come later.
 
+## Use it lawfully
+
+Offbeat comes with no music and no indexers, and hosts nothing. What it searches and downloads from is what you connect, and what you do with it is up to you and your responsibility.
+
+- **Only download and share music you have the right to**, such as your own recordings, music in the public domain, music under a Creative Commons licence, or music whose owner allows it. In most countries, downloading or sharing copyrighted music without permission is against the law. A torrent client usually shares what it downloads.
+- **Downloading is optional.** Offbeat scans, organizes, and plays the music you already have without an indexer or a download client.
+- **There is no help here with getting music without permission.** Issues and discussions that ask for it are closed.
+- **Support the artists you find.** Buy their music, for example on Bandcamp, and Offbeat plays that too.
+
 ## Screenshots
+
+The artists and albums in these are made up.
 
 | Artist | Activity |
 | --- | --- |
@@ -46,7 +57,7 @@ Coming next: streaming to Subsonic apps (Feishin, Symfonium, and others), and mo
 ## What you need
 
 - A folder for your music that Offbeat can read and write. It can be empty.
-- To download music (optional): a Usenet indexer with a Newznab API, a torrent site with a Torznab address (from [Jackett](https://github.com/Jackett/Jackett), for example), or [Prowlarr](https://prowlarr.com) with your indexers, a download client, and access to the folder it puts finished downloads in. For Usenet that is [SABnzbd](https://sabnzbd.org) or [NZBGet](https://nzbget.com) with a Usenet provider; for torrents [qBittorrent](https://www.qbittorrent.org), [Transmission](https://transmissionbt.com), or [Deluge](https://deluge-torrent.org). You can connect several of each.
+- To download music you have the right to (optional): a Usenet indexer with a Newznab API, a torrent indexer with a Torznab address (from [Jackett](https://github.com/Jackett/Jackett), for example), or [Prowlarr](https://prowlarr.com) with your indexers, a download client, and access to the folder it puts finished downloads in. For Usenet that is [SABnzbd](https://sabnzbd.org) or [NZBGet](https://nzbget.com) with a Usenet provider; for torrents [qBittorrent](https://www.qbittorrent.org), [Transmission](https://transmissionbt.com), or [Deluge](https://deluge-torrent.org). You can connect several of each.
 - Internet access to MusicBrainz and the other sources of details and artwork.
 
 ## Quick start (Docker)
@@ -193,10 +204,10 @@ The generic webhook POSTs this JSON (`version` changes only when a field is remo
   "version": 1,
   "event": "album-imported",
   "title": "Album imported",
-  "message": "Untrue by Burial",
+  "message": "Low Tide by Paper Lanterns",
   "url": "https://offbeat.example.com/album/<release group MBID>",
-  "artist": { "mbid": "<artist MBID>", "name": "Burial" },
-  "album": { "mbid": "<release group MBID>", "title": "Untrue" },
+  "artist": { "mbid": "<artist MBID>", "name": "Paper Lanterns" },
+  "album": { "mbid": "<release group MBID>", "title": "Low Tide" },
   "reason": null,
   "occurredAt": "2026-09-28T18:27:03.000Z"
 }

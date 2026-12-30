@@ -3,6 +3,7 @@ import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { MBID } from '../catalog/releases.js';
 import { within } from '../library/artist-info.js';
+import type { Artwork } from '../library/artwork.js';
 import { imageVersion } from '../library/library.js';
 import { parse } from './errors.js';
 
@@ -17,10 +18,11 @@ const remoteQuery = z.object({
 
 const IMMUTABLE = 'private, max-age=31536000, immutable';
 
-function sendImage(reply: FastifyReply, artwork: { body: Buffer; contentType: string }, cacheControl: string) {
+function sendImage(reply: FastifyReply, artwork: Artwork, cacheControl: string) {
   return reply
     .type(artwork.contentType)
-    .header('Cache-Control', cacheControl)
+    // The browser may not keep what Offbeat may not.
+    .header('Cache-Control', artwork.passing ? 'no-store' : cacheControl)
     .header('X-Content-Type-Options', 'nosniff')
     .header('Content-Security-Policy', "default-src 'none'; sandbox")
     .send(artwork.body);

@@ -8,7 +8,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/OffbeatOS/offbeat/issues</Support>
   <Project>https://github.com/OffbeatOS/offbeat</Project>
-  <Overview>Offbeat finds, downloads, organizes, and streams your music. It scans the music you have, suggests artists you may like, and gets new albums through your own indexers and download client (SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge). After installing, open the WebUI and follow the setup. Enter /music when it asks for your music folder.</Overview>
+  <Overview>Offbeat organizes and streams your music, and finds and downloads more. It scans the music you have, suggests artists you may like, and gets new albums through your own indexers and download client (SABnzbd, NZBGet, qBittorrent, Transmission, or Deluge). After installing, open the WebUI and follow the setup. Enter /music when it asks for your music folder. Only download music you have the right to.</Overview>
   <Category>MediaApp:Music MediaServer:Music Downloaders:</Category>
   <WebUI>http://[IP]:[PORT:3001]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/OffbeatOS/offbeat/main/unraid/offbeat.xml</TemplateURL>

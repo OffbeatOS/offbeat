@@ -12,10 +12,12 @@ These apply to every change: code, UI copy, docs, and commit messages.
 2. **Done means verified in a real browser.** Passing tests are not enough. Run the app, use the feature end to end, and say in your pull request what you checked.
 3. **The mockups are the source of truth for UI.** Match [docs/design](docs/design/README.md) and use the tokens; never hard-code a color.
 4. **Keep the footprint small.** One process, one port, SQLite. Anything that adds a required container needs a strong reason.
-5. **Every upstream call is cached and rate limited.** MusicBrainz in particular allows one request per second.
-6. **Never leak credentials.** API keys must never reach the browser or a log. Artwork goes through the image proxy.
-7. **Small, reviewable commits** with conventional prefixes: `feat:`, `fix:`, `chore:`, `docs:`, `test:`, `refactor:`.
-8. **Released migrations are permanent.** Real installs have run every migration in a release. Never edit, reorder, or delete a released migration; change the schema only by adding a new one. `npm run lint` checks this against the latest release tag.
+5. **Every upstream call is rate limited, and cached where its terms allow it.** MusicBrainz in particular allows one request per second.
+6. **Never save anything from Deezer.** Its terms allow no copies. Show it and forget it.
+7. **Nothing that promotes piracy.** Offbeat is for music people have the right to. Use made-up artists and albums in screenshots, examples, and sample data, name no indexers that exist to share music without permission, and do not ask for or give help with getting such music.
+8. **Never leak credentials.** API keys must never reach the browser or a log. Artwork goes through the image proxy.
+9. **Small, reviewable commits** with conventional prefixes: `feat:`, `fix:`, `chore:`, `docs:`, `test:`, `refactor:`.
+10. **Released migrations are permanent.** Real installs have run every migration in a release. Never edit, reorder, or delete a released migration; change the schema only by adding a new one. `npm run lint` checks this against the latest release tag.
 
 ## Using AI tools
 

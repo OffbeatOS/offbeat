@@ -57,6 +57,7 @@ import { stepStyles } from './step-styles';
         Optional. With somewhere to search and a download client, Offbeat finds and downloads the music you add. Without them you can
         still scan, browse, and play what you have. All of it can be set up later in Settings, Integrations.
       </p>
+      <p>Only download music you have the right to. What you connect and download is your responsibility.</p>
     </div>
     <section>
       <div>
@@ -68,7 +69,7 @@ import { stepStyles } from './step-styles';
     <section>
       <div>
         <h2>Indexers</h2>
-        <p class="about">Instead of Prowlarr, or beside it: add Usenet indexers with a Newznab API, or torrent sites with a Torznab address, here.</p>
+        <p class="about">Instead of Prowlarr, or beside it: add Usenet indexers with a Newznab API, or torrent indexers with a Torznab address, here.</p>
       </div>
       <ob-indexer-list (changed)="indexers.set(hasActive($event))" />
     </section>

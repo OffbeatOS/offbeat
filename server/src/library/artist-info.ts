@@ -3,6 +3,7 @@ import type { Db } from '../db/index.js';
 import { normalizeName } from '../discovery/engine.js';
 import { SourceCache } from '../discovery/source-cache.js';
 import type { DeezerArtist, DeezerClient } from '../integrations/deezer/client.js';
+import { DeezerMemory } from '../integrations/deezer/memory.js';
 import type { WikipediaArticle, WikipediaClient } from '../integrations/wikipedia/client.js';
 import { titleKey } from '../previews/previews.js';
 
@@ -23,6 +24,7 @@ export interface ArtistPhoto {
  */
 export class ArtistInfo {
   private readonly cache: SourceCache;
+  private readonly photos = new DeezerMemory();
 
   constructor(
     db: Db,
@@ -39,10 +41,10 @@ export class ArtistInfo {
    */
   async photo(mbid: string, name: string, albums: string[] = []): Promise<ArtistPhoto | null> {
     // Answers found without albums to compare can be the wrong namesake, so they are kept apart.
-    const key = albums.length ? `dz:photo:${mbid}` : `dz:photo-by-name:${mbid}`;
+    const key = albums.length ? `photo:${mbid}` : `photo-by-name:${mbid}`;
     try {
-      const confirmed = albums.length ? undefined : this.cache.peek<ArtistPhoto | null>(`dz:photo:${mbid}`, FRESH_FOR_MS);
-      return confirmed ?? (await this.cache.get(key, FRESH_FOR_MS, () => this.findPhoto(name, albums)));
+      const confirmed = albums.length ? undefined : this.photos.peek<ArtistPhoto | null>(`photo:${mbid}`, FRESH_FOR_MS);
+      return confirmed ?? (await this.photos.get(key, FRESH_FOR_MS, () => this.findPhoto(name, albums)));
     } catch (error) {
       this.log.debug({ err: error, mbid }, 'No artist photo');
       return null;

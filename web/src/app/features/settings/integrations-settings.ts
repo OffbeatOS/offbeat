@@ -111,7 +111,7 @@ import { SettingsSection } from './settings-section';
   template: `
     <ob-settings-section
       heading="Integrations"
-      description="An indexer or Prowlarr finds music, and a download client downloads it. Everything here is optional."
+      description="An indexer or Prowlarr finds music, and a download client downloads it. Everything here is optional. Only download music you have the right to."
     >
       @if (error()) {
         <p class="error" role="alert">{{ error() }}</p>
@@ -134,7 +134,7 @@ import { SettingsSection } from './settings-section';
           <div class="mark" aria-hidden="true">In</div>
           <div class="about">
             <span class="name">Indexers</span>
-            <span class="desc">Finds music: Usenet indexers and torrent sites added in Offbeat, with or without Prowlarr</span>
+            <span class="desc">Finds music: Usenet and torrent indexers added in Offbeat, with or without Prowlarr</span>
           </div>
           @if (indexers(); as count) {
             <span class="connected"><ob-icon name="check" [size]="14" [strokeWidth]="2.6" />{{ count }} added</span>

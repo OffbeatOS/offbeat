@@ -1,10 +1,9 @@
 import { eq } from 'drizzle-orm';
-import type { FastifyBaseLogger } from 'fastify';
 import type { Db } from '../db/index.js';
 import { musicAlbums, musicArtists } from '../db/schema.js';
 import { normalizeName } from '../discovery/engine.js';
-import { SourceCache } from '../discovery/source-cache.js';
 import type { DeezerClient } from '../integrations/deezer/client.js';
+import { DeezerMemory } from '../integrations/deezer/memory.js';
 import { titleKey } from '../previews/previews.js';
 
 const FRESH_FOR_MS = 30 * 24 * 60 * 60 * 1000;
@@ -15,17 +14,14 @@ const MAX_NAMES = 10_000;
  * often does. Deezer does not know MusicBrainz ids, so the artist and the title have to be the same.
  */
 export class OtherCovers {
-  private readonly cache: SourceCache;
+  private readonly memory = new DeezerMemory();
   /** What albums on pages people opened are called; those in the library are in the database. */
   private readonly names = new Map<string, { artist: string; title: string }>();
 
   constructor(
     private readonly db: Db,
     private readonly deezer: Pick<DeezerClient, 'searchAlbums'>,
-    log: FastifyBaseLogger,
-  ) {
-    this.cache = new SourceCache(db, log);
-  }
+  ) {}
 
   /** Takes note of the albums anywhere in a response. */
   learn(value: unknown): void {
@@ -45,7 +41,7 @@ export class OtherCovers {
   async find(mbid: string): Promise<string | null> {
     const album = this.names.get(mbid) ?? this.inLibrary(mbid);
     if (!album) return null;
-    return this.cache.get(`dz:cover:${mbid}`, FRESH_FOR_MS, async () => {
+    return this.memory.get(mbid, FRESH_FOR_MS, async () => {
       const [artist, title] = [normalizeName(album.artist), key(album.title)];
       if (!artist || !title) return null;
       const found = (await this.deezer.searchAlbums(album.artist, album.title)).filter((a) => normalizeName(a.artist?.name ?? '') === artist && key(a.title) === title);

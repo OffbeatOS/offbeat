@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
-import { mkdir, readFile, readdir, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, rename, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { within } from './artist-info.js';
 import { imageVersion } from './library.js';
-import { fetchAllowedImage } from './remote-image.js';
+import { fetchAllowedImage, mayBeKept } from './remote-image.js';
 
 /** Raster formats only: SVG can carry script and is never served from Offbeat's origin. */
 const EXTENSIONS: Record<string, string> = {
@@ -33,7 +33,15 @@ export const DEFAULT_CACHE_BYTES = 512 * 1024 * 1024;
 export interface Artwork {
   body: Buffer;
   contentType: string;
+  /** From a source that allows no copies: shown, and kept nowhere. */
+  passing?: boolean;
 }
+
+/**
+ * Says that the folder holds only what may be kept. Offbeat up to 0.5.0-beta.4 also kept images
+ * from Deezer, and an album's cover does not say where it came from, so a folder without this is emptied once.
+ */
+const MARKER = '.kept-sources-only';
 
 interface ArtworkSource {
   id: number;
@@ -48,7 +56,8 @@ interface Entry {
 
 /**
  * Public artwork fetched server side, so browsers only ever talk to Offbeat,
- * and cached under `config/cache/images`. The cache is capped: when it grows
+ * and cached under `config/cache/images`, except images from Deezer, whose
+ * terms allow no copies: those are fetched each time. The cache is capped: when it grows
  * past `maxBytes` the least recently used images are evicted. Last use is
  * recorded as the file's modified time, so the order survives restarts.
  */
@@ -56,8 +65,13 @@ export class ArtworkCache {
   private readonly inFlight = new Map<string, Promise<Artwork | null>>();
   /** Until when each album is not asked about. */
   private readonly misses = new Map<string, number>();
+  /** The same for Cover Art Archive alone, while another source does have the cover. */
+  private readonly archiveMisses = new Map<string, number>();
+  /** Albums Cover Art Archive is being asked about. */
+  private readonly archiving = new Map<string, Promise<{ artwork: Artwork | null; trouble: boolean }>>();
   private index: Map<string, Entry> | null = null;
   private total = 0;
+  private loading: Promise<Map<string, Entry>> | null = null;
 
   constructor(
     private readonly dir: string,
@@ -81,47 +95,78 @@ export class ArtworkCache {
   }
 
   /**
-   * An album's cover from Cover Art Archive, or from elsewhere when that has none or is slow. When
-   * the archive answers late, its cover replaces the other one. Null when there is none for now.
+   * An album's cover from Cover Art Archive, or from elsewhere when that has none or is slow. Only
+   * the archive's is kept, so it is the one shown once it has arrived. Null when there is none for now.
    */
   async album(releaseGroupMbid: string): Promise<Artwork | null> {
     const name = `album-${releaseGroupMbid}`;
     if (Date.now() < (this.misses.get(name) ?? 0)) return null;
-    let trouble = false;
-    const attempt = async (source: string, url: string | null | Promise<string | null>) => {
-      try {
-        const address = await url;
-        return address ? await this.fetchImage(address) : null;
-      } catch (error) {
-        trouble = true;
-        this.log.info({ err: error, album: releaseGroupMbid }, `Could not get a cover from ${source}`);
-        return null;
-      }
-    };
-    const artwork = await this.get(name, async () => {
-      const archive = attempt('Cover Art Archive', `https://coverartarchive.org/release-group/${releaseGroupMbid}/front-250`);
+    const cached = await this.read(name);
+    if (cached) return cached;
+    return this.once(name, async () => {
+      const archive = this.fromArchive(releaseGroupMbid);
       const early = await within(this.headStartMs, archive);
-      if (early) return early;
-      const other = await attempt('Deezer', this.elsewhere(releaseGroupMbid));
-      if (!other) return archive;
-      void archive.then((late) => late && this.store(name, late)).catch(() => undefined);
-      return other;
+      if (early?.artwork) return early.artwork;
+      let trouble = false;
+      const other = await this.fromElsewhere(releaseGroupMbid).catch((error: unknown) => {
+        trouble = true;
+        this.log.info({ err: error, album: releaseGroupMbid }, 'Could not get a cover from Deezer');
+        return null;
+      });
+      if (other) return other;
+      const late = await archive;
+      if (!late.artwork) this.misses.set(name, Date.now() + (trouble || late.trouble ? TROUBLE_TTL_MS : MISS_TTL_MS));
+      return late.artwork;
     });
-    if (artwork) this.misses.delete(name);
-    else this.misses.set(name, Date.now() + (trouble ? TROUBLE_TTL_MS : MISS_TTL_MS));
-    return artwork;
+  }
+
+  private async fromElsewhere(releaseGroupMbid: string): Promise<Artwork | null> {
+    const url = await this.elsewhere(releaseGroupMbid);
+    return url ? this.fetchImage(url) : null;
+  }
+
+  /** Asks Cover Art Archive for a cover and keeps it, however long that takes. Never rejects. */
+  private fromArchive(releaseGroupMbid: string): Promise<{ artwork: Artwork | null; trouble: boolean }> {
+    const name = `album-${releaseGroupMbid}`;
+    if (Date.now() < (this.archiveMisses.get(name) ?? 0)) return Promise.resolve({ artwork: null, trouble: false });
+    let pending = this.archiving.get(name);
+    if (!pending) {
+      const ask = async () => {
+        try {
+          const artwork = await this.fetchImage(`https://coverartarchive.org/release-group/${releaseGroupMbid}/front-250`);
+          if (artwork) await this.store(name, artwork);
+          else this.archiveMisses.set(name, Date.now() + MISS_TTL_MS);
+          return { artwork, trouble: false };
+        } catch (error) {
+          this.archiveMisses.set(name, Date.now() + TROUBLE_TTL_MS);
+          this.log.info({ err: error, album: releaseGroupMbid }, 'Could not get a cover from Cover Art Archive');
+          return { artwork: null, trouble: true };
+        }
+      };
+      pending = ask().finally(() => this.archiving.delete(name));
+      this.archiving.set(name, pending);
+    }
+    return pending;
   }
 
   /**
    * Starts fetching covers for a page the browser is about to show, so they
    * are cached (or on their way) by the time it asks. Browsers fetch only a
    * few images at a time over plain HTTP, and each cold cover can take
-   * seconds, so waiting for the browser to ask one by one adds up.
+   * seconds, so waiting for the browser to ask one by one adds up. Of covers
+   * that may not be kept, only the address is looked up.
    */
   warmAlbums(releaseGroupMbids: string[]): void {
     const queue = releaseGroupMbids.slice(0, WARM_LIMIT);
+    const warm = async (mbid: string) => {
+      const name = `album-${mbid}`;
+      if (Date.now() < (this.misses.get(name) ?? 0) || (await this.loadIndex()).has(name)) return;
+      const archive = this.fromArchive(mbid);
+      if ((await within(this.headStartMs, archive))?.artwork) return;
+      if (!(await this.elsewhere(mbid).catch(() => null))) await archive;
+    };
     const worker = async () => {
-      for (let next = queue.shift(); next; next = queue.shift()) await this.album(next).catch(() => null);
+      for (let next = queue.shift(); next; next = queue.shift()) await warm(next).catch(() => undefined);
     };
     for (let i = 0; i < WARM_CONCURRENCY; i++) void worker();
   }
@@ -139,17 +184,18 @@ export class ArtworkCache {
   }
 
   private async get(name: string, produce: () => Promise<Artwork | null>): Promise<Artwork | null> {
-    const cached = await this.read(name);
-    if (cached) return cached;
+    return (await this.read(name)) ?? this.once(name, async () => {
+      const artwork = await produce();
+      if (artwork && !artwork.passing) await this.store(name, artwork);
+      return artwork;
+    });
+  }
 
+  /** Everybody who asks for the same thing at the same time shares one answer. */
+  private once(name: string, produce: () => Promise<Artwork | null>): Promise<Artwork | null> {
     let pending = this.inFlight.get(name);
     if (!pending) {
-      pending = produce()
-        .then(async (artwork) => {
-          if (artwork) await this.store(name, artwork);
-          return artwork;
-        })
-        .finally(() => this.inFlight.delete(name));
+      pending = produce().finally(() => this.inFlight.delete(name));
       this.inFlight.set(name, pending);
     }
     return pending;
@@ -159,7 +205,8 @@ export class ArtworkCache {
   private async fetchImage(url: string): Promise<Artwork | null> {
     const isArchive = new URL(url).hostname === 'coverartarchive.org';
     const image = await fetchAllowedImage(url, { maxBytes: MAX_IMAGE_BYTES, ...(isArchive ? { timeoutMs: ARCHIVE_TIMEOUT_MS } : {}) });
-    return image && accept(image) ? image : null;
+    if (!image || !accept(image)) return null;
+    return mayBeKept(url) ? image : { ...image, passing: true };
   }
 
   private async fetchRemote(url: string): Promise<Artwork | null> {
@@ -239,8 +286,14 @@ export class ArtworkCache {
   /** Builds the in-memory index from disk once, clearing leftovers from interrupted writes. */
   private async loadIndex(): Promise<Map<string, Entry>> {
     if (this.index) return this.index;
+    this.loading ??= this.readIndex().finally(() => (this.loading = null));
+    return this.loading;
+  }
+
+  private async readIndex(): Promise<Map<string, Entry>> {
     const index = new Map<string, Entry>();
     let total = 0;
+    await this.emptyOnce();
     const files = await readdir(this.dir).catch(() => [] as string[]);
     for (const file of files) {
       const full = path.join(this.dir, file);
@@ -255,13 +308,25 @@ export class ArtworkCache {
       index.set(file.slice(0, dot), { file, size: info.size, lastUsed: info.mtimeMs });
       total += info.size;
     }
-    // Another call may have finished first; keep whichever index exists.
-    if (!this.index) {
-      this.index = index;
-      this.total = total;
-      await this.evict();
+    this.index = index;
+    this.total = total;
+    await this.evict();
+    return index;
+  }
+
+  /** Removes what an earlier version kept, see MARKER. */
+  private async emptyOnce() {
+    const marker = path.join(this.dir, MARKER);
+    if (await access(marker).then(() => true, () => false)) return;
+    try {
+      await mkdir(this.dir, { recursive: true });
+      const old = (await readdir(this.dir, { withFileTypes: true })).filter((entry) => entry.isFile());
+      for (const { name } of old) await unlink(path.join(this.dir, name));
+      await writeFile(marker, '');
+      if (old.length) this.log.info({ images: old.length }, 'Emptied the image cache once: it could hold images from Deezer, which are no longer kept');
+    } catch (error) {
+      this.log.warn({ err: error }, 'Could not empty the image cache');
     }
-    return this.index;
   }
 }
 

@@ -7,6 +7,7 @@ body:
       value: |
         Thanks for reporting. Security problems should go through [private reporting](https://github.com/OffbeatOS/offbeat/security/advisories/new) instead.
         Before pasting logs or screenshots, remove API keys, passwords, and addresses you do not want public.
+        Offbeat is for music you have the right to. Reports that ask for help with getting music without permission are closed.
   - type: textarea
     id: what
     attributes:
